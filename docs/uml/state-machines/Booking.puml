@@ -1,0 +1,67 @@
+@startuml sm-booking
+' State Machine — οντότητα Booking (Κράτηση) · TUC Lines · ΠΛΗ302 Φάση ΙΙ §8β
+' Καταστάσεις = τιμές του enum BookingStatus του domain model.
+' Γνωρίσματα από την κλάση Booking: createdAt, expiresAt, status, totalAmount.
+' Παράμετρος από SystemConfig: reservationHoldMinutes (5').
+' Τα tripCancelled(), tripDelayed(), boardingListFinalized(), tripCompleted() τα στέλνει το Trip
+' (association Trip 1 — 0..* Booking «booked for»).
+skinparam defaultFontName DejaVu Sans
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #FFFFFF
+  BorderColor #333333
+  ArrowColor #333333
+}
+hide empty description
+title sm Booking (Κράτηση)
+
+state "PENDING\n(Προσωρινή)" as PENDING
+PENDING : entry / reserveSeats();\n   expiresAt := min(createdAt + reservationHoldMinutes, κλείσιμο πωλήσεων)
+PENDING : paymentFailed()   (UC-10 · παραμένει, ο πελάτης ξαναδοκιμάζει)
+
+state "CONFIRMED\n(Επιβεβαιωμένη)" as CONFIRMED
+CONFIRMED : entry / issueTickets(); notifyOwner()
+CONFIRMED : changeCategory(ticket, cat) [διαθέσιμη θέση ∧ πριν το κλείσιμο check-in]\n   / settleDifference()   (UC-17, UC-28 · BR-019)
+CONFIRMED : correctName(ticket, name) [διόρθωση ≤ 2 χαρακτήρων]   (UC-18)
+CONFIRMED : cancelTickets(tickets) [κανόνες BR-018 ∧ μένουν ενεργά εισιτήρια]\n   / refundByPolicy(tickets); releaseSeats(tickets)   (UC-08, UC-32)
+CONFIRMED : tripDelayed() / notifyOwner()   (UC-33)
+CONFIRMED : boardingListFinalized()\n   / μη checked-in εισιτήρια := NO_SHOW; refundPortFees(noShow)   (UC-12 · BR-017)
+
+state "EXPIRED\n(Ληγμένη)" as EXPIRED
+EXPIRED : entry / releaseSeats(); restorePromoUse()
+EXPIRED : paymentSucceeded(p) / reversePayment(p)   (UC-32 · BR-021)
+
+state "CANCELLED\n(Ακυρωμένη)" as CANCELLED
+CANCELLED : entry / releaseSeats(); tickets := CANCELLED; notifyOwner()
+
+state "COMPLETED\n(Ολοκληρωμένη)" as COMPLETED
+
+[*] --> PENDING : createBooking()\n(UC-01 ή αίτημα BOOK πρακτορείου, UC-31)
+
+PENDING --> CONFIRMED : paymentSucceeded(p)\n[now ≤ expiresAt]   (UC-10)
+PENDING --> CONFIRMED : issueRequest()\n[now ≤ expiresAt ∧ currentDebt + ποσό ≤ creditLimit]\n/ walletDebit()   (UC-31)
+PENDING --> EXPIRED : when(now > expiresAt)   (UC-27)
+
+CONFIRMED --> CANCELLED : cancelBooking()\n[πριν το κλείσιμο check-in]\n/ refundByPolicy(όλα)   (UC-08, UC-32)
+CONFIRMED --> CANCELLED : cancelTickets(tickets)\n[κανόνες BR-018 ∧ δεν μένουν ενεργά εισιτήρια]\n/ refundByPolicy(tickets)
+CONFIRMED --> CANCELLED : tripCancelled()\n/ refund100%()   (UC-32 · BR-020)
+CONFIRMED --> COMPLETED : tripCompleted()
+
+EXPIRED --> [*]
+CANCELLED --> [*]
+COMPLETED --> [*]
+
+note right of CONFIRMED
+  refundByPolicy: καθυστέρηση ≥ 90′ → 100%·
+  αλλιώς από την αρχική ώρα αναχώρησης:
+  > 7 ημ. 90% · 7 ημ.–24h 50% · < 24h 0% του ναύλου.
+  Λιμενικοί φόροι πάντα 100%· τέλος 1,50 € όχι.
+  Πρακτορείο: πίστωση wallet (BR-023).
+end note
+
+note bottom of CANCELLED
+  Η πορεία της επιστροφής (PENDING / SUCCEEDED)
+  είναι κατάσταση της Payment (TransactionStatus),
+  όχι της Booking.
+end note
+@enduml

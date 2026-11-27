@@ -1,0 +1,111 @@
+@startuml
+skinparam classAttributeIconSize 0
+hide empty methods
+
+enum NotificationChannel <<enumeration>> {
+  EMAIL
+  SMS
+}
+
+enum NotificationStatus <<enumeration>> {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum ExternalService <<enumeration>> {
+  AGENCY_SERVICE
+  PAYMENT_GATEWAY
+  WEATHER_SERVICE
+}
+
+enum ServiceCallStatus <<enumeration>> {
+  PENDING
+  RETRYING
+  SUCCEEDED
+  ABANDONED
+}
+
+enum PolicyType <<enumeration>> {
+  AGENCY_PRIORITY
+  WEATHER
+}
+
+class Port <<entity>> {
+  portCode : String
+  name : String
+  location : String
+  portFee : Decimal
+}
+
+class Trip <<entity>> {
+  tripCode : String
+  departureDateTime : DateTime
+  status : TripStatus
+}
+
+class Customer <<entity>> {
+  fullName : String
+  notificationChannel : NotificationChannel
+}
+
+class Agency <<entity>> {
+  agencyCode : String
+  name : String
+}
+
+class WeatherBulletin <<entity>> {
+  bulletinId : String
+  forecastSummary : String
+  windBeaufort : Integer
+  sailingBanActive : Boolean
+  banStart : DateTime [0..1]
+  banEnd : DateTime [0..1]
+}
+
+class Notification <<entity>> {
+  notificationId : String
+  channel : NotificationChannel
+  message : String
+  sentAt : DateTime [0..1]
+  status : NotificationStatus
+}
+
+class PendingServiceCall <<entity>> {
+  callId : String
+  targetService : ExternalService
+  operationType : String
+  payload : String
+  retryCount : Integer
+  lastAttemptAt : DateTime
+  status : ServiceCallStatus
+}
+
+class CompanyPolicy <<entity>> {
+  policyId : String
+  policyType : PolicyType
+  parameters : String
+  isActive : Boolean
+}
+
+class SystemConfig <<entity>> {
+  reservationHoldMinutes : Integer
+  checkInOpenHoursBefore : Integer
+  checkInCloseMinutesBefore : Integer
+  currentSimulationTime : DateTime
+}
+
+' Associations & Multiplicities
+Port "1" -- "0..*" WeatherBulletin : receives >
+WeatherBulletin "0..*" -- "0..*" Trip : affects >
+
+Customer "0..1" -- "0..*" Notification : notified via >
+Agency "0..1" -- "0..*" Notification : notified via >
+Trip "0..1" -- "0..*" Notification : triggers >
+
+note bottom of Notification
+  {xor} Κάθε Notification απευθύνεται
+  είτε σε Customer είτε σε Agency.
+end note
+
+@enduml

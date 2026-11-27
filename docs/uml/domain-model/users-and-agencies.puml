@@ -1,0 +1,120 @@
+@startuml
+skinparam classAttributeIconSize 0
+hide empty methods
+
+enum NotificationChannel <<enumeration>> {
+  EMAIL
+  SMS
+}
+
+enum PaymentMethodType <<enumeration>> {
+  CARD
+  IRIS
+}
+
+enum BookingStatus <<enumeration>> {
+  PENDING
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+  COMPLETED
+}
+
+enum AgencyRequestType <<enumeration>> {
+  BOOK
+  ISSUE
+  CANCEL
+  SETTLEMENT
+}
+
+enum AgencyRequestStatus <<enumeration>> {
+  RECEIVED
+  ACCEPTED
+  REJECTED
+}
+
+abstract class User <<entity>> {
+  username : String
+  password : String
+}
+
+class Customer <<entity>> {
+  fullName : String
+  email : String
+  phone : String
+  billingDetails : String
+  notificationChannel : NotificationChannel
+}
+
+class PortStaff <<entity>> {
+  staffId : String
+}
+
+class Admin <<entity>> {
+  adminId : String
+}
+
+class PaymentMethod <<entity>> {
+  methodType : PaymentMethodType
+  details : String
+  isDefault : Boolean
+}
+
+class Port <<entity>> {
+  portCode : String
+  name : String
+  location : String
+  portFee : Decimal
+}
+
+class Agency <<entity>> {
+  agencyCode : String
+  name : String
+  taxId : String
+  agencyServiceCode : String
+  commissionRate : Decimal
+  isActive : Boolean
+}
+
+class AgencyWallet <<entity>> {
+  currentDebt : Decimal
+  creditLimit : Decimal
+}
+
+class AgencyRequest <<entity>> {
+  requestId : String
+  requestType : AgencyRequestType
+  priorityScore : Integer
+  receivedAt : DateTime
+  status : AgencyRequestStatus
+}
+
+class Booking <<entity>> {
+  bookingCode : String
+  createdAt : DateTime
+  expiresAt : DateTime
+  status : BookingStatus
+  totalAmount : Decimal
+}
+
+' Generalization
+User <|-- Customer
+User <|-- PortStaff
+User <|-- Admin
+
+' Associations & Multiplicities
+Customer "1" -- "0..*" PaymentMethod : maintains >
+Customer "0..1" -- "0..*" Booking : makes >
+PortStaff "0..*" -- "1" Port : assigned to >
+
+Agency "1" *-- "1" AgencyWallet : owns >
+Agency "1" -- "0..*" AgencyRequest : submits >
+Agency "0..1" -- "0..*" Booking : books >
+AgencyRequest "0..*" -- "0..1" Booking : targets >
+
+note right of Booking
+  {xor} Κάθε Booking ανήκει είτε σε
+  Customer (makes) είτε σε Agency (books).
+end note
+
+@enduml

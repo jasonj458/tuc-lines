@@ -1,0 +1,86 @@
+@startuml sm-trip
+' State Machine — οντότητα Trip (Δρομολόγιο) · TUC Lines · ΠΛΗ302 Φάση ΙΙ §8β
+' Καταστάσεις = τιμές του enum TripStatus του domain model.
+' Γνωρίσματα από την κλάση Trip: originalDepartureDateTime, departureDateTime, arrivalDateTime,
+'   actualDepartureTime, actualArrivalTime, cancellationReason, status.
+' Παράμετροι από SystemConfig: checkInOpenHoursBefore (3h), checkInCloseMinutesBefore (30').
+' totalDelay = departureDateTime − originalDepartureDateTime
+skinparam defaultFontName DejaVu Sans
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #FFFFFF
+  BorderColor #333333
+  ArrowColor #333333
+}
+hide empty description
+title sm Trip (Δρομολόγιο)
+
+[*] --> SCHEDULED : δημιουργία από Route (UC-15)\nή μεμονωμένα (UC-16)
+
+state "Πριν την αναχώρηση" as Active {
+  Active : applyBulletin(b) [συμβατικό πλοίο ∧ b.windBeaufort ≥ 8 ∧ ¬b.sailingBanActive]\n   / notifyAffected("Πιθανή διαταραχή λόγω καιρού")   (UC-30, BR-026)
+
+  state "SCHEDULED\n(Προγραμματισμένο)" as SCHEDULED
+  SCHEDULED : modifyTrip(ship, departure) / notifyAffected()   (UC-16)
+
+  state "CHECK_IN_OPEN\n(Ανοιχτό check-in)" as CHECK_IN_OPEN
+  CHECK_IN_OPEN : entry / openCheckIn()
+  CHECK_IN_OPEN : checkIn(ticket) / ticket.checkedIn := true   (UC-11)
+  CHECK_IN_OPEN : when(now ≥ departureDateTime − 60′) / closeVehicleSales()   (UC-29)
+
+  state "CHECK_IN_CLOSED\n(Κλειστό check-in)" as CHECK_IN_CLOSED
+  CHECK_IN_CLOSED : entry / closePassengerSales(); finalizeBoardingList();\n   για κάθε ενεργή Booking: boardingListFinalized()   (UC-12)
+
+  state "DELAYED\n(Σε καθυστέρηση)" as DELAYED
+  DELAYED : entry / για κάθε ενεργή Booking: tripDelayed()   (UC-33)
+  DELAYED : applyBulletin(b) [b.sailingBanActive ∧ totalDelay(b.banEnd) ≤ 3h]\n   / shiftDeparture(b.banEnd); notifyAffected()   (BR-027)
+  DELAYED : checkIn(ticket) [now ≥ departureDateTime − checkInOpenHoursBefore]\n   / ticket.checkedIn := true   (UC-11)
+  DELAYED : when(now ≥ departureDateTime − 60′) / closeVehicleSales()
+
+  state restore <<choice>>
+
+  SCHEDULED --> CHECK_IN_OPEN : when(now ≥ departureDateTime\n− checkInOpenHoursBefore)   (UC-29)
+  CHECK_IN_OPEN --> CHECK_IN_CLOSED : when(now ≥ departureDateTime\n− checkInCloseMinutesBefore)   (UC-29)
+
+  SCHEDULED --> DELAYED : applyBulletin(b)\n[b.sailingBanActive ∧ totalDelay(b.banEnd) ≤ 3h]\n/ shiftDeparture(b.banEnd)   (UC-30)
+  CHECK_IN_OPEN --> DELAYED : applyBulletin(b)\n[ίδιος guard] / shiftDeparture(b.banEnd)
+  CHECK_IN_CLOSED --> DELAYED : applyBulletin(b)\n[ίδιος guard] / shiftDeparture(b.banEnd)
+
+  DELAYED --> CHECK_IN_CLOSED : when(now ≥ departureDateTime\n− checkInCloseMinutesBefore)
+  DELAYED --> restore : applyBulletin(b) [¬b.sailingBanActive]\n/ departureDateTime := originalDepartureDateTime
+  restore --> SCHEDULED : [now < departureDateTime\n− checkInOpenHoursBefore]
+  restore --> CHECK_IN_OPEN : [departureDateTime − checkInOpenHoursBefore ≤ now\n< departureDateTime − checkInCloseMinutesBefore]
+  restore --> CHECK_IN_CLOSED : [else]
+}
+
+state "DEPARTED\n(Αναχώρησε)" as DEPARTED
+DEPARTED : entry / actualDepartureTime := now; notifyAffected()
+
+state "COMPLETED\n(Ολοκληρώθηκε)" as COMPLETED
+COMPLETED : entry / actualArrivalTime := now;\n   για κάθε ενεργή Booking: tripCompleted()
+
+state "CANCELLED\n(Ακυρώθηκε)" as CANCELLED
+CANCELLED : entry / voidCheckIns(); cancellationReason := reason;\n   για κάθε ενεργή Booking: tripCancelled();\n   notifyAffected()   (UC-32, UC-33)
+
+CHECK_IN_CLOSED --> DEPARTED : recordDeparture()\n[έγκυρο δελτίο ∧ ¬απαγορευτικό ∧ πλοίο έτοιμο]   (UC-13)
+CHECK_IN_CLOSED --> DEPARTED : approveDeparture()\n[¬έγκυρο δελτίο ∨ ¬πλοίο έτοιμο]   (UC-19)
+DEPARTED --> COMPLETED : recordArrival()   (UC-13)
+
+Active --> CANCELLED : cancelTrip(reason)   (UC-16)
+Active --> CANCELLED : applyBulletin(b)\n[(b.sailingBanActive ∧ totalDelay(b.banEnd) > 3h)\n∨ (ship = Αράδαινα ∧ b.windBeaufort > 7)]   (UC-30, BR-025/026)
+
+COMPLETED --> [*]
+CANCELLED --> [*]
+
+note right of DELAYED
+  Τα όρια check-in/πωλήσεων μετρούν από την
+  τρέχουσα departureDateTime (BR-010).
+  Το totalDelay μετρά πάντα από την
+  originalDepartureDateTime (BR-025).
+end note
+
+note bottom of CANCELLED
+  Τελική κατάσταση: η ακύρωση
+  δεν αναιρείται (BR-027).
+end note
+@enduml

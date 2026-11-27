@@ -1,0 +1,161 @@
+@startuml
+skinparam classAttributeIconSize 0
+hide empty methods
+
+enum BookingStatus <<enumeration>> {
+  PENDING
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+  COMPLETED
+}
+
+enum TicketStatus <<enumeration>> {
+  ACTIVE
+  CANCELLED
+  NO_SHOW
+}
+
+enum SeatCategory <<enumeration>> {
+  DECK
+  NUMBERED_SEAT
+  CABIN_2_BED
+  CABIN_4_BED
+}
+
+enum VehicleCategory <<enumeration>> {
+  CAR
+  MOTORCYCLE
+  TRUCK
+}
+
+enum PassengerCategory <<enumeration>> {
+  ADULT
+  INFANT
+  CHILD
+  STUDENT
+  ISLAND_RESIDENT
+  LARGE_FAMILY
+  DISABLED
+  DISABLED_COMPANION
+}
+
+enum TransactionType <<enumeration>> {
+  CHARGE
+  REFUND
+  REVERSAL
+  WALLET_DEBIT
+  WALLET_CREDIT
+  SETTLEMENT
+}
+
+enum TransactionStatus <<enumeration>> {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+class Customer <<entity>> {
+  fullName : String
+  email : String
+}
+
+class Agency <<entity>> {
+  agencyCode : String
+  name : String
+}
+
+class AgencyWallet <<entity>> {
+  currentDebt : Decimal
+  creditLimit : Decimal
+}
+
+class PaymentMethod <<entity>> {
+  methodType : PaymentMethodType
+}
+
+class Trip <<entity>> {
+  tripCode : String
+  departureDateTime : DateTime
+  status : TripStatus
+}
+
+class Booking <<entity>> {
+  bookingCode : String
+  createdAt : DateTime
+  expiresAt : DateTime
+  status : BookingStatus
+  totalAmount : Decimal
+}
+
+abstract class Ticket <<entity>> {
+  ticketNumber : String
+  fare : Decimal
+  discountAmount : Decimal
+  portFee : Decimal
+  serviceFee : Decimal
+  finalPrice : Decimal
+  checkedIn : Boolean
+  status : TicketStatus
+}
+
+class PassengerTicket <<entity>> {
+  fullName : String
+  idDocument : String
+  passengerCategory : PassengerCategory
+  discountDocumentNumber : String [0..1]
+  specialNeeds : String [0..1]
+  seatCategory : SeatCategory
+  seatNumber : String [0..1]
+}
+
+class VehicleTicket <<entity>> {
+  licensePlate : String
+  vehicleCategory : VehicleCategory
+}
+
+class DiscountRule <<entity>> {
+  ruleId : String
+  discountType : DiscountType
+  percentage : Decimal [0..1]
+  fixedAmount : Decimal [0..1]
+}
+
+class Payment <<entity>> {
+  transactionId : String
+  transactionType : TransactionType
+  amount : Decimal
+  timestamp : DateTime
+  gatewayName : String [0..1]
+  bankReference : String [0..1]
+  reason : String [0..1]
+  status : TransactionStatus
+}
+
+' Generalization
+Ticket <|-- PassengerTicket
+Ticket <|-- VehicleTicket
+
+' Associations & Multiplicities
+Customer "0..1" -- "0..*" Booking : makes >
+Agency "0..1" -- "0..*" Booking : books >
+Agency "1" *-- "1" AgencyWallet : owns >
+Trip "1" -- "0..*" Booking : booked for >
+
+Booking "1" *-- "1..*" Ticket : contains >
+VehicleTicket "0..1" -- "1" PassengerTicket : driven by >
+
+PassengerTicket "0..*" -- "0..1" DiscountRule : applies >
+Booking "0..*" -- "0..1" DiscountRule : uses promo code >
+
+Booking "0..1" -- "0..*" Payment : settled by >
+AgencyWallet "0..1" -- "0..*" Payment : records >
+PaymentMethod "0..1" -- "0..*" Payment : used in >
+Payment "0..1" -- "0..1" Payment : reverses >
+
+note right of Booking
+  {xor} Κάθε Booking ανήκει είτε σε
+  Customer (makes) είτε σε Agency (books).
+end note
+
+@enduml

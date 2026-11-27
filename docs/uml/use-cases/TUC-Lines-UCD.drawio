@@ -1,0 +1,336 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" compressed="false">
+  <diagram id="tuc-view-1" name="Χρήστες και λιμένας">
+    <mxGraphModel dx="2170" dy="1309" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1530" pageHeight="1160" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="boundary" parent="1" style="shape=rectangle;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.4;connectable=0;movable=0;resizable=0;" value="" vertex="1">
+          <mxGeometry height="950" width="970" x="235" y="150" as="geometry" />
+        </mxCell>
+        <mxCell id="boundary_header" parent="1" style="shape=rectangle;rounded=0;fillColor=#F2F2F2;strokeColor=none;strokeWidth=1.4;connectable=0;movable=0;resizable=0;" value="" vertex="1">
+          <mxGeometry height="38" width="968" x="236" y="151" as="geometry" />
+        </mxCell>
+        <mxCell id="subject" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;fontFamily=Segoe UI;fontSize=17;fontColor=#000000;fontStyle=1;connectable=0;" value="Σύστημα TUC Lines" vertex="1">
+          <mxGeometry height="28" width="400" x="253" y="157" as="geometry" />
+        </mxCell>
+        <mxCell id="uc5" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Δημιουργία λογαριασμού&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-05&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="312" y="225.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc6" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Σύνδεση χρήστη&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-06&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="312" y="299.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc7" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Αναζήτηση δρομολογίων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-07&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="312" y="373.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc1" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Κράτηση και αγορά εισιτηρίων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-01&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="312" y="447.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc8" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Ακύρωση κράτησης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-08&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="312" y="521.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc4" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Προβολή κρατήσεων και εισιτηρίων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-04&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="312" y="595.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc3" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Τροποποίηση κράτησης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-03&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="247" x="312" y="948" as="geometry" />
+        </mxCell>
+        <mxCell id="uc2" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Διαχείριση προφίλ&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-02&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="312" y="743.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc9" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Προβολή ιστορικού ειδοποιήσεων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-09&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="312" y="817.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc10" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Πληρωμή και έκδοση εισιτηρίων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-10&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="777" y="447.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc11" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Επιβεβαίωση παρουσίας (check-in)&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-11&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="777" y="624.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc12" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Οριστικοποίηση λίστας επιβίβασης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-12&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="777" y="714.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc13" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Καταχώριση αναχώρησης και άφιξης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-13&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="366" x="777" y="804.5" as="geometry" />
+        </mxCell>
+        <mxCell id="guest" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Επισκέπτης&lt;/b&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="94" y="265" as="geometry" />
+        </mxCell>
+        <mxCell id="customer" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Πελάτης&lt;/b&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="94" y="569" as="geometry" />
+        </mxCell>
+        <mxCell id="pay" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Payment Gateways&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;«external system»&lt;/span&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="1305" y="488" as="geometry" />
+        </mxCell>
+        <mxCell id="port" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Προσωπικό λιμένα&lt;/b&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="1305" y="712" as="geometry" />
+        </mxCell>
+        <mxCell id="login-note" parent="1" vertex="1" value="Η σύνδεση ισχύει για όλους τους ρόλους&lt;br/&gt;(Πελάτης, Διαχειριστής, Προσωπικό λιμένα)" style="shape=note;size=12;html=1;whiteSpace=wrap;align=left;verticalAlign=middle;spacingLeft=10;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;"><mxGeometry as="geometry" x="795" y="291" width="355" height="57" /></mxCell><mxCell id="edge0" edge="1" parent="1" source="guest" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc5" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge1" edge="1" parent="1" source="guest" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc6" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge2" edge="1" parent="1" source="guest" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc7" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge3" edge="1" parent="1" source="customer" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc7" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge4" edge="1" parent="1" source="customer" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc1" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge5" edge="1" parent="1" source="customer" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc4" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge6" edge="1" parent="1" source="customer" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc3" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge7" edge="1" parent="1" source="customer" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc8" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge8" edge="1" parent="1" source="customer" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc2" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge9" edge="1" parent="1" source="customer" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc9" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge10" edge="1" parent="1" source="pay" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc10" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge11" edge="1" parent="1" source="pay" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc8" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge12" edge="1" parent="1" source="port" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc11" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge13" edge="1" parent="1" source="port" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc12" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge14" edge="1" parent="1" source="port" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc13" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge15" edge="1" parent="1" source="uc1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=open;endFill=0;dashed=1;dashPattern=6 4;labelBackgroundColor=#FFFFFF;" target="uc10" value="«include»">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      <mxCell id="uc17" value="&lt;b&gt;Αλλαγή κατηγορίας&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-17&lt;/span&gt;" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" vertex="1" parent="1"><mxGeometry as="geometry" x="628" y="995" width="260" height="59" /></mxCell><mxCell id="uc18" value="&lt;b&gt;Αλλαγή ονόματος επιβάτη&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-18&lt;/span&gt;" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" vertex="1" parent="1"><mxGeometry as="geometry" x="628" y="905" width="260" height="59" /></mxCell><mxCell id="uc28" value="&lt;b&gt;Πληρωμή διαφοράς&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-28&lt;/span&gt;" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" vertex="1" parent="1"><mxGeometry as="geometry" x="994" y="995" width="192" height="59" /></mxCell><mxCell id="uc36-uc3" value="" style="html=1;strokeWidth=1.65;strokeColor=#000000;endArrow=block;endFill=0;exitX=0;exitY=0.5;entryX=1;entryY=0.72;" edge="1" parent="1" source="uc17" target="uc3"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="uc37-uc3" value="" style="html=1;strokeWidth=1.65;strokeColor=#000000;endArrow=block;endFill=0;exitX=0;exitY=0.5;entryX=1;entryY=0.28;" edge="1" parent="1" source="uc18" target="uc3"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="uc36-uc38" value="«include»" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=open;endFill=0;dashed=1;dashPattern=6 4;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="uc17" target="uc28"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-uc6-login-note" source="uc6" target="login-note" value="" edge="1" parent="1" style="html=1;strokeWidth=1.4;strokeColor=#000000;dashed=1;endArrow=none;exitX=1;exitY=0.5;entryX=0;entryY=0.5;"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-pay-uc28" source="pay" target="uc28" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1"><Array as="points"><mxPoint x="1430" y="509" /><mxPoint x="1430" y="1024" /></Array></mxGeometry></mxCell></root>
+    </mxGraphModel>
+  </diagram>
+<diagram id="tuc-view-2" name="Διαχειριστής">
+    <mxGraphModel dx="1666" dy="1005" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="1160" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="boundary" parent="1" style="shape=rectangle;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.4;connectable=0;movable=0;resizable=0;" value="" vertex="1">
+          <mxGeometry height="950" width="970" x="235" y="150" as="geometry" />
+        </mxCell>
+        <mxCell id="boundary_header" parent="1" style="shape=rectangle;rounded=0;fillColor=#F2F2F2;strokeColor=none;strokeWidth=1.4;connectable=0;movable=0;resizable=0;" value="" vertex="1">
+          <mxGeometry height="38" width="968" x="236" y="151" as="geometry" />
+        </mxCell>
+        <mxCell id="subject" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;fontFamily=Segoe UI;fontSize=17;fontColor=#000000;fontStyle=1;connectable=0;" value="Σύστημα TUC Lines" vertex="1">
+          <mxGeometry height="28" width="400" x="253" y="157" as="geometry" />
+        </mxCell>
+        <mxCell id="uc14" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Διαχείριση δικτύου και στόλου&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-14&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="258" as="geometry" />
+        </mxCell>
+        <mxCell id="uc15" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Διαχείριση προτύπων δρομολογίων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-15&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="207" as="geometry" />
+        </mxCell>
+        <mxCell id="uc16" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Διαχείριση μεμονωμένου δρομολογίου&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-16&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="309" as="geometry" />
+        </mxCell>
+        <mxCell id="uc19" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Έγκριση αναχώρησης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-19&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="360" as="geometry" />
+        </mxCell>
+        <mxCell id="uc22" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Ρύθμιση χρονικών ορίων λειτουργίας&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-22&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="411" as="geometry" />
+        </mxCell>
+        <mxCell id="uc23" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Εκτέλεση και έλεγχος προσομοίωσης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-23&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="462" as="geometry" />
+        </mxCell>
+        <mxCell id="uc7" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Αναζήτηση δρομολογίων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-07&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="513" as="geometry" />
+        </mxCell>
+        <mxCell id="uc3" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Τροποποίηση κράτησης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-03&lt;/span&gt;" vertex="1">
+          <mxGeometry height="59" width="247" x="312" y="948" as="geometry" />
+        </mxCell>
+        <mxCell id="uc8" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Ακύρωση κράτησης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-08&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="768" as="geometry" />
+        </mxCell>
+        <mxCell id="uc20" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Διαχείριση τιμών και εκπτώσεων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-20&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="564" as="geometry" />
+        </mxCell>
+        <mxCell id="uc21" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Διαχείριση πρακτορείων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-21&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="615" as="geometry" />
+        </mxCell>
+        <mxCell id="uc24" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Προβολή και εξαγωγή αναφορών&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-24&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="666" as="geometry" />
+        </mxCell>
+        <mxCell id="uc25" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Εισαγωγή και αποθήκευση/ανάκτηση δεδομένων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-25&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="717" as="geometry" />
+        </mxCell>
+        <mxCell id="uc26" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Χειρισμός εκκρεμοτήτων υπηρεσιών&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-26&lt;/span&gt;" vertex="1">
+          <mxGeometry height="46" width="447" x="324" y="819" as="geometry" />
+        </mxCell>
+        <mxCell id="admin" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Διαχειριστής&lt;/b&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="94" y="521" as="geometry" />
+        </mxCell>
+        <mxCell id="uc13" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Καταχώριση αναχώρησης και άφιξης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-13&lt;/span&gt;" vertex="1">
+          <mxGeometry height="48" width="325" x="858" y="359" as="geometry" />
+        </mxCell>
+        <mxCell id="pay" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Payment Gateways&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;«external system»&lt;/span&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="1305" y="613" as="geometry" />
+        </mxCell>
+        <mxCell id="agency" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Agency Service&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;«external system»&lt;/span&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="1305" y="768" as="geometry" />
+        </mxCell>
+        <mxCell id="weather" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Weather Service&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;«external system»&lt;/span&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="1305" y="883" as="geometry" />
+        </mxCell>
+        <mxCell id="edge0" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc14" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge1" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc15" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge2" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc16" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge3" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc19" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge4" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc22" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge5" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc23" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge6" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc7" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge7" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc3" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge8" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc8" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge9" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc20" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge10" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc21" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge11" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc24" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge12" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc25" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge13" edge="1" parent="1" source="admin" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc26" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      <mxCell id="uc17" value="&lt;b&gt;Αλλαγή κατηγορίας&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-17&lt;/span&gt;" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" vertex="1" parent="1"><mxGeometry as="geometry" x="628" y="995" width="260" height="59" /></mxCell><mxCell id="uc18" value="&lt;b&gt;Αλλαγή ονόματος επιβάτη&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-18&lt;/span&gt;" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" vertex="1" parent="1"><mxGeometry as="geometry" x="628" y="905" width="260" height="59" /></mxCell><mxCell id="uc28" value="&lt;b&gt;Πληρωμή διαφοράς&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-28&lt;/span&gt;" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" vertex="1" parent="1"><mxGeometry as="geometry" x="994" y="995" width="192" height="59" /></mxCell><mxCell id="uc36-uc3" value="" style="html=1;strokeWidth=1.65;strokeColor=#000000;endArrow=block;endFill=0;exitX=0;exitY=0.5;entryX=1;entryY=0.72;" edge="1" parent="1" source="uc17" target="uc3"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="uc37-uc3" value="" style="html=1;strokeWidth=1.65;strokeColor=#000000;endArrow=block;endFill=0;exitX=0;exitY=0.5;entryX=1;entryY=0.28;" edge="1" parent="1" source="uc18" target="uc3"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="uc36-uc38" value="«include»" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=open;endFill=0;dashed=1;dashPattern=6 4;labelBackgroundColor=#FFFFFF;" edge="1" parent="1" source="uc17" target="uc28"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-uc19-uc13" source="uc19" target="uc13" value="«extend»" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=open;endFill=0;dashed=1;dashPattern=6 4;labelBackgroundColor=#FFFFFF;"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-pay-uc8" source="pay" target="uc8" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-pay-uc26" source="pay" target="uc26" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-pay-uc28" source="pay" target="uc28" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1"><Array as="points"><mxPoint x="1224" y="925" /></Array></mxGeometry></mxCell><mxCell id="new-agency-uc26" source="agency" target="uc26" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-weather-uc26" source="weather" target="uc26" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1" /></mxCell></root>
+    </mxGraphModel>
+  </diagram>
+<diagram id="tuc-view-3" name="Αυτοματισμοί">
+    <mxGraphModel dx="1728" dy="1043" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="1140" background="#FFFFFF" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="boundary" parent="1" style="shape=rectangle;rounded=0;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.4;connectable=0;movable=0;resizable=0;" value="" vertex="1">
+          <mxGeometry height="916" width="970" x="235" y="150" as="geometry" />
+        </mxCell>
+        <mxCell id="boundary_header" parent="1" style="shape=rectangle;rounded=0;fillColor=#F2F2F2;strokeColor=none;strokeWidth=1.4;connectable=0;movable=0;resizable=0;" value="" vertex="1">
+          <mxGeometry height="38" width="968" x="236" y="151" as="geometry" />
+        </mxCell>
+        <mxCell id="subject" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacing=0;whiteSpace=wrap;fontFamily=Segoe UI;fontSize=17;fontColor=#000000;fontStyle=1;connectable=0;" value="Σύστημα TUC Lines" vertex="1">
+          <mxGeometry height="28" width="400" x="253" y="157" as="geometry" />
+        </mxCell>
+        <mxCell id="uc27" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Λήξη προσωρινών κρατήσεων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-27&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="207.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc29" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Άνοιγμα και κλείσιμο check-in και πωλήσεων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-29&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="294.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc12" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Οριστικοποίηση λίστας επιβίβασης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-12&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="381.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc13" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Καταχώριση αναχώρησης και άφιξης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-13&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="468.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc30" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Ενημέρωση δρομολογίων βάσει καιρού&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-30&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="555.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc31" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Διεκπεραίωση αιτημάτων πρακτορείων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-31&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="642.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc33" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Ενημέρωση επιβατών και πρακτορείων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-33&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="729.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc32" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Διεκπεραίωση αυτόματων επιστροφών&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-32&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="896.5" as="geometry" />
+        </mxCell>
+        <mxCell id="uc23" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Εκτέλεση και έλεγχος προσομοίωσης&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-23&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="981.5" as="geometry" />
+        </mxCell>
+        <mxCell id="clock" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Scheduler&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;«timer»&lt;/span&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="94" y="502" as="geometry" />
+        </mxCell>
+        <mxCell id="weather" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Weather Service&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;«external system»&lt;/span&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="1305" y="552" as="geometry" />
+        </mxCell>
+        <mxCell id="agency" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Agency Service&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;«external system»&lt;/span&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="1305" y="723" as="geometry" />
+        </mxCell>
+        <mxCell id="pay" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;align=center;labelWidth=216;overflow=visible;spacingTop=5;html=1;fontSize=15;fontFamily=Segoe UI;fontColor=#000000;fillColor=none;strokeColor=#000000;strokeWidth=2.4;" value="&lt;b&gt;Payment Gateways&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;«external system»&lt;/span&gt;" vertex="1">
+          <mxGeometry height="64" width="36" x="1305" y="879" as="geometry" />
+        </mxCell>
+        <mxCell id="uc35" parent="1" style="ellipse;perimeter=ellipsePerimeter;html=1;whiteSpace=wrap;align=center;verticalAlign=middle;fontSize=17;fontFamily=Segoe UI;fontColor=#000000;fillColor=#FFFFFF;strokeColor=#000000;strokeWidth=1.45;" value="&lt;b&gt;Αυτόματη επανάληψη αποτυχημένων κλήσεων&lt;/b&gt;&lt;br/&gt;&lt;span style=&quot;font-size:12px&quot;&gt;UC-35&lt;/span&gt;" vertex="1">
+          <mxGeometry height="57" width="490" x="474" y="811.5" as="geometry" />
+        </mxCell>
+        <mxCell id="edge0" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc27" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge1" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc29" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge2" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc12" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge3" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc13" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge4" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc30" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge5" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc31" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge6" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc33" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge7" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc32" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge8" edge="1" parent="1" source="weather" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc30" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge9" edge="1" parent="1" source="agency" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc31" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge10" edge="1" parent="1" source="agency" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc33" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge11" edge="1" parent="1" source="agency" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc32" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge12" edge="1" parent="1" source="pay" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;" target="uc32" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      <mxCell id="clock-uc23" edge="1" parent="1" source="clock" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;" target="uc23" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="new-clock-uc35" source="clock" target="uc35" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=1;exitY=0.333;entryX=0;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-weather-uc35" source="weather" target="uc35" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-agency-uc35" source="agency" target="uc35" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1" /></mxCell><mxCell id="new-pay-uc35" source="pay" target="uc35" value="" edge="1" parent="1" style="html=1;strokeWidth=1.65;strokeColor=#000000;fontColor=#000000;fontFamily=Segoe UI;fontSize=13;exitX=0;exitY=0.333;entryX=1;entryY=0.5;endArrow=none;"><mxGeometry as="geometry" relative="1" /></mxCell></root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
