@@ -1,0 +1,4 @@
+NAME: Coffee
+TYPE: DefaultDrink
+PRICE: 120
+INGREDIENTS: PWD:COFFEE:20

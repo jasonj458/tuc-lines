@@ -1,6 +1,14 @@
 # Κώδικας μαθήματος
 
-- [Εργαστήριο 5 — εισιτήρια TUC Lines](labs/lab-05-ticketing). Η [άσκηση](labs/lab-05-ticketing/exercise) και η [λύση](labs/lab-05-ticketing/solution) είναι χωριστά projects Eclipse. Η λύση περιέχει παραδείγματα Factory και Singleton.
-- [Mock client](mock-client). Περιλαμβάνει τον [πηγαίο κώδικα](mock-client/src) και το [JAR](mock-client/lib/tucmock-client.jar) του μαθήματος για πρακτορεία, καιρό και αρχικά δεδομένα. Χρειάζεται Java 17 ή νεότερη.
+| Εργαστήριο | Έκδοση | Χρήση |
+| --- | --- | --- |
+| 3–4 · MVC | [Full](labs/lab-03-04-mvc/full) | Οργάνωση του GUI, του μοντέλου και των controllers. |
+| 5 · Εισιτήρια TUC Lines | [Άσκηση](labs/lab-05-ticketing/exercise), [λύση](labs/lab-05-ticketing/solution) | Factory και Singleton στην έκδοση εισιτηρίων. |
+| 6 · DAO / Abstract Factory | [Full](labs/lab-06-dao-abstract-factory/full) | Αποθήκευση και ανάκτηση δεδομένων. |
+| 7 · Strategy / Chain of Responsibility | [Full](labs/lab-07-strategy-chain-of-responsibility/full) | Πολιτικές και διαδοχικοί έλεγχοι αιτημάτων. |
+| 8 · Prototype / Builder | [v2](labs/lab-08-prototype-builder/v2) | Πρότυπα δρομολογίων και σύνθετα αιτήματα κράτησης. |
+| Mock client | [Πηγαίος κώδικας](mock-client/src), [JAR](mock-client/lib/tucmock-client.jar) | Πρακτορεία, καιρός και εισαγωγή αρχικών δεδομένων. |
+
+Κάθε έκδοση εργαστηρίου ανοίγει ως χωριστό project στο Eclipse. Ο mock client χρειάζεται Java 17 ή νεότερη.
 
 Πηγή: υλικό του ΠΛΗ302, Πολυτεχνείο Κρήτης.
