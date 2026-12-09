@@ -1,6 +1,6 @@
 package gr.tuc.tuclines.model;
 
-enum VechicleCategory {
+enum VehicleCategory {
     CAR,
     MOTORCYCLE,
     TRUCK

@@ -5,6 +5,7 @@ enum TripStatus {
     CHECK_IN_OPEN,
     CHECK_IN_CLOSED,
     DELAYED,
+    DEPARTED,
     COMPLETED,
     CANCELLED
 }

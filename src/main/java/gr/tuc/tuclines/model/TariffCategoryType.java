@@ -1,6 +1,6 @@
 package gr.tuc.tuclines.model;
 
-enum TarrifCategoryType {
+enum TariffCategoryType {
     SEAT,
-    VECHICLE
+    VEHICLE
 }
