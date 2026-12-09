@@ -1,3 +1,15 @@
 /target/
 *.class
 .env
+
+# Δεδομένα που γράφει η εφαρμογή κατά την εκτέλεση (όχι τα δεδομένα επίδειξης)
+/data/runtime/
+
+# IDE (τα Eclipse αρχεία των εργαστηρίων στο course-code μένουν)
+/.idea/
+*.iml
+/.vscode/
+/.classpath
+/.project
+/.settings/
+/bin/

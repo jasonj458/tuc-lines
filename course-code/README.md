@@ -7,7 +7,7 @@
 | 6 · DAO / Abstract Factory | [Full](labs/lab-06-dao-abstract-factory/full) | Αποθήκευση και ανάκτηση δεδομένων. |
 | 7 · Strategy / Chain of Responsibility | [Full](labs/lab-07-strategy-chain-of-responsibility/full) | Πολιτικές και διαδοχικοί έλεγχοι αιτημάτων. |
 | 8 · Prototype / Builder | [v2](labs/lab-08-prototype-builder/v2) | Πρότυπα δρομολογίων και σύνθετα αιτήματα κράτησης. |
-| Mock client | [Πηγαίος κώδικας](mock-client/src), [JAR](mock-client/lib/tucmock-client.jar) | Πρακτορεία, καιρός και εισαγωγή αρχικών δεδομένων. |
+| Mock client | [Πηγαίος κώδικας](mock-client/src), [JAR](../lib/tucmock-client.jar) | Πρακτορεία, καιρός και εισαγωγή αρχικών δεδομένων. |
 
 Κάθε έκδοση εργαστηρίου ανοίγει ως χωριστό project στο Eclipse. Ο mock client χρειάζεται Java 17 ή νεότερη.
 
