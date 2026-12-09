@@ -8,3 +8,5 @@
 | GUI storyboards | [7.1–7.13](storyboards) | [draw.io](storyboards/GUI-Storyboards.drawio) |
 | Μοντέλο πεδίου | [8.1–8.4](domain-model) | [PlantUML](domain-model) |
 | Καταστάσεις δρομολογίου και κράτησης | [8.5–8.6](state-machines) | [Trip](state-machines/Trip.puml), [Booking](state-machines/Booking.puml) |
+| Διαγράμματα δραστηριοτήτων (Φάση ΙΙ, E σ. 4) | εκκρεμεί | [placeholder](activity-diagrams) |
+| Διάγραμμα κλάσεων σχεδίασης (Φάση ΙΙΙ) | εκκρεμεί | [placeholder](class-diagram) |

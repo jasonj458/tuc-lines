@@ -13,6 +13,17 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
+    <dependencies>
+        <!-- Αμετάβλητο API του mock server (πρακτορεία, καιρός, αρχικά δεδομένα). -->
+        <dependency>
+            <groupId>gr.tuc.plh302</groupId>
+            <artifactId>tucmock-client</artifactId>
+            <version>1.0</version>
+            <scope>system</scope>
+            <systemPath>${project.basedir}/lib/tucmock-client.jar</systemPath>
+        </dependency>
+    </dependencies>
+
     <build>
         <plugins>
             <plugin>
