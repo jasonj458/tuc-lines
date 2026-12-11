@@ -17,8 +17,11 @@ import org.junit.jupiter.api.Test;
 
 import gr.tuc.tuclines.interfaces.AgencyRequestResult;
 import gr.tuc.tuclines.interfaces.IntegrationException;
+import gr.tuc.tuclines.interfaces.ResultsReport;
 import gr.tuc.tuclines.interfaces.SalesEvent;
+import gr.tuc.tuclines.interfaces.SalesEventsReport;
 import gr.tuc.tuclines.interfaces.SalesItem;
+import gr.tuc.tuclines.interfaces.SeatAssignment;
 import gr.tuc.tuclines.model.operations.WeatherBulletin;
 
 /**
@@ -174,10 +177,36 @@ class IntegrationFakesTest {
         assertThrows(IntegrationException.class, () -> sender.postResults(List.of(second)));
         assertEquals(List.of(first), sender.postedResults());
         sender.clearFailure();
-        sender.postResults(List.of(second, second));
-        sender.postSalesEvents(List.of(duplicate));
+        assertEquals(2, sender.postResults(List.of(second, second)).stored());
+        var report = sender.postSalesEvents(List.of(duplicate));
         assertEquals(List.of(second), sender.postedResults());
         assertEquals(List.of(sold), sender.postedSalesEvents());
+        assertEquals(0, report.stored());
+        assertEquals(List.of("E"), report.duplicates());
+        assertTrue(report.isComplete());
+    }
+
+    @Test
+    void reportsSeparatePermanentErrorsFromDuplicates() {
+        assertTrue(new ResultsReport(1, List.of(), List.of()).isComplete());
+        assertFalse(new ResultsReport(0, List.of("R9"), List.of()).isComplete());
+        assertFalse(new ResultsReport(0, List.of(), List.of("bad status")).isComplete());
+        assertTrue(new SalesEventsReport(0, List.of("E1"), List.of()).isComplete());
+        assertFalse(new SalesEventsReport(0, List.of(), List.of("E2")).isComplete());
+        assertTrue(new ResultsReport(0, null, null).unknownRequestIds().isEmpty());
+    }
+
+    @Test
+    void acceptedResultCarriesSeatAssignments() {
+        var seats = List.of(SeatAssignment.forPassenger(0, "4012"),
+                SeatAssignment.forAccommodation(0, 1, "4003"));
+        var result = AgencyRequestResult.accepted("R1", "X7K2QP", null, null, TO, seats);
+
+        assertEquals(seats, result.assignments());
+        assertTrue(AgencyRequestResult.accepted("R2", "B", null, null, TO).assignments().isEmpty());
+        assertTrue(AgencyRequestResult.rejected("R3", "no seats", TO).assignments().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> SeatAssignment.forPassenger(0, " "));
+        assertThrows(IllegalArgumentException.class, () -> new SeatAssignment(null, null, null, "4012"));
     }
 
     @Test

@@ -2,6 +2,7 @@ package gr.tuc.tuclines.interfaces;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -15,6 +16,7 @@ import java.util.Objects;
  * @param bookingCode   ο κωδικός κράτησης που δημιουργήθηκε ή {@code null}
  * @param netAmount     το ποσό χρέωσης/πίστωσης του wallet ή {@code null}
  * @param walletBalance η οφειλή του πρακτορείου μετά την κίνηση ή {@code null}
+ * @param assignments   οι θέσεις που δόθηκαν· κενή λίστα αν δεν υπάρχουν
  */
 public record AgencyRequestResult(
         String requestId,
@@ -23,7 +25,8 @@ public record AgencyRequestResult(
         LocalDateTime processedAt,
         String bookingCode,
         BigDecimal netAmount,
-        BigDecimal walletBalance) {
+        BigDecimal walletBalance,
+        List<SeatAssignment> assignments) {
 
     /** Η κατάσταση που δέχεται το Agency Service. */
     public enum Status {
@@ -40,10 +43,11 @@ public record AgencyRequestResult(
         if (status == Status.REJECTED && (reason == null || reason.isBlank())) {
             throw new IllegalArgumentException("Το reason είναι υποχρεωτικό όταν status = REJECTED");
         }
+        assignments = assignments == null ? List.of() : List.copyOf(assignments);
     }
 
     /**
-     * Αποδεκτό αποτέλεσμα.
+     * Αποδεκτό αποτέλεσμα χωρίς θέσεις (π.χ. SETTLEMENT ή CANCEL).
      *
      * @param requestId     το αναγνωριστικό του αιτήματος
      * @param bookingCode   ο κωδικός κράτησης
@@ -54,8 +58,24 @@ public record AgencyRequestResult(
      */
     public static AgencyRequestResult accepted(String requestId, String bookingCode, BigDecimal netAmount,
             BigDecimal walletBalance, LocalDateTime processedAt) {
+        return accepted(requestId, bookingCode, netAmount, walletBalance, processedAt, List.of());
+    }
+
+    /**
+     * Αποδεκτό αποτέλεσμα με τις θέσεις που δόθηκαν (RESERVE, ISSUE).
+     *
+     * @param requestId     το αναγνωριστικό του αιτήματος
+     * @param bookingCode   ο κωδικός κράτησης
+     * @param netAmount     το ποσό χρέωσης/πίστωσης του wallet
+     * @param walletBalance η οφειλή του πρακτορείου μετά την κίνηση
+     * @param processedAt   η ώρα επεξεργασίας
+     * @param assignments   οι θέσεις
+     * @return το αποτέλεσμα
+     */
+    public static AgencyRequestResult accepted(String requestId, String bookingCode, BigDecimal netAmount,
+            BigDecimal walletBalance, LocalDateTime processedAt, List<SeatAssignment> assignments) {
         return new AgencyRequestResult(requestId, Status.ACCEPTED, null, processedAt, bookingCode, netAmount,
-                walletBalance);
+                walletBalance, assignments);
     }
 
     /**
@@ -67,6 +87,6 @@ public record AgencyRequestResult(
      * @return το αποτέλεσμα
      */
     public static AgencyRequestResult rejected(String requestId, String reason, LocalDateTime processedAt) {
-        return new AgencyRequestResult(requestId, Status.REJECTED, reason, processedAt, null, null, null);
+        return new AgencyRequestResult(requestId, Status.REJECTED, reason, processedAt, null, null, null, List.of());
     }
 }
