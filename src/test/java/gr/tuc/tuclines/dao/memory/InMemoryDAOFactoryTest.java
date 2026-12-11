@@ -12,6 +12,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.network.Route;
@@ -160,8 +161,32 @@ class InMemoryDAOFactoryTest {
         trips.save("T1", new Trip(), "R2", day);
         assertTrue(trips.findByRouteAndDate("R1", day).isEmpty());
         trips.delete("T2");
-        trips.save("T1", new Trip());
+        var updated = new Trip();
+        trips.save("T1", updated);
+        assertEquals(List.of(updated), trips.findByRouteAndDate("R2", day));
+        trips.delete("T1");
         assertTrue(trips.findByRouteAndDate("R2", day).isEmpty());
+    }
+
+    @Test
+    void updateThroughTheInterfaceKeepsTheTripSearchable() {
+        var factory = new InMemoryDAOFactory();
+        var day = LocalDate.of(2027, 7, 6);
+        factory.getTripDAO().save("T1", new Trip(), "CHQ-PIR", day);
+
+        TripDAO trips = factory.getTripDAO();
+        var updated = new Trip();
+        trips.save("T1", updated);
+
+        assertEquals(List.of(updated), trips.findByRouteAndDate("CHQ-PIR", day));
+    }
+
+    @Test
+    void tripSavedWithoutDepartureIsNotSearchable() {
+        var trips = new InMemoryDAOFactory().getTripDAO();
+        trips.save("T1", new Trip());
+        assertEquals(1, trips.findAll().size());
+        assertTrue(trips.findByRouteAndDate("R1", LocalDate.of(2027, 7, 5)).isEmpty());
     }
 
     @Test

@@ -29,11 +29,13 @@ public final class InMemoryTripDAO extends InMemoryDAO<Trip> implements TripDAO 
         departures.put(id, new Departure(routeCode, date));
     }
 
-    /** Χωρίς στοιχεία αναχώρησης η εγγραφή είναι διαθέσιμη μόνο μέσω ID και findAll. */
+    /**
+     * Ενημέρωση μέσω {@link TripDAO}: κρατά τη γραμμή και την ημερομηνία που υπάρχουν ήδη.
+     * Νέο δρομολόγιο χωρίς στοιχεία αναχώρησης βρίσκεται μόνο μέσω ID και findAll.
+     */
     @Override
     public synchronized void save(String id, Trip trip) {
         super.save(id, trip);
-        departures.remove(id);
     }
 
     @Override
