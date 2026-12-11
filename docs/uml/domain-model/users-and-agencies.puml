@@ -2,9 +2,10 @@
 skinparam classAttributeIconSize 0
 hide empty methods
 
-enum NotificationChannel <<enumeration>> {
+enum ChannelType <<enumeration>> {
   EMAIL
   SMS
+  IN_APP
 }
 
 enum PaymentMethodType <<enumeration>> {
@@ -43,7 +44,7 @@ class Customer <<entity>> {
   email : String
   phone : String
   billingDetails : String
-  notificationChannel : NotificationChannel
+  notificationChannel : ChannelType
 }
 
 class PortStaff <<entity>> {
