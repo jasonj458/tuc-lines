@@ -1,6 +1,9 @@
 package gr.tuc.tuclines.interfaces;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * Η απάντηση του {@code POST /agency-service/sales-events}: {@code {stored, duplicates, unknownSailing}}.
@@ -23,8 +26,21 @@ public record SalesEventsReport(int stored, List<String> duplicates, List<String
         unknownSailing = unknownSailing == null ? List.of() : List.copyOf(unknownSailing);
     }
 
-    /** {@code true} όταν καταμετρήθηκαν όλες οι δηλώσεις της παρτίδας. */
-    public boolean isComplete(int submittedCount) {
-        return (long) stored + duplicates.size() == submittedCount && unknownSailing.isEmpty();
+    /** {@code true} όταν καταμετρήθηκαν όλες οι δηλώσεις και τα διπλότυπα ανήκουν στην παρτίδα. */
+    public boolean isComplete(List<String> submittedEventIds) {
+        Objects.requireNonNull(submittedEventIds, "submittedEventIds");
+        if (!unknownSailing.isEmpty() || (long) stored + duplicates.size() != submittedEventIds.size()) {
+            return false;
+        }
+        Map<String, Integer> remaining = new HashMap<>();
+        for (String id : submittedEventIds) {
+            remaining.merge(id, 1, Integer::sum);
+        }
+        for (String id : duplicates) {
+            if (remaining.merge(id, -1, Integer::sum) < 0) {
+                return false;
+            }
+        }
+        return true;
     }
 }

@@ -25,6 +25,7 @@ public class BookingException extends Exception {
         NOT_MODIFIABLE,
         TICKET_NOT_FOUND,
         INVALID_DISCOUNT,
+        PRICE_CHANGED,
         GROUP_LIMIT_EXCEEDED,
         PAYMENT_FAILED,
         PAYMENT_UNRESOLVED

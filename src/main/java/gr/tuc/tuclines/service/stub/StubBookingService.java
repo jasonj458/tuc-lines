@@ -362,21 +362,27 @@ public final class StubBookingService implements BookingService {
             return new PriceDifference(code, id, category, ZERO);
         }
         TripPricing trip = confirmed.get(code).tripPricing;
-        BigDecimal difference = pricing.quoteCategoryDifference(
-                trip.forPassenger(p.details()), p.with(p.details().fullName(), category));
-        if (difference == null || difference.stripTrailingZeros().scale() > 2) {
-            throw invalid("Μη έγκυρη διαφορά τιμής.");
+        BigDecimal price = pricing.quoteCategoryPrice(
+                trip.forPassenger(p.with(p.details().fullName(), category)));
+        if (price == null || price.signum() < 0 || price.stripTrailingZeros().scale() > 2) {
+            throw invalid("Μη έγκυρη τιμή αλλαγής κατηγορίας.");
         }
-        if (p.amount().add(difference).signum() < 0) {
-            throw invalid("Ασύμβατη τιμή αλλαγής.");
-        }
-        return new PriceDifference(code, id, category, difference);
+        return new PriceDifference(code, id, category, price.subtract(p.amount()));
     }
 
     @Override
-    public synchronized BookingSummary changeCategory(String code, String id, SeatCategory category)
-            throws BookingException {
+    public synchronized BookingSummary changeCategory(PriceDifference acceptedQuote) throws BookingException {
+        if (acceptedQuote == null) {
+            throw invalid("Λείπει η επιβεβαιωμένη διαφορά τιμής.");
+        }
+        String code = acceptedQuote.bookingCode();
+        String id = acceptedQuote.ticketNumber();
+        SeatCategory category = acceptedQuote.requestedCategory();
         BigDecimal due = quoteCategoryChange(code, id, category).amountDue();
+        if (due.compareTo(acceptedQuote.amountDue()) != 0) {
+            throw new BookingException("Η διαφορά τιμής άλλαξε και χρειάζεται νέα επιβεβαίωση.",
+                    BookingException.Reason.PRICE_CHANGED);
+        }
         Issued current = confirmed.get(code);
         Passenger p = current.people.get(id);
         if (category == p.category()) {
@@ -432,7 +438,8 @@ public final class StubBookingService implements BookingService {
                 || request.amount().compareTo(receipt.amount()) != 0
                 || request.method() != receipt.method()
                 || (receipt.status() == TransactionStatus.SUCCEEDED && booking != null
-                        && isAfterDeadline(booking, receipt.paidAt()))) {
+                        && (receipt.paidAt().isBefore(booking.hold().createdAt())
+                                || isAfterDeadline(booking, receipt.paidAt())))) {
             throw markUnresolved(request.bookingCode(), attempt, null);
         }
         acceptStatus(request.bookingCode(), attempt, receipt.transactionId(), receipt.status());

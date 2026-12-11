@@ -1,7 +1,6 @@
 package gr.tuc.tuclines.interfaces;
 
 import java.math.BigDecimal;
-import java.util.List;
 
 /**
  * Υπολογισμός τιμής ανά γραμμή, εποχή, κατηγορία θέσης, όχημα και έκπτωση.
@@ -18,24 +17,15 @@ public interface PricingService {
     PriceQuote quote(PricingRequest request) throws BookingException;
 
     /**
-     * Διαφορά για αλλαγή κατηγορίας του ίδιου επιβάτη στο ίδιο δρομολόγιο.
-     * Η προεπιλογή συγκρίνει δύο προσφορές ενός επιβάτη με τους ίδιους όρους.
-     * Υλοποιήσεις με ειδική πολιτική για αλλαγές εισιτηρίων μπορούν να την ορίσουν εδώ.
+     * Τρέχουσα τιμή του εισιτηρίου αφού αλλάξει κατηγορία.
+     * Η υπηρεσία κράτησης τη συγκρίνει με την τιμή του εκδομένου εισιτηρίου.
      */
-    default BigDecimal quoteCategoryDifference(PricingRequest current, PassengerRequest replacement)
-            throws BookingException {
-        if (current == null || replacement == null || current.passengers().size() != 1
-                || !current.vehicles().isEmpty()) {
+    default BigDecimal quoteCategoryPrice(PricingRequest request) throws BookingException {
+        if (request == null || request.passengers().size() != 1 || !request.vehicles().isEmpty()) {
             throw invalidChangeQuote();
         }
-        PassengerRequest passenger = current.passengers().get(0);
-        var next = new PricingRequest(current.tripCode(), current.routeCode(), current.departureDate(),
-                List.of(replacement), List.of(), current.promoCode());
-        return passengerAmount(quote(next), replacement).subtract(passengerAmount(quote(current), passenger));
-    }
-
-    private static BigDecimal passengerAmount(PriceQuote quote, PassengerRequest expected)
-            throws BookingException {
+        PassengerRequest expected = request.passengers().get(0);
+        PriceQuote quote = quote(request);
         if (quote == null || quote.passengers().size() != 1 || !quote.vehicles().isEmpty()) {
             throw invalidChangeQuote();
         }

@@ -63,16 +63,14 @@ public interface BookingService {
             throws BookingException;
 
     /**
-     * Διακανονίζει τυχόν διαφορά και εφαρμόζει την αλλαγή μόνο μετά την επιτυχία.
+     * Διακανονίζει τη διαφορά που επιβεβαίωσε ο πελάτης και εφαρμόζει την αλλαγή.
+     * Αν η διαφορά έχει αλλάξει, απαιτείται νέα επιβεβαίωση πριν από οποιαδήποτε συναλλαγή.
      *
-     * @param bookingCode  ο κωδικός της κράτησης
-     * @param ticketNumber ο αριθμός του εισιτηρίου
-     * @param newCategory  η νέα κατηγορία θέσης
+     * @param acceptedQuote η διαφορά που δέχτηκε ο πελάτης από το {@link #quoteCategoryChange}
      * @return η ενημερωμένη σύνοψη της κράτησης
-     * @throws BookingException αν η κράτηση δεν έχει εκδοθεί ή το εισιτήριο δεν βρεθεί
+     * @throws BookingException με PRICE_CHANGED αν η διαφορά έχει αλλάξει
      */
-    BookingSummary changeCategory(String bookingCode, String ticketNumber, SeatCategory newCategory)
-            throws BookingException;
+    BookingSummary changeCategory(PriceDifference acceptedQuote) throws BookingException;
 
     /**
      * Ξεκλειδώνει κράτηση με αβέβαιη συναλλαγή (PAYMENT_UNRESOLVED), αφού ο πάροχος

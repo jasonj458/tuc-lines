@@ -183,7 +183,7 @@ class IntegrationFakesTest {
         assertEquals(List.of(sold), sender.postedSalesEvents());
         assertEquals(0, report.stored());
         assertEquals(List.of("E"), report.duplicates());
-        assertTrue(report.isComplete(1));
+        assertTrue(report.isComplete(List.of("E")));
     }
 
     @Test
@@ -191,8 +191,8 @@ class IntegrationFakesTest {
         assertTrue(new ResultsReport(1, List.of(), List.of()).isComplete(1));
         assertFalse(new ResultsReport(0, List.of("R9"), List.of()).isComplete(1));
         assertFalse(new ResultsReport(0, List.of(), List.of("bad status")).isComplete(1));
-        assertTrue(new SalesEventsReport(0, List.of("E1"), List.of()).isComplete(1));
-        assertFalse(new SalesEventsReport(0, List.of(), List.of("E2")).isComplete(1));
+        assertTrue(new SalesEventsReport(0, List.of("E1"), List.of()).isComplete(List.of("E1")));
+        assertFalse(new SalesEventsReport(0, List.of(), List.of("E2")).isComplete(List.of("E2")));
         assertTrue(new ResultsReport(0, null, null).unknownRequestIds().isEmpty());
     }
 
@@ -235,7 +235,17 @@ class IntegrationFakesTest {
     void reportsDoNotTreatUnaccountedEntriesAsDelivered() {
         assertFalse(new ResultsReport(1, List.of(), List.of()).isComplete(2));
         assertFalse(new ResultsReport(2, List.of(), List.of()).isComplete(1));
-        assertFalse(new SalesEventsReport(1, List.of("E2"), List.of()).isComplete(3));
-        assertTrue(new SalesEventsReport(1, List.of("E2"), List.of()).isComplete(2));
+        assertFalse(new SalesEventsReport(1, List.of("E2"), List.of()).isComplete(List.of("E1", "E2", "E3")));
+        assertTrue(new SalesEventsReport(1, List.of("E2"), List.of()).isComplete(List.of("E1", "E2")));
+    }
+
+    @Test
+    void salesReportChecksWhichEventIdsWereDuplicates() {
+        assertFalse(new SalesEventsReport(0, List.of("UNRELATED-ID"), List.of())
+                .isComplete(List.of("E1")));
+        assertFalse(new SalesEventsReport(0, List.of("E1", "E1"), List.of())
+                .isComplete(List.of("E1", "E2")));
+        assertTrue(new SalesEventsReport(0, List.of("E1", "E1"), List.of())
+                .isComplete(List.of("E1", "E1")));
     }
 }
