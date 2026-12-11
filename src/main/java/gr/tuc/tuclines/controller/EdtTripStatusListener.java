@@ -8,12 +8,12 @@ import gr.tuc.tuclines.model.network.TripStatus;
 
 /**
  * Προσαρμογέας EDT για ακροατές κατάστασης δρομολογίου.
- * Κανόνας GUI: οι listeners του GUI δεν ενημερώνουν απευθείας Swing components
- * εκτός EDT. Όταν η ειδοποίηση έρχεται από άλλο thread (π.χ. simulation/service),
- * η κλήση προωθείται στο EDT μέσω {@link SwingUtilities#invokeLater(Runnable)}.
+ * Όλες οι αλλαγές μπαίνουν στην ίδια ουρά, ακόμη και από το EDT.
+ * Στο κλείσιμο της οθόνης κάνουμε detach και close στο EDT.
  */
-public final class EdtTripStatusListener implements TripStatusListener {
+public final class EdtTripStatusListener implements TripStatusListener, AutoCloseable {
 
+    private volatile boolean closed;
     private final TripStatusListener delegate;
 
     public EdtTripStatusListener(TripStatusListener delegate) {
@@ -25,10 +25,18 @@ public final class EdtTripStatusListener implements TripStatusListener {
 
     @Override
     public void onTripStatusChanged(Trip trip, TripStatus previousStatus, TripStatus newStatus) {
-        if (SwingUtilities.isEventDispatchThread()) {
-            delegate.onTripStatusChanged(trip, previousStatus, newStatus);
-            return;
+        if (!closed) {
+            SwingUtilities.invokeLater(() -> {
+                if (!closed) {
+                    delegate.onTripStatusChanged(trip, previousStatus, newStatus);
+                }
+            });
         }
-        SwingUtilities.invokeLater(() -> delegate.onTripStatusChanged(trip, previousStatus, newStatus));
+    }
+
+    /** Αγνοεί και τις ειδοποιήσεις που περιμένουν ακόμη στην ουρά. */
+    @Override
+    public void close() {
+        closed = true;
     }
 }

@@ -8,12 +8,12 @@ import gr.tuc.tuclines.model.booking.BookingStatus;
 
 /**
  * Προσαρμογέας EDT για ακροατές κατάστασης κράτησης.
- * Κανόνας GUI: οι listeners του GUI δεν ενημερώνουν απευθείας Swing components
- * εκτός EDT. Όταν η ειδοποίηση έρχεται από άλλο thread (π.χ. simulation/service),
- * η κλήση προωθείται στο EDT μέσω {@link SwingUtilities#invokeLater(Runnable)}.
+ * Όλες οι αλλαγές μπαίνουν στην ίδια ουρά, ακόμη και από το EDT.
+ * Στο κλείσιμο της οθόνης κάνουμε detach και close στο EDT.
  */
-public final class EdtBookingListener implements BookingListener {
+public final class EdtBookingListener implements BookingListener, AutoCloseable {
 
+    private volatile boolean closed;
     private final BookingListener delegate;
 
     public EdtBookingListener(BookingListener delegate) {
@@ -25,10 +25,18 @@ public final class EdtBookingListener implements BookingListener {
 
     @Override
     public void onBookingStatusChanged(Booking booking, BookingStatus previousStatus, BookingStatus newStatus) {
-        if (SwingUtilities.isEventDispatchThread()) {
-            delegate.onBookingStatusChanged(booking, previousStatus, newStatus);
-            return;
+        if (!closed) {
+            SwingUtilities.invokeLater(() -> {
+                if (!closed) {
+                    delegate.onBookingStatusChanged(booking, previousStatus, newStatus);
+                }
+            });
         }
-        SwingUtilities.invokeLater(() -> delegate.onBookingStatusChanged(booking, previousStatus, newStatus));
+    }
+
+    /** Αγνοεί και τις ειδοποιήσεις που περιμένουν ακόμη στην ουρά. */
+    @Override
+    public void close() {
+        closed = true;
     }
 }
