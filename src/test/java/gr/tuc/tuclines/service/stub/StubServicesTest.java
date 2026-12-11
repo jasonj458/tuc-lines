@@ -367,6 +367,60 @@ class StubServicesTest {
         assertEquals(800, inventory.availability("TRIP-2").seats(SeatCategory.DECK));
     }
 
+    @Test
+    void paymentRunsOutsideTheInventoryLock() throws Exception {
+        var chargeStarted = new java.util.concurrent.CountDownLatch(1);
+        var releaseCharge = new java.util.concurrent.CountDownLatch(1);
+        var delegate = new StubPaymentService(CLOCK);
+        var blockingPayments = new PaymentService() {
+            @Override
+            public PaymentReceipt charge(PaymentRequest request, UUID attemptId) throws BookingException {
+                chargeStarted.countDown();
+                try {
+                    if (!releaseCharge.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new BookingException("timeout", BookingException.Reason.PAYMENT_UNRESOLVED);
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new BookingException("interrupted", BookingException.Reason.PAYMENT_UNRESOLVED,
+                            interrupted);
+                }
+                return delegate.charge(request, attemptId);
+            }
+
+            @Override
+            public RefundReceipt refund(RefundRequest request, UUID attemptId) throws BookingException {
+                return delegate.refund(request, attemptId);
+            }
+
+            @Override
+            public boolean hasNoPaymentEffect(UUID attemptId) {
+                return delegate.hasNoPaymentEffect(attemptId);
+            }
+        };
+        var service = new StubBookingService(inventory, pricing, blockingPayments, CLOCK);
+        var pending = service.createBooking(bookingRequest());
+        var confirmExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var inventoryExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var confirmation = confirmExecutor.submit(
+                    () -> service.confirmBooking(pending.bookingCode(), paymentFor(pending)));
+            assertTrue(chargeStarted.await(2, java.util.concurrent.TimeUnit.SECONDS));
+
+            var availability = inventoryExecutor.submit(() -> inventory.availability("TRIP-1"));
+            assertEquals(798, availability.get(2, java.util.concurrent.TimeUnit.SECONDS)
+                    .seats(SeatCategory.DECK));
+
+            releaseCharge.countDown();
+            assertEquals(3, confirmation.get(2, java.util.concurrent.TimeUnit.SECONDS)
+                    .ticketNumbers().size());
+        } finally {
+            releaseCharge.countDown();
+            confirmExecutor.shutdownNow();
+            inventoryExecutor.shutdownNow();
+        }
+    }
+
     private static class TestClock extends Clock {
         private Instant time = CLOCK.instant();
 

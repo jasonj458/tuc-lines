@@ -3,10 +3,12 @@ package gr.tuc.tuclines.service.stub;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import gr.tuc.tuclines.interfaces.Availability;
 import gr.tuc.tuclines.interfaces.BookingException;
@@ -40,6 +42,8 @@ public final class StubInventoryService implements InventoryService {
     private record Allocation(Hold hold, InventoryRequest request, boolean issued) {}
 
     private final Map<String, Allocation> holds = new LinkedHashMap<>();
+    // Δεσμεύσεις που βρίσκονται σε συναλλαγή εκτός του κλειδώματος.
+    private final Set<String> settling = new HashSet<>();
     private int holdSequence;
 
     /** Δημιουργεί το stub με το ρολόι του συστήματος. */
@@ -64,7 +68,8 @@ public final class StubInventoryService implements InventoryService {
 
     private Availability availableAfter(String trip, String replaced, InventoryRequest next,
             LocalDateTime now) throws BookingException {
-        holds.values().removeIf(a -> !a.issued() && now.isAfter(a.hold().expiresAt()));
+        holds.values().removeIf(a -> !a.issued() && !settling.contains(a.hold().holdId())
+                && now.isAfter(a.hold().expiresAt()));
         var seats = new EnumMap<>(SEATS);
         var vehicles = new EnumMap<>(VEHICLES);
         for (Allocation allocation : holds.values()) {
@@ -82,9 +87,12 @@ public final class StubInventoryService implements InventoryService {
     private static void subtract(InventoryRequest request, Map<SeatCategory, Integer> seats,
             Map<VehicleCategory, Integer> vehicles) throws BookingException {
         for (var seat : request.seats()) {
-            if (seats.merge(seat.category(), -seat.count(), Integer::sum) < 0) {
+            // long ώστε το άθροισμα να μην μπορεί να υπερχειλίσει για μεγάλα counts.
+            long remaining = (long) seats.getOrDefault(seat.category(), 0) - seat.count();
+            if (remaining < 0) {
                 throw new BookingException("Ανεπαρκείς θέσεις.", BookingException.Reason.NO_AVAILABILITY);
             }
+            seats.put(seat.category(), Math.toIntExact(remaining));
         }
         for (var vehicle : request.vehicles()) {
             if (vehicles.merge(vehicle.category(), -1, Integer::sum) < 0) {
@@ -124,6 +132,10 @@ public final class StubInventoryService implements InventoryService {
 
     @Override
     public synchronized void release(String holdId) throws BookingException {
+        if (settling.contains(holdId)) {
+            throw new BookingException("Η δέσμευση βρίσκεται σε συναλλαγή.",
+                    BookingException.Reason.INVALID_REQUEST);
+        }
         if (find(holdId).issued()) {
             throw new BookingException("Απαιτείται ακύρωση.", BookingException.Reason.NOT_CANCELLABLE);
         }
@@ -131,24 +143,49 @@ public final class StubInventoryService implements InventoryService {
     }
 
     @Override
-    public synchronized void settle(String holdId, Optional<InventoryRequest> remaining,
+    public void settle(String holdId, Optional<InventoryRequest> remaining,
             Settlement settlement) throws BookingException {
-        Allocation current = find(holdId);
-        Hold hold = current.hold();
-        LocalDateTime now = LocalDateTime.now(clock);
-        if (!current.issued() && now.isAfter(hold.expiresAt())) {
-            holds.remove(holdId);
-            throw new BookingException("Ληγμένη δέσμευση.", BookingException.Reason.HOLD_EXPIRED);
+        Objects.requireNonNull(remaining, "remaining");
+        Objects.requireNonNull(settlement, "settlement");
+        Hold hold;
+        synchronized (this) {
+            if (!settling.add(holdId)) {
+                throw new BookingException("Η δέσμευση βρίσκεται ήδη σε συναλλαγή.",
+                        BookingException.Reason.INVALID_REQUEST);
+            }
+            try {
+                Allocation current = find(holdId);
+                hold = current.hold();
+                LocalDateTime now = LocalDateTime.now(clock);
+                if (!current.issued() && now.isAfter(hold.expiresAt())) {
+                    holds.remove(holdId);
+                    throw new BookingException("Ληγμένη δέσμευση.", BookingException.Reason.HOLD_EXPIRED);
+                }
+                if (remaining.isPresent()) {
+                    availableAfter(hold.tripCode(), holdId, remaining.get(), now);
+                }
+            } catch (BookingException | RuntimeException failure) {
+                settling.remove(holdId);
+                throw failure;
+            }
         }
-        if (remaining.isPresent()) {
-            availableAfter(hold.tripCode(), holdId, remaining.get(), now);
+        // Η συναλλαγή (π.χ. χρέωση) τρέχει εκτός του monitor του αποθέματος.
+        // Η παλιά δέσμευση μένει ενεργή όσο διαρκεί, ώστε να μη δοθούν οι θέσεις αλλού.
+        try {
+            settlement.run();
+        } catch (BookingException | RuntimeException failure) {
+            synchronized (this) {
+                settling.remove(holdId);
+            }
+            throw failure;
         }
-        // Μόνο τοπικά stubs. Δεν εκτελούμε δικτυακές κλήσεις μέσα στο κλείδωμα.
-        settlement.run();
-        if (remaining.isEmpty()) {
-            holds.remove(holdId);
-        } else {
-            holds.put(holdId, new Allocation(hold, remaining.get(), true));
+        synchronized (this) {
+            if (remaining.isEmpty()) {
+                holds.remove(holdId);
+            } else {
+                holds.put(holdId, new Allocation(hold, remaining.get(), true));
+            }
+            settling.remove(holdId);
         }
     }
 
