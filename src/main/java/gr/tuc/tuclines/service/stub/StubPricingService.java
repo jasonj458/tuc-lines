@@ -4,9 +4,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -16,7 +14,6 @@ import gr.tuc.tuclines.interfaces.PriceQuote;
 import gr.tuc.tuclines.interfaces.PricingRequest;
 import gr.tuc.tuclines.interfaces.PricingService;
 import gr.tuc.tuclines.interfaces.VehicleRequest;
-import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.network.VehicleCategory;
 
@@ -60,37 +57,6 @@ public final class StubPricingService implements PricingService {
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
-    static void validatePassengers(PricingRequest input) throws BookingException {
-        var drivers = new HashSet<Integer>();
-        var plates = new HashSet<String>();
-        for (PassengerRequest p : input.passengers()) {
-            if (p.dateOfBirth().isAfter(input.departureDate())) {
-                throw invalid("Γέννηση μετά την αναχώρηση.");
-            }
-        }
-        for (VehicleRequest v : input.vehicles()) {
-            int index = v.driverPassengerIndex();
-            if (index >= input.passengers().size() || !drivers.add(index)
-                    || !plates.add(v.licensePlate().strip().toUpperCase(Locale.ROOT))) {
-                throw invalid("Λάθος οδηγός ή διπλή πινακίδα.");
-            }
-            PassengerRequest driver = input.passengers().get(index);
-            if (driver.dateOfBirth().isAfter(input.departureDate().minusYears(18))
-                    || driver.category() == PassengerCategory.CHILD
-                    || driver.category() == PassengerCategory.INFANT) {
-                throw invalid("Ο οδηγός πρέπει να είναι ενήλικος.");
-            }
-        }
-    }
-
-    private static BookingException invalid(String message) {
-        return new BookingException(message, BookingException.Reason.INVALID_REQUEST);
-    }
-
-    static BigDecimal difference(SeatCategory from, SeatCategory to) {
-        return SEAT_FARES.get(to).subtract(SEAT_FARES.get(from));
-    }
-
     @Override
     public PriceQuote quote(PricingRequest request) throws BookingException {
         if (request == null) {
@@ -98,7 +64,7 @@ public final class StubPricingService implements PricingService {
                     BookingException.Reason.INVALID_REQUEST);
         }
 
-        validatePassengers(request);
+        PassengerValidator.validate(request);
         List<PriceQuote.PassengerPrice> passengerPrices = new ArrayList<>();
         BigDecimal fareTotal = BigDecimal.ZERO;
         BigDecimal portFeeTotal = BigDecimal.ZERO;

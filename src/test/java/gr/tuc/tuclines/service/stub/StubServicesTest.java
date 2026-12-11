@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
@@ -508,6 +509,138 @@ class StubServicesTest {
                     () -> service.confirmBooking("B1", paymentFor(entry))).reason());
         }
         assertEquals(1, gateway.charges);
+    }
+
+    @Test
+    void categoryChangeUsesInjectedPricingAndTripContext() throws BookingException {
+        var policy = (gr.tuc.tuclines.interfaces.PricingService) request -> {
+            assertEquals("R-1", request.routeCode());
+            assertEquals(DEPARTURE, request.departureDate());
+            PriceQuote regular = pricing.quote(request);
+            var fares = regular.passengers().stream().map(p -> {
+                BigDecimal discount = p.seatCategory() == SeatCategory.NUMBERED_SEAT
+                        ? new BigDecimal("7.00") : BigDecimal.ZERO;
+                return new PriceQuote.PassengerPrice(p.fullName(), p.seatCategory(), p.fare(), discount,
+                        p.portFee(), p.serviceFee(), p.finalPrice().subtract(discount));
+            }).toList();
+            BigDecimal discount = fares.stream().map(PriceQuote.PassengerPrice::discount)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            return new PriceQuote(regular.totalAmount().subtract(discount), regular.fareTotal(), discount,
+                    regular.portFeeTotal(), regular.serviceFeeTotal(), fares, regular.vehicles(),
+                    regular.validUntil());
+        };
+        var service = new StubBookingService(inventory, policy, payments, CLOCK);
+        var pending = service.createBooking(bookingRequest());
+        var issued = service.confirmBooking("B1", paymentFor(pending));
+        assertEquals(new BigDecimal("3.00"), service.quoteCategoryChange(
+                "B1", "T2", SeatCategory.NUMBERED_SEAT).amountDue());
+        assertEquals(issued.totalAmount().add(new BigDecimal("3.00")), service.changeCategory(
+                "B1", "T2", SeatCategory.NUMBERED_SEAT).totalAmount());
+        assertEquals(new BigDecimal("-3.00"), service.quoteCategoryChange(
+                "B1", "T2", SeatCategory.DECK).amountDue());
+    }
+
+    private static class ReconciledGateway extends Gateway {
+        UUID chargeAttempt;
+        UUID refundAttempt;
+        UUID clearedAttempt;
+
+        @Override
+        public PaymentReceipt charge(PaymentRequest request, UUID attemptId) {
+            chargeAttempt = attemptId;
+            return charge(request);
+        }
+
+        @Override
+        public RefundReceipt refund(RefundRequest request, UUID attemptId) {
+            refundAttempt = attemptId;
+            return refund(request);
+        }
+
+        @Override
+        public boolean hasNoPaymentEffect(UUID attemptId) {
+            return attemptId.equals(clearedAttempt);
+        }
+    }
+
+    @Test
+    void unknownChargeCanBeRetriedOnlyAfterTheProviderClearsIt() throws BookingException {
+        var gateway = new ReconciledGateway();
+        var service = new StubBookingService(inventory, pricing, gateway, CLOCK);
+        var pending = service.createBooking(bookingRequest());
+        gateway.status = TransactionStatus.PENDING;
+        assertThrows(BookingException.class, () -> service.confirmBooking("B1", paymentFor(pending)));
+        UUID originalAttempt = gateway.chargeAttempt;
+        gateway.clearedAttempt = UUID.randomUUID();
+        assertEquals(BookingException.Reason.PAYMENT_UNRESOLVED,
+                assertThrows(BookingException.class, () -> service.reconcilePayment("B1")).reason());
+        assertEquals(1, gateway.charges);
+        gateway.clearedAttempt = originalAttempt;
+        gateway.status = TransactionStatus.SUCCEEDED;
+        service.reconcilePayment("B1");
+        assertEquals(3, service.confirmBooking("B1", paymentFor(pending)).ticketNumbers().size());
+        assertEquals(2, gateway.charges);
+        assertNotEquals(originalAttempt, gateway.chargeAttempt);
+    }
+
+    @Test
+    void unresolvedRefundDoesNotReleaseSeatsAndCanBeReconciled() throws BookingException {
+        var gateway = new ReconciledGateway();
+        var service = new StubBookingService(inventory, pricing, gateway, CLOCK);
+        var pending = service.createBooking(bookingRequest());
+        service.confirmBooking("B1", paymentFor(pending));
+        gateway.status = TransactionStatus.PENDING;
+        assertEquals(BookingException.Reason.PAYMENT_UNRESOLVED,
+                assertThrows(BookingException.class, () -> service.cancelBooking("B1", List.of())).reason());
+        assertEquals(798, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
+        assertThrows(BookingException.class, () -> service.reconcilePayment("B1"));
+        assertEquals(1, gateway.refunds);
+        gateway.clearedAttempt = gateway.refundAttempt;
+        gateway.status = TransactionStatus.SUCCEEDED;
+        service.reconcilePayment("B1");
+        assertEquals(new BigDecimal("137.70"), service.cancelBooking("B1", List.of()).refundAmount());
+        assertEquals(800, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
+    }
+
+    @Test
+    void latePaymentReceiptCannotIssueTickets() throws BookingException {
+        var gateway = new Gateway() {
+            @Override
+            public PaymentReceipt charge(PaymentRequest request) {
+                charges++;
+                return new PaymentReceipt("C", request.bookingCode(), request.amount(), request.method(),
+                        TransactionStatus.SUCCEEDED, NOW.plusMinutes(5).plusNanos(1));
+            }
+        };
+        var service = new StubBookingService(inventory, pricing, gateway, CLOCK);
+        var pending = service.createBooking(bookingRequest());
+        assertEquals(BookingException.Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class,
+                () -> service.confirmBooking("B1", paymentFor(pending))).reason());
+        assertEquals(BookingException.Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class,
+                () -> service.cancelBooking("B1", List.of())).reason());
+        assertEquals(1, gateway.charges);
+    }
+
+    @Test
+    void alreadyExpiredQuoteCannotHoldCapacity() throws BookingException {
+        var earlier = Clock.offset(CLOCK, java.time.Duration.ofMinutes(-6));
+        var service = new StubBookingService(inventory, new StubPricingService(earlier), payments, CLOCK);
+        assertEquals(BookingException.Reason.HOLD_EXPIRED, assertThrows(BookingException.class,
+                () -> service.createBooking(bookingRequest())).reason());
+        assertEquals(800, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
+    }
+
+    @Test
+    void expiredPendingBookingCanBeCancelledAfterInventoryCleanup() throws BookingException {
+        var clock = new TestClock();
+        var seats = new StubInventoryService(clock);
+        var service = new StubBookingService(seats, new StubPricingService(clock), payments, clock);
+        var pending = service.createBooking(bookingRequest());
+        clock.time = clock.time.plusSeconds(301);
+        assertEquals(800, seats.availability("TRIP-1").seats(SeatCategory.DECK));
+        assertEquals(new BigDecimal("0.00"), service.cancelBooking("B1", List.of()).refundAmount());
+        assertEquals(BookingException.Reason.BOOKING_NOT_FOUND, assertThrows(BookingException.class,
+                () -> service.confirmBooking("B1", paymentFor(pending))).reason());
     }
 
     private BookingConfirmation confirmNewBooking() throws BookingException {

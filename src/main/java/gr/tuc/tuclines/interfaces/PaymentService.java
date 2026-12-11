@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.interfaces;
 
+import java.util.UUID;
+
 /**
  * Χρέωση και επιστροφή χρημάτων για κρατήσεις.
  * PAYMENT_FAILED σημαίνει οριστική απόρριψη. Για άγνωστη έκβαση ή εκκρεμή
@@ -24,4 +26,23 @@ public interface PaymentService {
      * @throws BookingException αν η επιστροφή αποτύχει
      */
     RefundReceipt refund(RefundRequest request) throws BookingException;
+
+    /** Χρέωση με αναγνωριστικό προσπάθειας για έλεγχο από τον πάροχο. */
+    default PaymentReceipt charge(PaymentRequest request, UUID attemptId) throws BookingException {
+        return charge(request);
+    }
+
+    /** Επιστροφή με αναγνωριστικό προσπάθειας για έλεγχο από τον πάροχο. */
+    default RefundReceipt refund(RefundRequest request, UUID attemptId) throws BookingException {
+        return refund(request);
+    }
+
+    /**
+     * Επιστρέφει true μόνο αν ο πάροχος επιβεβαίωσε οριστική απόρριψη ή πλήρη
+     * αντιλογισμό της συγκεκριμένης προσπάθειας. Άγνωστη ή εκκρεμής εγγραφή
+     * παραμένει false. Η υλοποίηση χρησιμοποιεί το ID που παρέλαβε στην αρχική κλήση.
+     */
+    default boolean hasNoPaymentEffect(UUID attemptId) throws BookingException {
+        return false;
+    }
 }

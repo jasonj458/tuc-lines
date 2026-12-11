@@ -43,11 +43,8 @@ public interface InventoryService {
     /**
      * Ελέγχει τη χωρητικότητα πριν από τη συναλλαγή και οριστικοποιεί τις θέσεις
      * μόνο μετά την επιτυχία της. Κενό αποτέλεσμα σημαίνει πλήρη ακύρωση.
-     * Οι υλοποιήσεις χωρίς υποστήριξη οριστικοποίησης αποτυγχάνουν πριν τη χρέωση.
+     * Η ενέργεια πρέπει να εκτελεστεί μία φορά και πριν από τη μεταβολή των θέσεων.
      */
-    default void settle(String holdId, Optional<InventoryRequest> remaining,
-            Settlement settlement) throws BookingException {
-        throw new BookingException("Δεν υποστηρίζεται οριστικοποίηση θέσεων.",
-                BookingException.Reason.NOT_MODIFIABLE);
-    }
+    void settle(String holdId, Optional<InventoryRequest> remaining,
+            Settlement settlement) throws BookingException;
 }

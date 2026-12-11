@@ -3,6 +3,7 @@ package gr.tuc.tuclines.service.stub;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 import gr.tuc.tuclines.interfaces.BookingConfirmation;
 import gr.tuc.tuclines.interfaces.BookingException;
@@ -57,23 +59,40 @@ public final class StubBookingService implements BookingService {
 
     private record Pending(PendingBooking booking, BookingRequest request) {}
 
-    private record Passenger(String name, SeatCategory category, BigDecimal amount) {}
+    private record Passenger(PassengerRequest details, BigDecimal amount) {
+        SeatCategory category() {
+            return details.seatCategory();
+        }
+
+        PassengerRequest with(String name, SeatCategory category) {
+            return new PassengerRequest(name, details.dateOfBirth(), details.category(),
+                    category, details.discountDocumentNumber(), details.specialNeeds());
+        }
+    }
+
+    private record TripPricing(String tripCode, String routeCode, LocalDate departureDate, String promoCode) {
+        PricingRequest forPassenger(PassengerRequest passenger) {
+            return new PricingRequest(tripCode, routeCode, departureDate, List.of(passenger), List.of(), promoCode);
+        }
+    }
 
     private record Vehicle(VehicleRequest request, String driverTicket, BigDecimal amount) {}
 
     private static final class Issued {
         final String holdId;
         final PaymentMethodType method;
+        final TripPricing tripPricing;
         final Map<String, Passenger> people = new LinkedHashMap<>();
         final Map<String, Vehicle> vehicles = new LinkedHashMap<>();
 
-        Issued(String holdId, PaymentMethodType method) {
+        Issued(String holdId, PaymentMethodType method, TripPricing tripPricing) {
             this.holdId = holdId;
             this.method = method;
+            this.tripPricing = tripPricing;
         }
 
         Issued(Issued source) {
-            this(source.holdId, source.method);
+            this(source.holdId, source.method, source.tripPricing);
             people.putAll(source.people);
             vehicles.putAll(source.vehicles);
         }
@@ -119,7 +138,7 @@ public final class StubBookingService implements BookingService {
     private final Map<String, Issued> confirmed = new LinkedHashMap<>();
 
     // Αβέβαιη απάντηση: δεν επαναλαμβάνουμε οικονομική πράξη χωρίς συμφωνία με τον πάροχο.
-    private final HashSet<String> unresolved = new HashSet<>();
+    private final Map<String, UUID> unresolved = new LinkedHashMap<>();
 
     private int bookingSequence;
     private int ticketSequence;
@@ -167,9 +186,12 @@ public final class StubBookingService implements BookingService {
         }
         PricingRequest input = new PricingRequest(request.tripCode(), request.routeCode(),
                 request.departureDate(), request.passengers(), request.vehicles(), request.promoCode());
-        StubPricingService.validatePassengers(input);
+        PassengerValidator.validate(input);
         PriceQuote quote = pricing.quote(input);
         validateQuote(input, quote);
+        if (LocalDateTime.now(clock).isAfter(quote.validUntil())) {
+            throw expired();
+        }
         Hold hold = inventory.hold(request.tripCode(), toInventoryRequest(request));
         String code = "B" + (++bookingSequence);
         var booking = new PendingBooking(code, request.customerUsername(), hold, quote);
@@ -221,28 +243,35 @@ public final class StubBookingService implements BookingService {
         PendingBooking booking = entry.booking();
         PriceQuote quote = booking.quote();
         Hold hold = booking.hold();
-        LocalDateTime now = LocalDateTime.now(clock);
-        if (now.isAfter(hold.expiresAt()) || now.isAfter(quote.validUntil())) {
-            try {
-                inventory.release(hold.holdId());
-            } catch (BookingException ex) {
-                if (ex.reason() != BookingException.Reason.HOLD_NOT_FOUND) {
-                    throw ex;
-                }
-            }
-            pending.remove(code);
-            throw new BookingException("Έληξε η δέσμευση ή η τιμή.", BookingException.Reason.HOLD_EXPIRED);
+        if (hasExpired(booking)) {
+            releasePending(code, entry);
+            throw expired();
         }
         if (payment == null || !code.equals(payment.bookingCode())
                 || payment.amount().compareTo(quote.totalAmount()) != 0) {
             throw invalid("Η πληρωμή δεν αντιστοιχεί στην κράτηση.");
         }
-        inventory.settle(hold.holdId(), Optional.of(toInventoryRequest(entry.request())),
-                () -> charge(payment));
-        Issued issued = new Issued(hold.holdId(), payment.method());
-        for (var p : quote.passengers()) {
+        try {
+            inventory.settle(hold.holdId(), Optional.of(toInventoryRequest(entry.request())), () -> {
+                if (hasExpired(booking)) {
+                    throw expired();
+                }
+                charge(payment, booking);
+            });
+        } catch (BookingException failure) {
+            if (failure.reason() == BookingException.Reason.HOLD_EXPIRED
+                    || (failure.reason() == BookingException.Reason.HOLD_NOT_FOUND && hasExpired(booking))) {
+                releasePending(code, entry);
+                throw expired();
+            }
+            throw failure;
+        }
+        BookingRequest request = entry.request();
+        var trip = new TripPricing(request.tripCode(), request.routeCode(), request.departureDate(), request.promoCode());
+        Issued issued = new Issued(hold.holdId(), payment.method(), trip);
+        for (int i = 0; i < quote.passengers().size(); i++) {
             issued.people.put("T" + (++ticketSequence),
-                    new Passenger(p.fullName(), p.seatCategory(), p.finalPrice()));
+                    new Passenger(request.passengers().get(i), quote.passengers().get(i).finalPrice()));
         }
         List<String> people = issued.numbers();
         for (int i = 0; i < quote.vehicles().size(); i++) {
@@ -276,8 +305,7 @@ public final class StubBookingService implements BookingService {
             if (!selected.isEmpty()) {
                 throw invalid("Δεν έχουν εκδοθεί εισιτήρια.");
             }
-            inventory.release(entry.booking().hold().holdId());
-            pending.remove(code);
+            releasePending(code, entry);
             return new CancellationQuote(code, ZERO, ZERO, "Αποδέσμευση χωρίς επιστροφή.");
         }
         Issued current = requireConfirmed(code);
@@ -312,7 +340,7 @@ public final class StubBookingService implements BookingService {
         requireText(name, "newFullName");
         Passenger p = passenger(code, id);
         Issued issued = confirmed.get(code);
-        issued.people.put(id, new Passenger(name.strip(), p.category(), p.amount()));
+        issued.people.put(id, new Passenger(p.with(name.strip(), p.category()), p.amount()));
         return summary(code, issued);
     }
 
@@ -323,7 +351,15 @@ public final class StubBookingService implements BookingService {
             throw invalid("Λείπει η νέα κατηγορία.");
         }
         Passenger p = passenger(code, id);
-        BigDecimal difference = StubPricingService.difference(p.category(), category);
+        if (p.category() == category) {
+            return new PriceDifference(code, id, category, ZERO);
+        }
+        TripPricing trip = confirmed.get(code).tripPricing;
+        BigDecimal difference = pricing.quoteCategoryDifference(
+                trip.forPassenger(p.details()), p.with(p.details().fullName(), category));
+        if (difference == null || difference.stripTrailingZeros().scale() > 2) {
+            throw invalid("Μη έγκυρη διαφορά τιμής.");
+        }
         if (p.amount().add(difference).signum() < 0) {
             throw invalid("Ασύμβατη τιμή αλλαγής.");
         }
@@ -340,10 +376,10 @@ public final class StubBookingService implements BookingService {
             return summary(code, current);
         }
         Issued next = new Issued(current);
-        next.people.put(id, new Passenger(p.name(), category, p.amount().add(due)));
+        next.people.put(id, new Passenger(p.with(p.details().fullName(), category), p.amount().add(due)));
         inventory.settle(current.holdId, next.inventory(), () -> {
             if (due.signum() > 0) {
-                charge(new PaymentRequest(code, due, current.method));
+                charge(new PaymentRequest(code, due, current.method), null);
             } else if (due.signum() < 0) {
                 refund(new RefundRequest(code, due.negate(), "Αλλαγή κατηγορίας"));
             }
@@ -352,57 +388,107 @@ public final class StubBookingService implements BookingService {
         return summary(code, next);
     }
 
-    private void charge(PaymentRequest request) throws BookingException {
-        unresolved.add(request.bookingCode());
+    private boolean hasExpired(PendingBooking booking) {
+        return isAfterDeadline(booking, LocalDateTime.now(clock));
+    }
+
+    private static boolean isAfterDeadline(PendingBooking booking, LocalDateTime time) {
+        return time.isAfter(booking.hold().expiresAt()) || time.isAfter(booking.quote().validUntil());
+    }
+
+    private static BookingException expired() {
+        return new BookingException("Έληξε η δέσμευση ή η τιμή.", BookingException.Reason.HOLD_EXPIRED);
+    }
+
+    private void releasePending(String code, Pending entry) throws BookingException {
+        try {
+            inventory.release(entry.booking().hold().holdId());
+        } catch (BookingException failure) {
+            if (failure.reason() != BookingException.Reason.HOLD_NOT_FOUND || !hasExpired(entry.booking())) {
+                throw failure;
+            }
+        }
+        pending.remove(code);
+    }
+
+    private void charge(PaymentRequest request, PendingBooking booking) throws BookingException {
+        UUID attempt = UUID.randomUUID();
         PaymentReceipt receipt;
         try {
-            receipt = payments.charge(request);
+            receipt = payments.charge(request, attempt);
         } catch (BookingException failure) {
-            if (failure.reason() == BookingException.Reason.PAYMENT_FAILED) {
-                unresolved.remove(request.bookingCode());
-            }
-            throw failure;
+            throw paymentFailure(request.bookingCode(), attempt, failure);
+        } catch (RuntimeException failure) {
+            throw markUnresolved(request.bookingCode(), attempt, failure);
         }
-        if (receipt == null
-                || !request.bookingCode().equals(receipt.bookingCode())
+        if (receipt == null || !request.bookingCode().equals(receipt.bookingCode())
                 || request.amount().compareTo(receipt.amount()) != 0
-                || request.method() != receipt.method() || receipt.transactionId().isBlank()) {
-            throw unresolvedPayment();
+                || request.method() != receipt.method()
+                || (receipt.status() == TransactionStatus.SUCCEEDED && booking != null
+                        && isAfterDeadline(booking, receipt.paidAt()))) {
+            throw markUnresolved(request.bookingCode(), attempt, null);
         }
-        acceptStatus(request.bookingCode(), receipt.status());
+        acceptStatus(request.bookingCode(), attempt, receipt.transactionId(), receipt.status());
     }
 
     private void refund(RefundRequest request) throws BookingException {
-        unresolved.add(request.bookingCode());
+        UUID attempt = UUID.randomUUID();
         RefundReceipt receipt;
         try {
-            receipt = payments.refund(request);
+            receipt = payments.refund(request, attempt);
         } catch (BookingException failure) {
-            if (failure.reason() == BookingException.Reason.PAYMENT_FAILED) {
-                unresolved.remove(request.bookingCode());
-            }
-            throw failure;
+            throw paymentFailure(request.bookingCode(), attempt, failure);
+        } catch (RuntimeException failure) {
+            throw markUnresolved(request.bookingCode(), attempt, failure);
         }
-        if (receipt == null
-                || !request.bookingCode().equals(receipt.bookingCode())
-                || request.amount().compareTo(receipt.amount()) != 0 || receipt.transactionId().isBlank()) {
-            throw unresolvedPayment();
+        if (receipt == null || !request.bookingCode().equals(receipt.bookingCode())
+                || request.amount().compareTo(receipt.amount()) != 0) {
+            throw markUnresolved(request.bookingCode(), attempt, null);
         }
-        acceptStatus(request.bookingCode(), receipt.status());
+        acceptStatus(request.bookingCode(), attempt, receipt.transactionId(), receipt.status());
     }
 
-    private void acceptStatus(String code, TransactionStatus status) throws BookingException {
-        if (status == TransactionStatus.PENDING) {
+    private void acceptStatus(String code, UUID attempt, String transactionId, TransactionStatus status)
+            throws BookingException {
+        if (status == TransactionStatus.FAILED) {
+            throw new BookingException("Απόρριψη συναλλαγής.", BookingException.Reason.PAYMENT_FAILED);
+        }
+        if (status == TransactionStatus.PENDING || transactionId.isBlank()) {
+            throw markUnresolved(code, attempt, null);
+        }
+    }
+
+    private BookingException paymentFailure(String code, UUID attempt, BookingException failure) {
+        if (failure.reason() == BookingException.Reason.PAYMENT_FAILED) {
+            return failure;
+        }
+        return markUnresolved(code, attempt, failure);
+    }
+
+    private BookingException markUnresolved(String code, UUID attempt, Throwable cause) {
+        unresolved.put(code, attempt);
+        return new BookingException("Απαιτείται έλεγχος της συναλλαγής πριν από νέα ενέργεια.",
+                BookingException.Reason.PAYMENT_UNRESOLVED, cause);
+    }
+
+    /**
+     * Επιτρέπει νέα προσπάθεια αφού ο πάροχος επιβεβαιώσει απόρριψη ή αντιλογισμό.
+     * Μια επιτυχής χρέωση που δεν οριστικοποιήθηκε πρέπει πρώτα να αντιλογιστεί.
+     */
+    public synchronized void reconcilePayment(String code) throws BookingException {
+        requireText(code, "bookingCode");
+        UUID attempt = unresolved.get(code);
+        if (attempt == null) {
+            return;
+        }
+        if (!payments.hasNoPaymentEffect(attempt)) {
             throw unresolvedPayment();
         }
         unresolved.remove(code);
-        if (status != TransactionStatus.SUCCEEDED) {
-            throw new BookingException("Απόρριψη συναλλαγής.", BookingException.Reason.PAYMENT_FAILED);
-        }
     }
 
     private void checkPaymentState(String code) throws BookingException {
-        if (unresolved.contains(code)) {
+        if (unresolved.containsKey(code)) {
             throw unresolvedPayment();
         }
     }
