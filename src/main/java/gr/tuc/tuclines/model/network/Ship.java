@@ -1,12 +1,20 @@
 package gr.tuc.tuclines.model.network;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Ship {
 
     private final String shipId;
     private String name;
     private Duration gettingReadyTime;
+    private final List<ShipSeatCapacity> seatCapacities = new ArrayList<>();
+    private final List<ShipVehicleCapacity> vehicleCapacities = new ArrayList<>();
+
+    public Ship() {
+        this(null, null, null);
+    }
 
     public Ship(String shipId, String name, Duration gettingReadyTime) {
         this.shipId = shipId;
@@ -32,5 +40,29 @@ public class Ship {
 
     public void setGettingReadyTime(Duration gettingReadyTime) {
         this.gettingReadyTime = gettingReadyTime;
+    }
+
+    public List<ShipSeatCapacity> getSeatCapacities() {
+        return seatCapacities;
+    }
+
+    public void addSeatCapacity(ShipSeatCapacity seatCapacity) {
+        seatCapacities.add(seatCapacity);
+    }
+
+    public void removeSeatCapacity(ShipSeatCapacity seatCapacity) {
+        seatCapacities.remove(seatCapacity);
+    }
+
+    public List<ShipVehicleCapacity> getVehicleCapacities() {
+        return vehicleCapacities;
+    }
+
+    public void addVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
+        vehicleCapacities.add(vehicleCapacity);
+    }
+
+    public void removeVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
+        vehicleCapacities.remove(vehicleCapacity);
     }
 }

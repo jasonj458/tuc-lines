@@ -12,10 +12,16 @@ public class Trip {
     private LocalDateTime actualArrivalTime;
     private String cancellationReason;
     private TripStatus status;
+    private final Route route;
+    private final Ship ship;
+
+    public Trip() {
+        this(null, null, null, null, null, null, null, null, null, null);
+    }
 
     public Trip(String tripCode, LocalDateTime originalDepartureDateTime, LocalDateTime departureDateTime,
             LocalDateTime arrivalDateTime, LocalDateTime actualDepartureTime, LocalDateTime actualArrivalTime,
-            String cancellationReason, TripStatus status) {
+            String cancellationReason, TripStatus status, Route route, Ship ship) {
         this.tripCode = tripCode;
         this.originalDepartureDateTime = originalDepartureDateTime;
         this.departureDateTime = departureDateTime;
@@ -24,6 +30,8 @@ public class Trip {
         this.actualArrivalTime = actualArrivalTime;
         this.cancellationReason = cancellationReason;
         this.status = status;
+        this.route = route;
+        this.ship = ship;
     }
 
     public String getTripCode() {
@@ -80,5 +88,13 @@ public class Trip {
 
     public void setStatus(TripStatus status) {
         this.status = status;
+    }
+
+    public Route getRoute() {
+        return route;
+    }
+
+    public Ship getShip() {
+        return ship;
     }
 }

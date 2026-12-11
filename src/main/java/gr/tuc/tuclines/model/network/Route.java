@@ -3,6 +3,8 @@ package gr.tuc.tuclines.model.network;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Route {
 
@@ -13,9 +15,19 @@ public class Route {
     private LocalDate validFrom;
     private LocalDate validTo;
     private Boolean isActive;
+    private final Port departurePort;
+    private final Port arrivalPort;
+    private final Ship defaultShip;
+    private final List<Trip> trips = new ArrayList<>();
+    private final List<RouteTariff> routeTariffs = new ArrayList<>();
+
+    public Route() {
+        this(null, null, null, null, null, null, null, null, null, null);
+    }
 
     public Route(String routeCode, LocalTime departureTime, Duration duration, String daysOfWeek,
-            LocalDate validFrom, LocalDate validTo, Boolean isActive) {
+            LocalDate validFrom, LocalDate validTo, Boolean isActive, Port departurePort, Port arrivalPort,
+            Ship defaultShip) {
         this.routeCode = routeCode;
         this.departureTime = departureTime;
         this.duration = duration;
@@ -23,6 +35,9 @@ public class Route {
         this.validFrom = validFrom;
         this.validTo = validTo;
         this.isActive = isActive;
+        this.departurePort = departurePort;
+        this.arrivalPort = arrivalPort;
+        this.defaultShip = defaultShip;
     }
 
     public String getRouteCode() {
@@ -75,5 +90,41 @@ public class Route {
 
     public void setIsActive(Boolean isActive) {
         this.isActive = isActive;
+    }
+
+    public Port getDeparturePort() {
+        return departurePort;
+    }
+
+    public Port getArrivalPort() {
+        return arrivalPort;
+    }
+
+    public Ship getDefaultShip() {
+        return defaultShip;
+    }
+
+    public List<Trip> getTrips() {
+        return trips;
+    }
+
+    public void addTrip(Trip trip) {
+        trips.add(trip);
+    }
+
+    public void removeTrip(Trip trip) {
+        trips.remove(trip);
+    }
+
+    public List<RouteTariff> getRouteTariffs() {
+        return routeTariffs;
+    }
+
+    public void addRouteTariff(RouteTariff routeTariff) {
+        routeTariffs.add(routeTariff);
+    }
+
+    public void removeRouteTariff(RouteTariff routeTariff) {
+        routeTariffs.remove(routeTariff);
     }
 }
