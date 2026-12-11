@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.interfaces;
 
+import java.util.Optional;
+
 /**
  * Διαθεσιμότητα και προσωρινή δέσμευση θέσεων ανά δρομολόγιο.
  */
@@ -31,4 +33,21 @@ public interface InventoryService {
      * @throws BookingException αν η δέσμευση δεν βρεθεί
      */
     void release(String holdId) throws BookingException;
+
+    /** Τοπική ενέργεια που αποτυγχάνει με εξαίρεση αν δεν εγκριθεί η συναλλαγή. */
+    @FunctionalInterface
+    interface Settlement {
+        void run() throws BookingException;
+    }
+
+    /**
+     * Ελέγχει τη χωρητικότητα πριν από τη συναλλαγή και οριστικοποιεί τις θέσεις
+     * μόνο μετά την επιτυχία της. Κενό αποτέλεσμα σημαίνει πλήρη ακύρωση.
+     * Οι υλοποιήσεις χωρίς υποστήριξη οριστικοποίησης αποτυγχάνουν πριν τη χρέωση.
+     */
+    default void settle(String holdId, Optional<InventoryRequest> remaining,
+            Settlement settlement) throws BookingException {
+        throw new BookingException("Δεν υποστηρίζεται οριστικοποίηση θέσεων.",
+                BookingException.Reason.NOT_MODIFIABLE);
+    }
 }

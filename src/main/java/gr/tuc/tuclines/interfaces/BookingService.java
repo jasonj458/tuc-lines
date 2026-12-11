@@ -63,7 +63,7 @@ public interface BookingService {
             throws BookingException;
 
     /**
-     * Εφαρμόζει αλλαγή κατηγορίας θέσης αφού εξοφληθεί τυχόν διαφορά.
+     * Διακανονίζει τυχόν διαφορά και εφαρμόζει την αλλαγή μόνο μετά την επιτυχία.
      *
      * @param bookingCode  ο κωδικός της κράτησης
      * @param ticketNumber ο αριθμός του εισιτηρίου

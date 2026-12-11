@@ -27,8 +27,14 @@ public record BookingRequest(
     public BookingRequest {
         Objects.requireNonNull(tripCode, "tripCode");
         Objects.requireNonNull(routeCode, "routeCode");
+        if (tripCode.isBlank() || routeCode.isBlank()) {
+            throw new IllegalArgumentException("blank trip or route code");
+        }
         Objects.requireNonNull(departureDate, "departureDate");
         Objects.requireNonNull(customerUsername, "customerUsername");
+        if (customerUsername.isBlank()) {
+            throw new IllegalArgumentException("blank customer");
+        }
         passengers = List.copyOf(Objects.requireNonNull(passengers, "passengers"));
         vehicles = List.copyOf(Objects.requireNonNull(vehicles, "vehicles"));
         if (passengers.isEmpty()) {

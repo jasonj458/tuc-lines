@@ -20,8 +20,8 @@ public record PaymentRequest(String bookingCode, BigDecimal amount, PaymentMetho
             throw new IllegalArgumentException("bookingCode must not be blank");
         }
         Objects.requireNonNull(amount, "amount");
-        if (amount.signum() <= 0) {
-            throw new IllegalArgumentException("amount must be positive");
+        if (amount.signum() <= 0 || amount.stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException("expected a positive amount in whole cents");
         }
         Objects.requireNonNull(method, "method");
     }

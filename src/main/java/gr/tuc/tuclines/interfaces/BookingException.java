@@ -26,7 +26,8 @@ public class BookingException extends Exception {
         TICKET_NOT_FOUND,
         INVALID_DISCOUNT,
         GROUP_LIMIT_EXCEEDED,
-        PAYMENT_FAILED
+        PAYMENT_FAILED,
+        PAYMENT_UNRESOLVED
     }
 
     private final Reason reason;

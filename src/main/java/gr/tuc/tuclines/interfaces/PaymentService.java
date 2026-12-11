@@ -2,6 +2,8 @@ package gr.tuc.tuclines.interfaces;
 
 /**
  * Χρέωση και επιστροφή χρημάτων για κρατήσεις.
+ * PAYMENT_FAILED σημαίνει οριστική απόρριψη. Για άγνωστη έκβαση ή εκκρεμή
+ * συναλλαγή χρησιμοποιείται PAYMENT_UNRESOLVED και δεν γίνεται αυτόματη επανάληψη.
  */
 public interface PaymentService {
 

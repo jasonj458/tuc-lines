@@ -25,6 +25,9 @@ public record PricingRequest(
     public PricingRequest {
         Objects.requireNonNull(tripCode, "tripCode");
         Objects.requireNonNull(routeCode, "routeCode");
+        if (tripCode.isBlank() || routeCode.isBlank()) {
+            throw new IllegalArgumentException("blank trip or route code");
+        }
         Objects.requireNonNull(departureDate, "departureDate");
         passengers = List.copyOf(Objects.requireNonNull(passengers, "passengers"));
         vehicles = List.copyOf(Objects.requireNonNull(vehicles, "vehicles"));

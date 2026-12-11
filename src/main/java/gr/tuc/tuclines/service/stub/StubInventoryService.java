@@ -2,9 +2,11 @@ package gr.tuc.tuclines.service.stub;
 
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import gr.tuc.tuclines.interfaces.Availability;
 import gr.tuc.tuclines.interfaces.BookingException;
@@ -17,8 +19,7 @@ import gr.tuc.tuclines.model.network.VehicleCategory;
 /**
  * {@link InventoryService} με σταθερή χωρητικότητα πλοίου και δεσμεύσεις πέντε λεπτών.
  *
- * <p>Η διαθεσιμότητα δεν μειώνεται από τις δεσμεύσεις· το stub δίνει σταθερές τιμές
- * στο GUI μέχρι να υλοποιηθεί το πραγματικό απόθεμα (L1).</p>
+ * Οι εκδομένες θέσεις παραμένουν δεσμευμένες μέχρι την ακύρωση.
  */
 public final class StubInventoryService implements InventoryService {
 
@@ -36,7 +37,9 @@ public final class StubInventoryService implements InventoryService {
     private static final int HOLD_MINUTES = 5;
 
     private final Clock clock;
-    private final Map<String, Hold> holds = new LinkedHashMap<>();
+    private record Allocation(Hold hold, InventoryRequest request, boolean issued) {}
+
+    private final Map<String, Allocation> holds = new LinkedHashMap<>();
     private int holdSequence;
 
     /** Δημιουργεί το stub με το ρολόι του συστήματος. */
@@ -54,28 +57,91 @@ public final class StubInventoryService implements InventoryService {
     }
 
     @Override
-    public Availability availability(String tripCode) throws BookingException {
+    public synchronized Availability availability(String tripCode) throws BookingException {
         requireText(tripCode, "tripCode");
-        return new Availability(tripCode, SEATS, VEHICLES, true);
+        return availableAfter(tripCode, null, null, LocalDateTime.now(clock));
+    }
+
+    private Availability availableAfter(String trip, String replaced, InventoryRequest next,
+            LocalDateTime now) throws BookingException {
+        holds.values().removeIf(a -> !a.issued() && now.isAfter(a.hold().expiresAt()));
+        var seats = new EnumMap<>(SEATS);
+        var vehicles = new EnumMap<>(VEHICLES);
+        for (Allocation allocation : holds.values()) {
+            Hold hold = allocation.hold();
+            if (trip.equals(hold.tripCode()) && !hold.holdId().equals(replaced)) {
+                subtract(allocation.request(), seats, vehicles);
+            }
+        }
+        if (next != null) {
+            subtract(next, seats, vehicles);
+        }
+        return new Availability(trip, seats, vehicles, true);
+    }
+
+    private static void subtract(InventoryRequest request, Map<SeatCategory, Integer> seats,
+            Map<VehicleCategory, Integer> vehicles) throws BookingException {
+        for (var seat : request.seats()) {
+            if (seats.merge(seat.category(), -seat.count(), Integer::sum) < 0) {
+                throw new BookingException("Ανεπαρκείς θέσεις.", BookingException.Reason.NO_AVAILABILITY);
+            }
+        }
+        for (var vehicle : request.vehicles()) {
+            if (vehicles.merge(vehicle.category(), -1, Integer::sum) < 0) {
+                throw new BookingException("Ανεπαρκείς θέσεις γκαράζ.", BookingException.Reason.NO_AVAILABILITY);
+            }
+        }
     }
 
     @Override
     public synchronized Hold hold(String tripCode, InventoryRequest request) throws BookingException {
         requireText(tripCode, "tripCode");
         if (request == null) {
-            throw new BookingException("Το αίτημα δέσμευσης είναι υποχρεωτικό.", BookingException.Reason.INVALID_REQUEST);
+            throw new BookingException("Λείπει η δέσμευση.", BookingException.Reason.INVALID_REQUEST);
         }
         LocalDateTime now = LocalDateTime.now(clock);
+        availableAfter(tripCode, null, request, now);
         Hold hold = new Hold("H" + (++holdSequence), tripCode, now, now.plusMinutes(HOLD_MINUTES));
-        holds.put(hold.holdId(), hold);
+        holds.put(hold.holdId(), new Allocation(hold, request, false));
         return hold;
+    }
+
+    private Allocation find(String holdId) throws BookingException {
+        requireText(holdId, "holdId");
+        Allocation allocation = holds.get(holdId);
+        if (allocation == null) {
+            throw new BookingException("Άγνωστη δέσμευση.", BookingException.Reason.HOLD_NOT_FOUND);
+        }
+        return allocation;
     }
 
     @Override
     public synchronized void release(String holdId) throws BookingException {
-        requireText(holdId, "holdId");
-        if (holds.remove(holdId) == null) {
-            throw new BookingException("Άγνωστη δέσμευση: " + holdId, BookingException.Reason.HOLD_NOT_FOUND);
+        if (find(holdId).issued()) {
+            throw new BookingException("Απαιτείται ακύρωση.", BookingException.Reason.NOT_CANCELLABLE);
+        }
+        holds.remove(holdId);
+    }
+
+    @Override
+    public synchronized void settle(String holdId, Optional<InventoryRequest> remaining,
+            Settlement settlement) throws BookingException {
+        Allocation current = find(holdId);
+        Hold hold = current.hold();
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!current.issued() && now.isAfter(hold.expiresAt())) {
+            holds.remove(holdId);
+            throw new BookingException("Ληγμένη δέσμευση.", BookingException.Reason.HOLD_EXPIRED);
+        }
+        if (remaining.isPresent()) {
+            availableAfter(hold.tripCode(), holdId, remaining.get(), now);
+        }
+        // Μόνο τοπικά stubs. Δεν εκτελούμε δικτυακές κλήσεις μέσα στο κλείδωμα.
+        settlement.run();
+        if (remaining.isEmpty()) {
+            holds.remove(holdId);
+        } else {
+            holds.put(holdId, new Allocation(hold, remaining.get(), true));
         }
     }
 
