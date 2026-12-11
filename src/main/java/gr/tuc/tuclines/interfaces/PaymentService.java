@@ -1,0 +1,50 @@
+package gr.tuc.tuclines.interfaces;
+
+import java.util.UUID;
+
+/**
+ * Χρέωση και επιστροφή χρημάτων για κρατήσεις.
+ * PAYMENT_FAILED σημαίνει οριστική απόρριψη. Για άγνωστη έκβαση ή εκκρεμή
+ * συναλλαγή χρησιμοποιείται PAYMENT_UNRESOLVED και δεν γίνεται αυτόματη επανάληψη.
+ */
+public interface PaymentService {
+
+    /**
+     * Χρεώνει το ποσό του αιτήματος και επιστρέφει απόδειξη.
+     *
+     * @param request το αίτημα χρέωσης
+     * @return η απόδειξη της συναλλαγής, ποτέ {@code null}
+     * @throws BookingException αν η πληρωμή αποτύχει
+     */
+    PaymentReceipt charge(PaymentRequest request) throws BookingException;
+
+    /**
+     * Επιστρέφει ποσό για ακύρωση ή αντιλογισμό.
+     *
+     * @param request το αίτημα επιστροφής
+     * @return η απόδειξη της επιστροφής, ποτέ {@code null}
+     * @throws BookingException αν η επιστροφή αποτύχει
+     */
+    RefundReceipt refund(RefundRequest request) throws BookingException;
+
+    /** Χρέωση με αναγνωριστικό προσπάθειας για έλεγχο από τον πάροχο. */
+    default PaymentReceipt charge(PaymentRequest request, UUID attemptId) throws BookingException {
+        return charge(request);
+    }
+
+    /** Επιστροφή με αναγνωριστικό προσπάθειας για έλεγχο από τον πάροχο. */
+    default RefundReceipt refund(RefundRequest request, UUID attemptId) throws BookingException {
+        return refund(request);
+    }
+
+    /**
+     * Επιστρέφει true μόνο αν ο πάροχος επιβεβαίωσε οριστική απόρριψη ή πλήρη
+     * αντιλογισμό της συγκεκριμένης προσπάθειας. Άγνωστη ή εκκρεμής εγγραφή
+     * παραμένει false. Η υλοποίηση χρησιμοποιεί το ID που παρέλαβε στην αρχική κλήση.
+     *
+     * @param attemptId το αναγνωριστικό της προσπάθειας χρέωσης ή επιστροφής
+     * @return true αν η προσπάθεια δεν μετέφερε χρήματα
+     * @throws BookingException αν ο πάροχος δεν απαντήσει
+     */
+    boolean hasNoPaymentEffect(UUID attemptId) throws BookingException;
+}
