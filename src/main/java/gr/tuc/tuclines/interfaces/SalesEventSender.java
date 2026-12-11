@@ -7,10 +7,10 @@ import java.util.List;
  *
  * <p>Για επαναποστολή, ο καλών μπορεί να αποθηκεύσει πρώτα
  * τις κλήσεις σε {@code PendingServiceCall} και να τις στείλει ξανά μετά από
- * προσωρινή αποτυχία. Οι υλοποιήσεις στέλνουν μία παρτίδα και ελέγχουν την απάντηση.
+ * προσωρινή αποτυχία ({@link IntegrationException#isTransient()}).
  * Επανάληψη με ίδιο requestId αντικαθιστά το αποτέλεσμα, ενώ ίδιο eventId
- * αγνοείται. Σε retry διατηρούμε τα αρχικά IDs. Άγνωστοι κωδικοί ή σφάλματα
- * ανά εγγραφή δεν συνιστούν επιτυχημένη αποστολή της παρτίδας.</p>
+ * αγνοείται. Σε retry διατηρούμε τα αρχικά IDs. Η απάντηση του server επιστρέφεται
+ * ως report, ώστε ο καλών να ξεχωρίζει τα μόνιμα λάθη ανά εγγραφή.</p>
  */
 public interface SalesEventSender {
 
@@ -18,15 +18,17 @@ public interface SalesEventSender {
      * Υποβολή αποτελεσμάτων επεξεργασίας αιτημάτων πρακτορείων.
      *
      * @param results τα αποτελέσματα προς υποβολή
+     * @return η απάντηση του server (αποθηκευμένα, άγνωστα requestId, σφάλματα)
      * @throws IntegrationException αν η υποβολή απέτυχε
      */
-    void postResults(List<AgencyRequestResult> results) throws IntegrationException;
+    ResultsReport postResults(List<AgencyRequestResult> results) throws IntegrationException;
 
     /**
      * Δήλωση πωλήσεων και ακυρώσεων εκτός πρακτορείων (ιστότοπος, εκδοτήριο).
      *
      * @param events οι δηλώσεις προς υποβολή
+     * @return η απάντηση του server (αποθηκευμένα, διπλότυπα, άγνωστα δρομολόγια)
      * @throws IntegrationException αν η υποβολή απέτυχε
      */
-    void postSalesEvents(List<SalesEvent> events) throws IntegrationException;
+    SalesEventsReport postSalesEvents(List<SalesEvent> events) throws IntegrationException;
 }

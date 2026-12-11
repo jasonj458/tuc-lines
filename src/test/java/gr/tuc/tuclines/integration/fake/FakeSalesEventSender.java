@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.integration.fake;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -7,8 +8,10 @@ import java.util.Objects;
 
 import gr.tuc.tuclines.interfaces.AgencyRequestResult;
 import gr.tuc.tuclines.interfaces.IntegrationException;
+import gr.tuc.tuclines.interfaces.ResultsReport;
 import gr.tuc.tuclines.interfaces.SalesEvent;
 import gr.tuc.tuclines.interfaces.SalesEventSender;
+import gr.tuc.tuclines.interfaces.SalesEventsReport;
 
 /**
  * Fake {@link SalesEventSender} για tests χωρίς server.
@@ -23,21 +26,30 @@ public class FakeSalesEventSender implements SalesEventSender {
     private IntegrationException failure;
 
     @Override
-    public synchronized void postResults(List<AgencyRequestResult> results) throws IntegrationException {
+    public synchronized ResultsReport postResults(List<AgencyRequestResult> results) throws IntegrationException {
         Objects.requireNonNull(results, "results");
         checkFailure();
-        for (var item : List.copyOf(results)) {
+        var batch = List.copyOf(results);
+        for (var item : batch) {
             postedResults.put(item.requestId(), item);
         }
+        return new ResultsReport(batch.size(), List.of(), List.of());
     }
 
     @Override
-    public synchronized void postSalesEvents(List<SalesEvent> events) throws IntegrationException {
+    public synchronized SalesEventsReport postSalesEvents(List<SalesEvent> events) throws IntegrationException {
         Objects.requireNonNull(events, "events");
         checkFailure();
+        int stored = 0;
+        List<String> duplicates = new ArrayList<>();
         for (var item : List.copyOf(events)) {
-            postedSalesEvents.putIfAbsent(item.eventId(), item);
+            if (postedSalesEvents.putIfAbsent(item.eventId(), item) == null) {
+                stored++;
+            } else {
+                duplicates.add(item.eventId());
+            }
         }
+        return new SalesEventsReport(stored, duplicates, List.of());
     }
 
     /** Ορίζει την επόμενη αποτυχία· {@code null} σημαίνει επιτυχία. */
