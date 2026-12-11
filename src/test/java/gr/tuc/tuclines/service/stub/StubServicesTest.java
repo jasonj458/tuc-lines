@@ -406,6 +406,15 @@ class StubServicesTest {
         assertEquals("TXN-1", payments.charge(paymentFor(pending)).transactionId());
     }
 
+    @Test
+    void stubPaymentReportsWhichAttemptsMovedMoney() throws BookingException {
+        UUID charged = UUID.randomUUID();
+        payments.charge(new PaymentRequest("B1", new BigDecimal("10.00"), PaymentMethodType.CARD), charged);
+
+        assertFalse(payments.hasNoPaymentEffect(charged));
+        assertTrue(payments.hasNoPaymentEffect(UUID.randomUUID()));
+    }
+
     private static class Gateway implements PaymentService {
         TransactionStatus status = TransactionStatus.SUCCEEDED;
         int charges;
@@ -422,6 +431,11 @@ class StubServicesTest {
         public RefundReceipt refund(RefundRequest request) {
             refunds++;
             return new RefundReceipt("R" + refunds, request.bookingCode(), request.amount(), status, NOW);
+        }
+
+        @Override
+        public boolean hasNoPaymentEffect(UUID attemptId) {
+            return false;
         }
     }
 

@@ -41,8 +41,10 @@ public interface PaymentService {
      * Επιστρέφει true μόνο αν ο πάροχος επιβεβαίωσε οριστική απόρριψη ή πλήρη
      * αντιλογισμό της συγκεκριμένης προσπάθειας. Άγνωστη ή εκκρεμής εγγραφή
      * παραμένει false. Η υλοποίηση χρησιμοποιεί το ID που παρέλαβε στην αρχική κλήση.
+     *
+     * @param attemptId το αναγνωριστικό της προσπάθειας χρέωσης ή επιστροφής
+     * @return true αν η προσπάθεια δεν μετέφερε χρήματα
+     * @throws BookingException αν ο πάροχος δεν απαντήσει
      */
-    default boolean hasNoPaymentEffect(UUID attemptId) throws BookingException {
-        return false;
-    }
+    boolean hasNoPaymentEffect(UUID attemptId) throws BookingException;
 }

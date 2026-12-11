@@ -475,6 +475,7 @@ public final class StubBookingService implements BookingService {
      * Επιτρέπει νέα προσπάθεια αφού ο πάροχος επιβεβαιώσει απόρριψη ή αντιλογισμό.
      * Μια επιτυχής χρέωση που δεν οριστικοποιήθηκε πρέπει πρώτα να αντιλογιστεί.
      */
+    @Override
     public synchronized void reconcilePayment(String code) throws BookingException {
         requireText(code, "bookingCode");
         UUID attempt = unresolved.get(code);

@@ -73,4 +73,14 @@ public interface BookingService {
      */
     BookingSummary changeCategory(String bookingCode, String ticketNumber, SeatCategory newCategory)
             throws BookingException;
+
+    /**
+     * Ξεκλειδώνει κράτηση με αβέβαιη συναλλαγή (PAYMENT_UNRESOLVED), αφού ο πάροχος
+     * επιβεβαιώσει ότι η συναλλαγή δεν μετέφερε χρήματα. Αν η κράτηση δεν είναι
+     * κλειδωμένη, δεν κάνει τίποτα.
+     *
+     * @param bookingCode ο κωδικός της κράτησης
+     * @throws BookingException με PAYMENT_UNRESOLVED αν ο πάροχος δεν το επιβεβαίωσε ακόμα
+     */
+    void reconcilePayment(String bookingCode) throws BookingException;
 }
