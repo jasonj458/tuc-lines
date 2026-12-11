@@ -1,4 +1,86 @@
 package gr.tuc.tuclines.model.network;
 
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
 public class Ship {
+
+    private final String shipId;
+    private String name;
+    private Duration gettingReadyTime;
+    private final List<ShipSeatCapacity> seatCapacities = new ArrayList<>();
+    private final List<ShipVehicleCapacity> vehicleCapacities = new ArrayList<>();
+
+    public Ship() {
+        this(null, null, null);
+    }
+
+    public Ship(String shipId, String name, Duration gettingReadyTime) {
+        this.shipId = shipId;
+        this.name = name;
+        this.gettingReadyTime = gettingReadyTime;
+    }
+
+    public String getShipId() {
+        return shipId;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public void setName(String name) {
+        this.name = name;
+    }
+
+    public Duration getGettingReadyTime() {
+        return gettingReadyTime;
+    }
+
+    public void setGettingReadyTime(Duration gettingReadyTime) {
+        this.gettingReadyTime = gettingReadyTime;
+    }
+
+    public List<ShipSeatCapacity> getSeatCapacities() {
+        return seatCapacities;
+    }
+
+    public void addSeatCapacity(ShipSeatCapacity seatCapacity) {
+        seatCapacities.add(seatCapacity);
+    }
+
+    public void removeSeatCapacity(ShipSeatCapacity seatCapacity) {
+        seatCapacities.remove(seatCapacity);
+    }
+
+    public List<ShipVehicleCapacity> getVehicleCapacities() {
+        return vehicleCapacities;
+    }
+
+    public void addVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
+        vehicleCapacities.add(vehicleCapacity);
+    }
+
+    public void removeVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
+        vehicleCapacities.remove(vehicleCapacity);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        Ship ship = (Ship) o;
+        return Objects.equals(shipId, ship.shipId);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(shipId);
+    }
 }
