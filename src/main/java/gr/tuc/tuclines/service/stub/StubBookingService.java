@@ -82,6 +82,7 @@ public final class StubBookingService implements BookingService {
         final String holdId;
         final PaymentMethodType method;
         final TripPricing tripPricing;
+        BigDecimal cancelledTotal = ZERO;
         final Map<String, Passenger> people = new LinkedHashMap<>();
         final Map<String, Vehicle> vehicles = new LinkedHashMap<>();
 
@@ -95,6 +96,7 @@ public final class StubBookingService implements BookingService {
             this(source.holdId, source.method, source.tripPricing);
             people.putAll(source.people);
             vehicles.putAll(source.vehicles);
+            cancelledTotal = source.cancelledTotal;
         }
 
         List<String> numbers() {
@@ -192,7 +194,7 @@ public final class StubBookingService implements BookingService {
         if (LocalDateTime.now(clock).isAfter(quote.validUntil())) {
             throw expired();
         }
-        Hold hold = inventory.hold(request.tripCode(), toInventoryRequest(request));
+        Hold hold = inventory.hold(request.tripCode(), toInventoryRequest(request), quote.validUntil());
         String code = "B" + (++bookingSequence);
         var booking = new PendingBooking(code, request.customerUsername(), hold, quote);
         pending.put(code, new Pending(booking, request));
@@ -319,7 +321,8 @@ public final class StubBookingService implements BookingService {
             }
         }
         BigDecimal share = current.total().subtract(next.total());
-        BigDecimal refund = share.multiply(REFUND_RATE).setScale(2, RoundingMode.HALF_UP);
+        next.cancelledTotal = current.cancelledTotal.add(share);
+        BigDecimal refund = refundable(next.cancelledTotal).subtract(refundable(current.cancelledTotal));
         inventory.settle(current.holdId, next.inventory(), () -> {
             if (refund.signum() > 0) {
                 refund(new RefundRequest(code, refund, "Ακύρωση εισιτηρίων"));
@@ -332,6 +335,10 @@ public final class StubBookingService implements BookingService {
         }
         return new CancellationQuote(code, refund, share.subtract(refund),
                 "Stub: επιστροφή 90% της αξίας των ακυρωμένων εισιτηρίων.");
+    }
+
+    private static BigDecimal refundable(BigDecimal cancelledTotal) {
+        return cancelledTotal.multiply(REFUND_RATE).setScale(2, RoundingMode.HALF_UP);
     }
 
     @Override

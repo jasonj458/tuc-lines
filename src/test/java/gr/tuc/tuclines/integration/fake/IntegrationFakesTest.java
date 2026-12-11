@@ -183,16 +183,16 @@ class IntegrationFakesTest {
         assertEquals(List.of(sold), sender.postedSalesEvents());
         assertEquals(0, report.stored());
         assertEquals(List.of("E"), report.duplicates());
-        assertTrue(report.isComplete());
+        assertTrue(report.isComplete(1));
     }
 
     @Test
     void reportsSeparatePermanentErrorsFromDuplicates() {
-        assertTrue(new ResultsReport(1, List.of(), List.of()).isComplete());
-        assertFalse(new ResultsReport(0, List.of("R9"), List.of()).isComplete());
-        assertFalse(new ResultsReport(0, List.of(), List.of("bad status")).isComplete());
-        assertTrue(new SalesEventsReport(0, List.of("E1"), List.of()).isComplete());
-        assertFalse(new SalesEventsReport(0, List.of(), List.of("E2")).isComplete());
+        assertTrue(new ResultsReport(1, List.of(), List.of()).isComplete(1));
+        assertFalse(new ResultsReport(0, List.of("R9"), List.of()).isComplete(1));
+        assertFalse(new ResultsReport(0, List.of(), List.of("bad status")).isComplete(1));
+        assertTrue(new SalesEventsReport(0, List.of("E1"), List.of()).isComplete(1));
+        assertFalse(new SalesEventsReport(0, List.of(), List.of("E2")).isComplete(1));
         assertTrue(new ResultsReport(0, null, null).unknownRequestIds().isEmpty());
     }
 
@@ -216,5 +216,26 @@ class IntegrationFakesTest {
                 () -> new SalesEvent("E", TO, "BAD", "T", SalesEvent.Channel.WEB, List.of()));
         assertThrows(IllegalArgumentException.class,
                 () -> new SalesEvent("", TO, "SOLD", "T", SalesEvent.Channel.WEB, List.of()));
+    }
+
+    @Test
+    void rejectsMalformedSeatAssignmentForms() {
+        assertThrows(IllegalArgumentException.class, () -> new SeatAssignment(0, 1, null, "4012"));
+        assertThrows(IllegalArgumentException.class, () -> new SeatAssignment(0, null, 1, "4012"));
+        assertThrows(IllegalArgumentException.class, () -> new SeatAssignment(null, 0, null, "4012"));
+        assertThrows(IllegalArgumentException.class, () -> SeatAssignment.forPassenger(-1, "4012"));
+        assertThrows(IllegalArgumentException.class, () -> SeatAssignment.forAccommodation(-1, 1, "4012"));
+        assertThrows(IllegalArgumentException.class, () -> SeatAssignment.forAccommodation(0, 0, "4012"));
+        assertThrows(IllegalArgumentException.class, () -> SeatAssignment.forAccommodation(0, -1, "4012"));
+        assertEquals(0, SeatAssignment.forPassenger(0, "4012").passengerIndex());
+        assertEquals(1, SeatAssignment.forAccommodation(0, 1, "4012").unit());
+    }
+
+    @Test
+    void reportsDoNotTreatUnaccountedEntriesAsDelivered() {
+        assertFalse(new ResultsReport(1, List.of(), List.of()).isComplete(2));
+        assertFalse(new ResultsReport(2, List.of(), List.of()).isComplete(1));
+        assertFalse(new SalesEventsReport(1, List.of("E2"), List.of()).isComplete(3));
+        assertTrue(new SalesEventsReport(1, List.of("E2"), List.of()).isComplete(2));
     }
 }

@@ -94,14 +94,21 @@ public final class StubInventoryService implements InventoryService {
     }
 
     @Override
-    public synchronized Hold hold(String tripCode, InventoryRequest request) throws BookingException {
+    public synchronized Hold hold(String tripCode, InventoryRequest request, LocalDateTime latestExpiry)
+            throws BookingException {
         requireText(tripCode, "tripCode");
-        if (request == null) {
-            throw new BookingException("Λείπει η δέσμευση.", BookingException.Reason.INVALID_REQUEST);
+        if (request == null || latestExpiry == null) {
+            throw new BookingException("Λείπει η δέσμευση ή το χρονικό όριο.",
+                    BookingException.Reason.INVALID_REQUEST);
         }
         LocalDateTime now = LocalDateTime.now(clock);
+        if (now.isAfter(latestExpiry)) {
+            throw new BookingException("Ληγμένη δέσμευση.", BookingException.Reason.HOLD_EXPIRED);
+        }
         availableAfter(tripCode, null, request, now);
-        Hold hold = new Hold("H" + (++holdSequence), tripCode, now, now.plusMinutes(HOLD_MINUTES));
+        LocalDateTime defaultExpiry = now.plusMinutes(HOLD_MINUTES);
+        LocalDateTime expiresAt = latestExpiry.isBefore(defaultExpiry) ? latestExpiry : defaultExpiry;
+        Hold hold = new Hold("H" + (++holdSequence), tripCode, now, expiresAt);
         holds.put(hold.holdId(), new Allocation(hold, request, false));
         return hold;
     }

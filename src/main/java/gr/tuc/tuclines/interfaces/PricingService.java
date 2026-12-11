@@ -24,19 +24,33 @@ public interface PricingService {
      */
     default BigDecimal quoteCategoryDifference(PricingRequest current, PassengerRequest replacement)
             throws BookingException {
+        if (current == null || replacement == null || current.passengers().size() != 1
+                || !current.vehicles().isEmpty()) {
+            throw invalidChangeQuote();
+        }
+        PassengerRequest passenger = current.passengers().get(0);
         var next = new PricingRequest(current.tripCode(), current.routeCode(), current.departureDate(),
                 List.of(replacement), List.of(), current.promoCode());
-        return passengerAmount(quote(next)).subtract(passengerAmount(quote(current)));
+        return passengerAmount(quote(next), replacement).subtract(passengerAmount(quote(current), passenger));
     }
 
-    private static BigDecimal passengerAmount(PriceQuote quote) throws BookingException {
-        if (quote == null || quote.passengers().size() != 1 || !quote.vehicles().isEmpty()
+    private static BigDecimal passengerAmount(PriceQuote quote, PassengerRequest expected)
+            throws BookingException {
+        if (quote == null || quote.passengers().size() != 1 || !quote.vehicles().isEmpty()) {
+            throw invalidChangeQuote();
+        }
+        PriceQuote.PassengerPrice line = quote.passengers().get(0);
+        if (!expected.fullName().equals(line.fullName()) || expected.seatCategory() != line.seatCategory()
                 || quote.totalAmount().signum() < 0
-                || quote.totalAmount().compareTo(quote.passengers().get(0).finalPrice()) != 0
+                || quote.totalAmount().compareTo(line.finalPrice()) != 0
                 || quote.totalAmount().stripTrailingZeros().scale() > 2) {
-            throw new BookingException("Μη έγκυρη τιμή αλλαγής κατηγορίας.",
-                    BookingException.Reason.INVALID_REQUEST);
+            throw invalidChangeQuote();
         }
         return quote.totalAmount();
+    }
+
+    private static BookingException invalidChangeQuote() {
+        return new BookingException("Μη έγκυρη τιμή αλλαγής κατηγορίας.",
+                BookingException.Reason.INVALID_REQUEST);
     }
 }

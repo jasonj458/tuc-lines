@@ -21,8 +21,12 @@ public record SeatAssignment(Integer passengerIndex, Integer accommodationIndex,
         if (seat.isBlank()) {
             throw new IllegalArgumentException("seat must not be blank");
         }
-        if (passengerIndex == null && accommodationIndex == null) {
-            throw new IllegalArgumentException("Expected passengerIndex or accommodationIndex");
+        if (passengerIndex != null) {
+            if (passengerIndex < 0 || accommodationIndex != null || unit != null) {
+                throw new IllegalArgumentException("Invalid passenger assignment");
+            }
+        } else if (accommodationIndex == null || accommodationIndex < 0 || unit == null || unit < 1) {
+            throw new IllegalArgumentException("Invalid accommodation assignment");
         }
     }
 

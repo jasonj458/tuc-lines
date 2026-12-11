@@ -23,8 +23,8 @@ public record SalesEventsReport(int stored, List<String> duplicates, List<String
         unknownSailing = unknownSailing == null ? List.of() : List.copyOf(unknownSailing);
     }
 
-    /** {@code true} όταν όλες οι δηλώσεις έφτασαν, νέες ή ήδη αποθηκευμένες. */
-    public boolean isComplete() {
-        return unknownSailing.isEmpty();
+    /** {@code true} όταν καταμετρήθηκαν όλες οι δηλώσεις της παρτίδας. */
+    public boolean isComplete(int submittedCount) {
+        return (long) stored + duplicates.size() == submittedCount && unknownSailing.isEmpty();
     }
 }

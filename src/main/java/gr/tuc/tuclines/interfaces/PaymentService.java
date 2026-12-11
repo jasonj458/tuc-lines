@@ -16,7 +16,9 @@ public interface PaymentService {
      * @return η απόδειξη της συναλλαγής, ποτέ {@code null}
      * @throws BookingException αν η πληρωμή αποτύχει
      */
-    PaymentReceipt charge(PaymentRequest request) throws BookingException;
+    default PaymentReceipt charge(PaymentRequest request) throws BookingException {
+        return charge(request, UUID.randomUUID());
+    }
 
     /**
      * Επιστρέφει ποσό για ακύρωση ή αντιλογισμό.
@@ -25,17 +27,18 @@ public interface PaymentService {
      * @return η απόδειξη της επιστροφής, ποτέ {@code null}
      * @throws BookingException αν η επιστροφή αποτύχει
      */
-    RefundReceipt refund(RefundRequest request) throws BookingException;
-
-    /** Χρέωση με αναγνωριστικό προσπάθειας για έλεγχο από τον πάροχο. */
-    default PaymentReceipt charge(PaymentRequest request, UUID attemptId) throws BookingException {
-        return charge(request);
+    default RefundReceipt refund(RefundRequest request) throws BookingException {
+        return refund(request, UUID.randomUUID());
     }
 
-    /** Επιστροφή με αναγνωριστικό προσπάθειας για έλεγχο από τον πάροχο. */
-    default RefundReceipt refund(RefundRequest request, UUID attemptId) throws BookingException {
-        return refund(request);
-    }
+    /**
+     * Χρεώνει με αναγνωριστικό που πρέπει να διατηρηθεί για έλεγχο από τον πάροχο.
+     * Επανάληψη του ίδιου αιτήματος με το ίδιο ID δεν δημιουργεί νέα συναλλαγή.
+     */
+    PaymentReceipt charge(PaymentRequest request, UUID attemptId) throws BookingException;
+
+    /** Ισχύει η ίδια συμπεριφορά επανάληψης και για επιστροφές. */
+    RefundReceipt refund(RefundRequest request, UUID attemptId) throws BookingException;
 
     /**
      * Επιστρέφει true μόνο αν ο πάροχος επιβεβαίωσε οριστική απόρριψη ή πλήρη

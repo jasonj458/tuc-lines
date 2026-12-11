@@ -22,8 +22,8 @@ public record ResultsReport(int stored, List<String> unknownRequestIds, List<Str
         errors = errors == null ? List.of() : List.copyOf(errors);
     }
 
-    /** {@code true} όταν δεν υπάρχουν άγνωστα requestId ή σφάλματα. */
-    public boolean isComplete() {
-        return unknownRequestIds.isEmpty() && errors.isEmpty();
+    /** {@code true} όταν αποθηκεύτηκαν όλα τα αποτελέσματα της παρτίδας χωρίς σφάλματα. */
+    public boolean isComplete(int submittedCount) {
+        return stored == submittedCount && unknownRequestIds.isEmpty() && errors.isEmpty();
     }
 }

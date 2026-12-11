@@ -4,9 +4,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 
 import gr.tuc.tuclines.interfaces.BookingException;
@@ -29,8 +29,10 @@ public final class StubPaymentService implements PaymentService {
     private int chargeSequence;
     private int refundSequence;
 
-    // Οι προσπάθειες που ολοκληρώθηκαν, δηλαδή μετέφεραν χρήματα.
-    private final Set<UUID> completedAttempts = new HashSet<>();
+    private record Refunded(String reason, RefundReceipt receipt) {}
+
+    private final Map<UUID, PaymentReceipt> charges = new HashMap<>();
+    private final Map<UUID, Refunded> refunds = new HashMap<>();
 
     /** Δημιουργεί το stub με το ρολόι του συστήματος. */
     public StubPaymentService() {
@@ -47,52 +49,58 @@ public final class StubPaymentService implements PaymentService {
     }
 
     @Override
-    public synchronized PaymentReceipt charge(PaymentRequest request) throws BookingException {
-        if (request == null) {
-            throw new BookingException("Το αίτημα πληρωμής είναι υποχρεωτικό.",
-                    BookingException.Reason.INVALID_REQUEST);
-        }
-        return new PaymentReceipt(
-                "TXN-" + (++chargeSequence),
-                request.bookingCode(),
-                money(request.amount()),
-                request.method(),
-                TransactionStatus.SUCCEEDED,
-                LocalDateTime.now(clock));
-    }
-
-    @Override
-    public synchronized RefundReceipt refund(RefundRequest request) throws BookingException {
-        if (request == null) {
-            throw new BookingException("Το αίτημα επιστροφής είναι υποχρεωτικό.",
-                    BookingException.Reason.INVALID_REQUEST);
-        }
-        return new RefundReceipt(
-                "RFD-" + (++refundSequence),
-                request.bookingCode(),
-                money(request.amount()),
-                TransactionStatus.SUCCEEDED,
-                LocalDateTime.now(clock));
-    }
-
-    @Override
     public synchronized PaymentReceipt charge(PaymentRequest request, UUID attemptId) throws BookingException {
-        PaymentReceipt receipt = charge(request);
-        completedAttempts.add(attemptId);
+        if (request == null || attemptId == null || refunds.containsKey(attemptId)) {
+            throw invalidAttempt();
+        }
+        PaymentReceipt existing = charges.get(attemptId);
+        if (existing != null) {
+            if (!existing.bookingCode().equals(request.bookingCode())
+                    || existing.amount().compareTo(request.amount()) != 0
+                    || existing.method() != request.method()) {
+                throw invalidAttempt();
+            }
+            return existing;
+        }
+        PaymentReceipt receipt = new PaymentReceipt("TXN-" + (++chargeSequence), request.bookingCode(),
+                money(request.amount()), request.method(), TransactionStatus.SUCCEEDED, LocalDateTime.now(clock));
+        charges.put(attemptId, receipt);
         return receipt;
     }
 
     @Override
     public synchronized RefundReceipt refund(RefundRequest request, UUID attemptId) throws BookingException {
-        RefundReceipt receipt = refund(request);
-        completedAttempts.add(attemptId);
+        if (request == null || attemptId == null || charges.containsKey(attemptId)) {
+            throw invalidAttempt();
+        }
+        Refunded existing = refunds.get(attemptId);
+        if (existing != null) {
+            RefundReceipt receipt = existing.receipt();
+            if (!receipt.bookingCode().equals(request.bookingCode())
+                    || receipt.amount().compareTo(request.amount()) != 0
+                    || !existing.reason().equals(request.reason())) {
+                throw invalidAttempt();
+            }
+            return receipt;
+        }
+        RefundReceipt receipt = new RefundReceipt("RFD-" + (++refundSequence), request.bookingCode(),
+                money(request.amount()), TransactionStatus.SUCCEEDED, LocalDateTime.now(clock));
+        refunds.put(attemptId, new Refunded(request.reason(), receipt));
         return receipt;
     }
 
-    /** Μια προσπάθεια δεν μετέφερε χρήματα μόνο αν δεν ολοκληρώθηκε ποτέ σε αυτό το stub. */
+    /**
+     * Το stub εγκρίνει κάθε έγκυρη προσπάθεια. Για άγνωστο ID δεν έχει επιβεβαίωση
+     * απόρριψης ή αντιλογισμού.
+     */
     @Override
-    public synchronized boolean hasNoPaymentEffect(UUID attemptId) {
-        return !completedAttempts.contains(attemptId);
+    public boolean hasNoPaymentEffect(UUID attemptId) {
+        return false;
+    }
+
+    private static BookingException invalidAttempt() {
+        return new BookingException("Άκυρη προσπάθεια ή επανάχρηση ID για άλλη συναλλαγή.",
+                BookingException.Reason.INVALID_REQUEST);
     }
 
     private static BigDecimal money(BigDecimal amount) {

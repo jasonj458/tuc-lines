@@ -9,7 +9,7 @@ import java.util.Objects;
  * @param holdId    το αναγνωριστικό της δέσμευσης
  * @param tripCode  ο κωδικός του δρομολογίου
  * @param createdAt η ώρα δημιουργίας
- * @param expiresAt η ώρα λήξης, μετά το {@code createdAt}
+ * @param expiresAt η ώρα λήξης, ίση ή μεταγενέστερη του {@code createdAt}
  */
 public record Hold(String holdId, String tripCode, LocalDateTime createdAt, LocalDateTime expiresAt) {
 
@@ -18,8 +18,8 @@ public record Hold(String holdId, String tripCode, LocalDateTime createdAt, Loca
         Objects.requireNonNull(tripCode, "tripCode");
         Objects.requireNonNull(createdAt, "createdAt");
         Objects.requireNonNull(expiresAt, "expiresAt");
-        if (!expiresAt.isAfter(createdAt)) {
-            throw new IllegalArgumentException("expiresAt must be after createdAt");
+        if (expiresAt.isBefore(createdAt)) {
+            throw new IllegalArgumentException("expiresAt must not precede createdAt");
         }
     }
 }
