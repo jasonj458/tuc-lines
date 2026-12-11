@@ -1,4 +1,84 @@
 package gr.tuc.tuclines.model.network;
 
+import java.time.LocalDateTime;
+
 public class Trip {
+
+    private final String tripCode;
+    private final LocalDateTime originalDepartureDateTime;
+    private LocalDateTime departureDateTime;
+    private LocalDateTime arrivalDateTime;
+    private LocalDateTime actualDepartureTime;
+    private LocalDateTime actualArrivalTime;
+    private String cancellationReason;
+    private TripStatus status;
+
+    public Trip(String tripCode, LocalDateTime originalDepartureDateTime, LocalDateTime departureDateTime,
+            LocalDateTime arrivalDateTime, LocalDateTime actualDepartureTime, LocalDateTime actualArrivalTime,
+            String cancellationReason, TripStatus status) {
+        this.tripCode = tripCode;
+        this.originalDepartureDateTime = originalDepartureDateTime;
+        this.departureDateTime = departureDateTime;
+        this.arrivalDateTime = arrivalDateTime;
+        this.actualDepartureTime = actualDepartureTime;
+        this.actualArrivalTime = actualArrivalTime;
+        this.cancellationReason = cancellationReason;
+        this.status = status;
+    }
+
+    public String getTripCode() {
+        return tripCode;
+    }
+
+    public LocalDateTime getOriginalDepartureDateTime() {
+        return originalDepartureDateTime;
+    }
+
+    public LocalDateTime getDepartureDateTime() {
+        return departureDateTime;
+    }
+
+    public void setDepartureDateTime(LocalDateTime departureDateTime) {
+        this.departureDateTime = departureDateTime;
+    }
+
+    public LocalDateTime getArrivalDateTime() {
+        return arrivalDateTime;
+    }
+
+    public void setArrivalDateTime(LocalDateTime arrivalDateTime) {
+        this.arrivalDateTime = arrivalDateTime;
+    }
+
+    public LocalDateTime getActualDepartureTime() {
+        return actualDepartureTime;
+    }
+
+    public void setActualDepartureTime(LocalDateTime actualDepartureTime) {
+        this.actualDepartureTime = actualDepartureTime;
+    }
+
+    public LocalDateTime getActualArrivalTime() {
+        return actualArrivalTime;
+    }
+
+    public void setActualArrivalTime(LocalDateTime actualArrivalTime) {
+        this.actualArrivalTime = actualArrivalTime;
+    }
+
+    public String getCancellationReason() {
+        return cancellationReason;
+    }
+
+    public void setCancellationReason(String cancellationReason) {
+        this.cancellationReason = cancellationReason;
+    }
+
+    public TripStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(TripStatus status) {
+        this.status = status;
+    }
 }
