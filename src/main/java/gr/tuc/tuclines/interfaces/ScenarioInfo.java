@@ -12,6 +12,9 @@ public record ScenarioInfo(String id, String description) {
 
     public ScenarioInfo {
         Objects.requireNonNull(id, "id");
+        if (id.isBlank()) {
+            throw new IllegalArgumentException("id must not be blank");
+        }
         description = description == null ? "" : description;
     }
 }

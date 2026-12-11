@@ -3,7 +3,9 @@ package gr.tuc.tuclines.integration.fake;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Function;
 
+import gr.tuc.tuclines.integration.FetchWindow;
 import gr.tuc.tuclines.interfaces.IntegrationException;
 import gr.tuc.tuclines.interfaces.WeatherService;
 import gr.tuc.tuclines.model.operations.WeatherBulletin;
@@ -20,34 +22,42 @@ public final class FakeWeatherService implements WeatherService {
     private final List<WeatherBulletin> bulletins;
     private IntegrationException failure;
 
-    /** Δύο σταθερά, κενά δελτία. */
+    private final Function<WeatherBulletin, LocalDateTime> timestamp;
+
+    /** Τα προεπιλεγμένα δείγματα ανήκουν στην πρώτη ώρα του demo της 5/7/2027. */
     public FakeWeatherService() {
         this(defaultBulletins());
     }
 
-    /**
-     * @param bulletins τα δελτία που θα επιστρέφονται
-     */
+    /** Κοινή ώρα δείγματος 00:30 της 5/7/2027. */
     public FakeWeatherService(List<WeatherBulletin> bulletins) {
-        this.bulletins = List.copyOf(Objects.requireNonNull(bulletins, "bulletins"));
+        this(bulletins, item -> LocalDateTime.of(2027, 7, 5, 0, 30));
+    }
+
+    /** Τα tests δίνουν metadata χωρίς να προϋποθέτουν τα πεδία του F2. */
+    public FakeWeatherService(List<WeatherBulletin> bulletins,
+            Function<WeatherBulletin, LocalDateTime> timestamp) {
+        this.bulletins = List.copyOf(bulletins);
+        this.timestamp = Objects.requireNonNull(timestamp);
     }
 
     @Override
-    public List<WeatherBulletin> fetchBulletins(LocalDateTime fromExclusive, LocalDateTime toInclusive)
+    public synchronized List<WeatherBulletin> fetchBulletins(LocalDateTime fromExclusive, LocalDateTime toInclusive)
             throws IntegrationException {
         if (failure != null) {
             throw failure;
         }
-        return bulletins;
+        FetchWindow window = new FetchWindow(fromExclusive, toInclusive);
+        return bulletins.stream().filter(b -> window.contains(timestamp.apply(b))).toList();
     }
 
     /** Ορίζει την επόμενη αποτυχία· {@code null} σημαίνει επιτυχία. */
-    public void failWith(IntegrationException failure) {
+    public synchronized void failWith(IntegrationException failure) {
         this.failure = failure;
     }
 
     /** Επαναφέρει το fake σε κατάσταση επιτυχίας. */
-    public void clearFailure() {
+    public synchronized void clearFailure() {
         this.failure = null;
     }
 

@@ -33,6 +33,9 @@ public record AgencyRequestResult(
 
     public AgencyRequestResult {
         Objects.requireNonNull(requestId, "requestId");
+        if (requestId.isBlank()) {
+            throw new IllegalArgumentException("requestId must not be blank");
+        }
         Objects.requireNonNull(status, "status");
         if (status == Status.REJECTED && (reason == null || reason.isBlank())) {
             throw new IllegalArgumentException("Το reason είναι υποχρεωτικό όταν status = REJECTED");

@@ -39,13 +39,13 @@ public final class FakeScenarioService implements ScenarioService {
     }
 
     @Override
-    public List<ScenarioInfo> listScenarios() throws IntegrationException {
+    public synchronized List<ScenarioInfo> listScenarios() throws IntegrationException {
         checkFailure();
         return scenarios;
     }
 
     @Override
-    public void selectScenario(String scenarioId, LocalDate anchor) throws IntegrationException {
+    public synchronized void selectScenario(String scenarioId, LocalDate anchor) throws IntegrationException {
         Objects.requireNonNull(scenarioId, "scenarioId");
         if (scenarioId.isBlank()) {
             throw new IllegalArgumentException("Το scenarioId δεν μπορεί να είναι κενό");
@@ -57,39 +57,39 @@ public final class FakeScenarioService implements ScenarioService {
     }
 
     @Override
-    public void resetRun() throws IntegrationException {
+    public synchronized void resetRun() throws IntegrationException {
         checkFailure();
         // Το reset καθαρίζει δεδομένα εκτέλεσης· το επιλεγμένο σενάριο και το D+0 παραμένουν.
         this.resetCount++;
     }
 
     /** Ορίζει την επόμενη αποτυχία· {@code null} σημαίνει επιτυχία. */
-    public void failWith(IntegrationException failure) {
+    public synchronized void failWith(IntegrationException failure) {
         this.failure = failure;
     }
 
     /** Επαναφέρει το fake σε κατάσταση επιτυχίας. */
-    public void clearFailure() {
+    public synchronized void clearFailure() {
         this.failure = null;
     }
 
     /** Το τελευταίο σενάριο που επιλέχθηκε, ή {@code null}. */
-    public String selectedScenario() {
+    public synchronized String selectedScenario() {
         return selectedScenario;
     }
 
     /** Η τελευταία ημέρα D+0, ή {@code null}. */
-    public LocalDate selectedAnchor() {
+    public synchronized LocalDate selectedAnchor() {
         return selectedAnchor;
     }
 
     /** Όλα τα σενάρια που επιλέχθηκαν, με σειρά. */
-    public List<String> selections() {
+    public synchronized List<String> selections() {
         return List.copyOf(selections);
     }
 
     /** Πόσες φορές κλήθηκε το {@link #resetRun()}. */
-    public int resetCount() {
+    public synchronized int resetCount() {
         return resetCount;
     }
 

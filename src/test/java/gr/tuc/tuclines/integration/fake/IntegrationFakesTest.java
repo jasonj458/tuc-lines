@@ -3,7 +3,6 @@ package gr.tuc.tuclines.integration.fake;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,6 +12,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
+import gr.tuc.tuclines.model.users.AgencyRequest;
 import org.junit.jupiter.api.Test;
 
 import gr.tuc.tuclines.interfaces.AgencyRequestResult;
@@ -36,7 +36,7 @@ class IntegrationFakesTest {
         List<WeatherBulletin> first = weather.fetchBulletins(FROM, TO);
 
         assertEquals(2, first.size());
-        assertSame(first, weather.fetchBulletins(FROM, TO));
+        assertEquals(first, weather.fetchBulletins(FROM, TO));
     }
 
     @Test
@@ -131,5 +131,61 @@ class IntegrationFakesTest {
     @Test
     void salesItemRequiresPositiveQuantity() {
         assertThrows(IllegalArgumentException.class, () -> new SalesItem("DECK", 0));
+    }
+
+    @Test
+    void filtersByAgencyAndHalfOpenWindowIncludingEqualTimestamps() throws IntegrationException {
+        var a = new AgencyRequest();
+        var b = new AgencyRequest();
+        var c = new AgencyRequest();
+        var gateway = new FakeAgencyGateway(List.of(a, b, c),
+                r -> r == a ? FROM : TO, r -> r == b ? "A" : "B");
+        assertEquals(List.of(b, c), gateway.fetchRequests(FROM, TO));
+        assertEquals(List.of(b), gateway.fetchRequests(FROM, TO, "A"));
+        assertTrue(gateway.fetchRequests(TO, TO.plusHours(1)).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> gateway.fetchRequests(FROM, FROM.plusHours(337)));
+        assertThrows(IllegalArgumentException.class, () -> gateway.fetchRequests(FROM, TO, " "));
+        gateway.failWith(new IntegrationException("timeout", true));
+        assertThrows(IntegrationException.class, () -> gateway.fetchRequests(FROM, TO));
+        gateway.clearFailure();
+        assertEquals(List.of(b, c), gateway.fetchRequests(FROM, TO));
+    }
+
+    @Test
+    void weatherExcludesStartAndIncludesEnd() throws IntegrationException {
+        var old = new WeatherBulletin();
+        var current = new WeatherBulletin();
+        var service = new FakeWeatherService(List.of(old, current), b -> b == old ? FROM : TO);
+        assertEquals(List.of(current), service.fetchBulletins(FROM, TO));
+        assertTrue(service.fetchBulletins(TO, TO.plusHours(1)).isEmpty());
+    }
+
+    @Test
+    void replayReplacesResultsButPreservesFirstEvent() throws IntegrationException {
+        var sender = new FakeSalesEventSender();
+        var first = AgencyRequestResult.rejected("R", "reason", FROM);
+        var second = AgencyRequestResult.accepted("R", "B", null, null, TO);
+        var items = List.of(new SalesItem("DECK", 1));
+        var sold = new SalesEvent("E", FROM, "SOLD", "T", SalesEvent.Channel.WEB, items);
+        var duplicate = new SalesEvent("E", TO, "CANCELLED", "T", SalesEvent.Channel.WEB, items);
+        sender.postResults(List.of(first));
+        sender.postSalesEvents(List.of(sold));
+        sender.failWith(new IntegrationException("timeout", true));
+        assertThrows(IntegrationException.class, () -> sender.postResults(List.of(second)));
+        assertEquals(List.of(first), sender.postedResults());
+        sender.clearFailure();
+        sender.postResults(List.of(second, second));
+        sender.postSalesEvents(List.of(duplicate));
+        assertEquals(List.of(second), sender.postedResults());
+        assertEquals(List.of(sold), sender.postedSalesEvents());
+    }
+
+    @Test
+    void rejectsBlankIdsAndUnknownEventTypes() {
+        assertThrows(IllegalArgumentException.class, () -> AgencyRequestResult.rejected(" ", "invalid", TO));
+        assertThrows(IllegalArgumentException.class,
+                () -> new SalesEvent("E", TO, "BAD", "T", SalesEvent.Channel.WEB, List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new SalesEvent("", TO, "SOLD", "T", SalesEvent.Channel.WEB, List.of()));
     }
 }

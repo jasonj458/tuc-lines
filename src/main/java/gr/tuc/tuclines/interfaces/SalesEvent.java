@@ -31,9 +31,17 @@ public record SalesEvent(
 
     public SalesEvent {
         Objects.requireNonNull(eventId, "eventId");
+        if (eventId.isBlank()) {
+            throw new IllegalArgumentException("eventId must not be blank");
+        }
         Objects.requireNonNull(occurredAt, "occurredAt");
-        Objects.requireNonNull(type, "type");
+        if (!"SOLD".equals(type) && !"CANCELLED".equals(type)) {
+            throw new IllegalArgumentException("Expected SOLD or CANCELLED");
+        }
         Objects.requireNonNull(sailingId, "sailingId");
+        if (sailingId.isBlank()) {
+            throw new IllegalArgumentException("sailingId must not be blank");
+        }
         Objects.requireNonNull(channel, "channel");
         items = List.copyOf(Objects.requireNonNull(items, "items"));
     }

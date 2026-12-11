@@ -1,7 +1,8 @@
 package gr.tuc.tuclines.integration.fake;
 
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import gr.tuc.tuclines.interfaces.AgencyRequestResult;
@@ -12,57 +13,61 @@ import gr.tuc.tuclines.interfaces.SalesEventSender;
 /**
  * Fake {@link SalesEventSender} για tests χωρίς server.
  *
- * <p>Κρατά ό,τι του στάλθηκε για έλεγχο και μπορεί να αποτύχει σκόπιμα μέσω
+ * <p>Κρατά το τελικό περιεχόμενο του server ανά ID για έλεγχο και μπορεί να αποτύχει σκόπιμα μέσω
  * {@link #failWith(IntegrationException)}.</p>
  */
 public class FakeSalesEventSender implements SalesEventSender {
 
-    private final List<AgencyRequestResult> postedResults = new ArrayList<>();
-    private final List<SalesEvent> postedSalesEvents = new ArrayList<>();
+    private final Map<String, AgencyRequestResult> postedResults = new LinkedHashMap<>();
+    private final Map<String, SalesEvent> postedSalesEvents = new LinkedHashMap<>();
     private IntegrationException failure;
 
     @Override
-    public void postResults(List<AgencyRequestResult> results) throws IntegrationException {
+    public synchronized void postResults(List<AgencyRequestResult> results) throws IntegrationException {
         Objects.requireNonNull(results, "results");
         checkFailure();
-        postedResults.addAll(results);
+        for (var item : List.copyOf(results)) {
+            postedResults.put(item.requestId(), item);
+        }
     }
 
     @Override
-    public void postSalesEvents(List<SalesEvent> events) throws IntegrationException {
+    public synchronized void postSalesEvents(List<SalesEvent> events) throws IntegrationException {
         Objects.requireNonNull(events, "events");
         checkFailure();
-        postedSalesEvents.addAll(events);
+        for (var item : List.copyOf(events)) {
+            postedSalesEvents.putIfAbsent(item.eventId(), item);
+        }
     }
 
     /** Ορίζει την επόμενη αποτυχία· {@code null} σημαίνει επιτυχία. */
-    public void failWith(IntegrationException failure) {
+    public synchronized void failWith(IntegrationException failure) {
         this.failure = failure;
     }
 
     /** Επαναφέρει το fake σε κατάσταση επιτυχίας. */
-    public void clearFailure() {
+    public synchronized void clearFailure() {
         this.failure = null;
     }
 
     /** Τα αποτελέσματα που υποβλήθηκαν, με τη σειρά υποβολής. */
-    public List<AgencyRequestResult> postedResults() {
-        return List.copyOf(postedResults);
+    public synchronized List<AgencyRequestResult> postedResults() {
+        return List.copyOf(postedResults.values());
     }
 
     /** Οι δηλώσεις πωλήσεων που υποβλήθηκαν, με τη σειρά υποβολής. */
-    public List<SalesEvent> postedSalesEvents() {
-        return List.copyOf(postedSalesEvents);
+    public synchronized List<SalesEvent> postedSalesEvents() {
+        return List.copyOf(postedSalesEvents.values());
     }
 
     /** Καθαρίζει το ιστορικό υποβολών. */
-    public void clearPosted() {
+    public synchronized void clearPosted() {
         postedResults.clear();
         postedSalesEvents.clear();
     }
 
     /** Πετά την ορισμένη αποτυχία, αν υπάρχει. */
-    protected void checkFailure() throws IntegrationException {
+    protected synchronized void checkFailure() throws IntegrationException {
         if (failure != null) {
             throw failure;
         }
