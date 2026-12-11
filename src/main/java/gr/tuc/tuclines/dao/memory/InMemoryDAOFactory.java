@@ -9,7 +9,6 @@ import gr.tuc.tuclines.interfaces.PendingServiceCallDAO;
 import gr.tuc.tuclines.interfaces.PortDAO;
 import gr.tuc.tuclines.interfaces.RouteDAO;
 import gr.tuc.tuclines.interfaces.ShipDAO;
-import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.interfaces.UserDAO;
 
 /**
@@ -23,7 +22,7 @@ public final class InMemoryDAOFactory extends DAOFactory {
     private final PortDAO portDAO = new InMemoryPortDAO();
     private final ShipDAO shipDAO = new InMemoryShipDAO();
     private final RouteDAO routeDAO = new InMemoryRouteDAO();
-    private final TripDAO tripDAO = new InMemoryTripDAO();
+    private final InMemoryTripDAO tripDAO = new InMemoryTripDAO();
     private final BookingDAO bookingDAO = new InMemoryBookingDAO();
     private final UserDAO userDAO = new InMemoryUserDAO();
     private final AgencyDAO agencyDAO = new InMemoryAgencyDAO();
@@ -47,7 +46,7 @@ public final class InMemoryDAOFactory extends DAOFactory {
     }
 
     @Override
-    public TripDAO getTripDAO() {
+    public InMemoryTripDAO getTripDAO() {
         return tripDAO;
     }
 

@@ -142,10 +142,45 @@ class InMemoryDAOFactoryTest {
 
     @Test
     void tripRouteAndDateQueryRejectsNullArguments() {
-        // Το φιλτράρισμα θα ενεργοποιηθεί όταν το F2.1 δώσει στο Trip τα πεδία γραμμής και αναχώρησης.
         assertThrows(NullPointerException.class,
                 () -> factory.getTripDAO().findByRouteAndDate(null, LocalDate.of(2027, 7, 5)));
         assertThrows(NullPointerException.class,
                 () -> factory.getTripDAO().findByRouteAndDate("R1", null));
+    }
+
+    @Test
+    void routeQueryTracksUpdatesAndDeletes() {
+        var trips = new InMemoryDAOFactory().getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        var trip = new Trip();
+        trips.save("T1", trip, "R1", day);
+        trips.save("T2", new Trip(), "R2", day);
+        trips.save("T3", new Trip(), "R1", day.plusDays(1));
+        assertEquals(List.of(trip), trips.findByRouteAndDate("R1", day));
+        trips.save("T1", new Trip(), "R2", day);
+        assertTrue(trips.findByRouteAndDate("R1", day).isEmpty());
+        trips.delete("T2");
+        trips.save("T1", new Trip());
+        assertTrue(trips.findByRouteAndDate("R2", day).isEmpty());
+    }
+
+    @Test
+    void missingDeleteAndBlankKeyDoNotChangeExistingRecords() {
+        var dao = factory.getTripDAO();
+        var trip = new Trip();
+        dao.save("T", trip);
+        dao.delete("missing");
+        assertThrows(IllegalArgumentException.class, () -> dao.save(" ", new Trip()));
+        assertEquals(List.of(trip), dao.findAll());
+    }
+
+    @Test
+    void parallelWritesAndSnapshotsRetainAllKeys() {
+        var dao = factory.getTripDAO();
+        java.util.stream.IntStream.range(0, 250).parallel().forEach(i -> {
+            dao.save("T" + i, new Trip());
+            dao.findAll();
+        });
+        assertEquals(250, dao.findAll().size());
     }
 }
