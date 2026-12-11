@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public class Route {
 
@@ -126,5 +127,22 @@ public class Route {
 
     public void removeRouteTariff(RouteTariff routeTariff) {
         routeTariffs.remove(routeTariff);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        Route route = (Route) o;
+        return Objects.equals(routeCode, route.routeCode);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(routeCode);
     }
 }

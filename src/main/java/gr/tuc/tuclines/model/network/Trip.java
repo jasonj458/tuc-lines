@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 
 public class Trip {
 
@@ -96,5 +97,22 @@ public class Trip {
 
     public Ship getShip() {
         return ship;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        Trip trip = (Trip) o;
+        return Objects.equals(tripCode, trip.tripCode);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(tripCode);
     }
 }

@@ -3,6 +3,7 @@ package gr.tuc.tuclines.model.network;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 public class Ship {
 
@@ -64,5 +65,22 @@ public class Ship {
 
     public void removeVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
         vehicleCapacities.remove(vehicleCapacity);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        Ship ship = (Ship) o;
+        return Objects.equals(shipId, ship.shipId);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(shipId);
     }
 }

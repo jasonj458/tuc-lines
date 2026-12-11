@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
 import java.math.BigDecimal;
+import java.util.Objects;
 
 public class Port {
 
@@ -46,5 +47,22 @@ public class Port {
 
     public void setPortFee(BigDecimal portFee) {
         this.portFee = portFee;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        Port port = (Port) o;
+        return Objects.equals(portCode, port.portCode);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(portCode);
     }
 }
