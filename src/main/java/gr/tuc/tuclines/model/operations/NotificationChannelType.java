@@ -1,6 +1,6 @@
 package gr.tuc.tuclines.model.operations;
 
-public enum NotificationChannel {
+public enum NotificationChannelType {
     EMAIL,
     SMS
 }
