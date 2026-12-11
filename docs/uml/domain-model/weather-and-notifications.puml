@@ -2,7 +2,7 @@
 skinparam classAttributeIconSize 0
 hide empty methods
 
-enum NotificationChannel <<enumeration>> {
+enum ChannelType <<enumeration>> {
   EMAIL
   SMS
   IN_APP
@@ -47,7 +47,7 @@ class Trip <<entity>> {
 
 class Customer <<entity>> {
   fullName : String
-  notificationChannel : NotificationChannel
+  notificationChannel : ChannelType
 }
 
 class Agency <<entity>> {
@@ -66,7 +66,7 @@ class WeatherBulletin <<entity>> {
 
 class Notification <<entity>> {
   notificationId : String
-  channel : NotificationChannel
+  channel : ChannelType
   message : String
   sentAt : DateTime [0..1]
   status : NotificationStatus
