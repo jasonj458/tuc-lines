@@ -1,6 +1,8 @@
 package gr.tuc.tuclines.model.users;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 public class Agency {
@@ -12,6 +14,7 @@ public class Agency {
     private BigDecimal commissionRate;
     private Boolean isActive;
     private final AgencyWallet wallet;
+    private final List<AgencyRequest> requests = new ArrayList<>();
 
     public Agency(String agencyCode, String name, String taxId, String agencyServiceCode,
             BigDecimal commissionRate, Boolean isActive, AgencyWallet wallet) {
@@ -77,6 +80,63 @@ public class Agency {
 
     public AgencyWallet getWallet() {
         return wallet;
+    }
+
+    public List<AgencyRequest> getRequests() {
+        synchronized (UserAssociations.LOCK) {
+            return List.copyOf(requests);
+        }
+    }
+
+    public void addRequest(AgencyRequest request) {
+        Objects.requireNonNull(request, "request");
+        synchronized (UserAssociations.LOCK) {
+            Agency owner = request.getAgency();
+            if (owner != null && owner != this) {
+                throw new IllegalArgumentException("request belongs to a different agency");
+            }
+            for (int i = 0; i < requests.size(); i++) {
+                AgencyRequest registered = requests.get(i);
+                if (registered == request) {
+                    return;
+                }
+                if (registered.equals(request)) {
+                    registered.setAgency(null);
+                    requests.set(i, request);
+                    request.setAgency(this);
+                    return;
+                }
+            }
+            request.setAgency(this);
+            requests.add(request);
+        }
+    }
+
+    /** Removes the exact request instance without clearing its agency link, for atomic moves. */
+    void detachRequest(AgencyRequest request) {
+        synchronized (UserAssociations.LOCK) {
+            for (int i = 0; i < requests.size(); i++) {
+                if (requests.get(i) == request) {
+                    requests.remove(i);
+                    return;
+                }
+            }
+        }
+    }
+
+    public void removeRequest(AgencyRequest request) {
+        if (request == null) {
+            return;
+        }
+        synchronized (UserAssociations.LOCK) {
+            for (int i = 0; i < requests.size(); i++) {
+                if (requests.get(i) == request) {
+                    requests.remove(i);
+                    request.setAgency(null);
+                    return;
+                }
+            }
+        }
     }
 
     @Override

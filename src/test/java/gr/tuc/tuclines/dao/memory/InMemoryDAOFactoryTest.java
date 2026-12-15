@@ -150,7 +150,7 @@ class InMemoryDAOFactoryTest {
         factory.getUserDAO().save("u1", new Customer("u1", null, null, null, null, null, null));
         factory.getAgencyDAO().save("A1", new Agency("A1", null, null, null, null, null,
                 new AgencyWallet(null, null)));
-        factory.getAgencyRequestDAO().save("Q1", new AgencyRequest());
+        factory.getAgencyRequestDAO().save("Q1", new AgencyRequest("Q1", null, null, null, null));
         factory.getNotificationDAO().save("N1", new Notification());
         factory.getPendingServiceCallDAO().save("C1", new PendingServiceCall());
 
