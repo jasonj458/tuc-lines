@@ -10,6 +10,7 @@ public class Ship {
     private final String shipId;
     private String name;
     private Duration gettingReadyTime;
+    private final Object capacitiesLock = new Object();
     private final List<ShipSeatCapacity> seatCapacities = new ArrayList<>();
     private final List<ShipVehicleCapacity> vehicleCapacities = new ArrayList<>();
 
@@ -40,47 +41,77 @@ public class Ship {
     }
 
     public List<ShipSeatCapacity> getSeatCapacities() {
-        return List.copyOf(seatCapacities);
+        synchronized (capacitiesLock) {
+            return List.copyOf(seatCapacities);
+        }
     }
 
     public void addSeatCapacity(ShipSeatCapacity seatCapacity) {
         Objects.requireNonNull(seatCapacity, "seatCapacity");
         SeatCategory category = Objects.requireNonNull(seatCapacity.getSeatCategory(), "seatCategory");
-        for (ShipSeatCapacity existing : seatCapacities) {
-            if (existing == seatCapacity) {
-                return;
+        synchronized (capacitiesLock) {
+            for (ShipSeatCapacity existing : seatCapacities) {
+                if (existing == seatCapacity) {
+                    return;
+                }
+                if (existing.getSeatCategory() == category) {
+                    throw new IllegalArgumentException("seat capacity already defined for " + category);
+                }
             }
-            if (existing.getSeatCategory() == category) {
-                throw new IllegalArgumentException("seat capacity already defined for " + category);
-            }
+            seatCapacities.add(seatCapacity);
         }
-        seatCapacities.add(seatCapacity);
     }
 
     public void removeSeatCapacity(ShipSeatCapacity seatCapacity) {
-        seatCapacities.remove(seatCapacity);
+        if (seatCapacity == null) {
+            return;
+        }
+        synchronized (capacitiesLock) {
+            if (!seatCapacities.contains(seatCapacity)) {
+                return;
+            }
+            if (seatCapacities.size() == 1) {
+                throw new IllegalStateException("ship must keep at least one seat capacity");
+            }
+            seatCapacities.remove(seatCapacity);
+        }
     }
 
     public List<ShipVehicleCapacity> getVehicleCapacities() {
-        return List.copyOf(vehicleCapacities);
+        synchronized (capacitiesLock) {
+            return List.copyOf(vehicleCapacities);
+        }
     }
 
     public void addVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
         Objects.requireNonNull(vehicleCapacity, "vehicleCapacity");
         VehicleCategory category = Objects.requireNonNull(vehicleCapacity.getVehicleCategory(), "vehicleCategory");
-        for (ShipVehicleCapacity existing : vehicleCapacities) {
-            if (existing == vehicleCapacity) {
-                return;
+        synchronized (capacitiesLock) {
+            for (ShipVehicleCapacity existing : vehicleCapacities) {
+                if (existing == vehicleCapacity) {
+                    return;
+                }
+                if (existing.getVehicleCategory() == category) {
+                    throw new IllegalArgumentException("vehicle capacity already defined for " + category);
+                }
             }
-            if (existing.getVehicleCategory() == category) {
-                throw new IllegalArgumentException("vehicle capacity already defined for " + category);
-            }
+            vehicleCapacities.add(vehicleCapacity);
         }
-        vehicleCapacities.add(vehicleCapacity);
     }
 
     public void removeVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
-        vehicleCapacities.remove(vehicleCapacity);
+        if (vehicleCapacity == null) {
+            return;
+        }
+        synchronized (capacitiesLock) {
+            if (!vehicleCapacities.contains(vehicleCapacity)) {
+                return;
+            }
+            if (vehicleCapacities.size() == 1) {
+                throw new IllegalStateException("ship must keep at least one vehicle capacity");
+            }
+            vehicleCapacities.remove(vehicleCapacity);
+        }
     }
 
     @Override

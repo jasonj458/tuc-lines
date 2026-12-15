@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -17,9 +18,16 @@ import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.network.Route;
+import gr.tuc.tuclines.model.network.RouteTariff;
+import gr.tuc.tuclines.model.network.Season;
+import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.network.Ship;
+import gr.tuc.tuclines.model.network.ShipSeatCapacity;
+import gr.tuc.tuclines.model.network.ShipVehicleCapacity;
+import gr.tuc.tuclines.model.network.TariffCategoryType;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
+import gr.tuc.tuclines.model.network.VehicleCategory;
 import gr.tuc.tuclines.model.operations.Notification;
 import gr.tuc.tuclines.model.operations.PendingServiceCall;
 import gr.tuc.tuclines.model.users.Agency;
@@ -38,12 +46,18 @@ class InMemoryDAOFactoryTest {
     }
 
     private static Ship ship(String id) {
-        return new Ship(id, null, null);
+        Ship ship = new Ship(id, null, null);
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 100));
+        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.CAR, 40));
+        return ship;
     }
 
     private static Route route(String code) {
-        return new Route(code, null, null, null, null, null, Boolean.TRUE,
+        Route route = new Route(code, null, null, null, null, null, Boolean.TRUE,
                 port("DEP"), port("ARR"), ship("S1"));
+        route.addRouteTariff(new RouteTariff(TariffCategoryType.SEAT, "DECK", Season.HIGH,
+                BigDecimal.ONE, null));
+        return route;
     }
 
     private static Trip trip(String code) {
@@ -155,6 +169,33 @@ class InMemoryDAOFactoryTest {
         assertEquals(1, factory.getAgencyRequestDAO().findAll().size());
         assertEquals(1, factory.getNotificationDAO().findAll().size());
         assertEquals(1, factory.getPendingServiceCallDAO().findAll().size());
+    }
+
+    @Test
+    void shipDaoRejectsShipWithoutRequiredCapacities() {
+        Ship ship = new Ship("S1", null, null);
+
+        assertThrows(IllegalStateException.class, () -> factory.getShipDAO().save("S1", ship));
+
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 100));
+        assertThrows(IllegalStateException.class, () -> factory.getShipDAO().save("S1", ship));
+
+        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.CAR, 40));
+        assertDoesNotThrow(() -> factory.getShipDAO().save("S1", ship));
+        assertSame(ship, factory.getShipDAO().findById("S1").orElseThrow());
+    }
+
+    @Test
+    void routeDaoRejectsRouteWithoutTariff() {
+        Route route = new Route("R1", null, null, null, null, null, Boolean.TRUE,
+                port("DEP"), port("ARR"), ship("S1"));
+
+        assertThrows(IllegalStateException.class, () -> factory.getRouteDAO().save("R1", route));
+
+        route.addRouteTariff(new RouteTariff(TariffCategoryType.SEAT, "DECK", Season.HIGH,
+                BigDecimal.ONE, null));
+        assertDoesNotThrow(() -> factory.getRouteDAO().save("R1", route));
+        assertSame(route, factory.getRouteDAO().findById("R1").orElseThrow());
     }
 
     @Test

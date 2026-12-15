@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.model.network;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -80,6 +81,66 @@ class NetworkChildCollectionTest {
         route.addRouteTariff(tariff(TariffCategoryType.SEAT, "DECK", Season.LOW));
         route.addRouteTariff(tariff(TariffCategoryType.VEHICLE, "DECK", Season.HIGH));
         assertEquals(3, route.getRouteTariffs().size());
+    }
+
+    @Test
+    void lastRequiredChildCannotBeRemoved() {
+        Ship ship = ship();
+        ShipSeatCapacity deck = new ShipSeatCapacity(SeatCategory.DECK, 100);
+        ShipVehicleCapacity car = new ShipVehicleCapacity(VehicleCategory.CAR, 40);
+        ship.addSeatCapacity(deck);
+        ship.addVehicleCapacity(car);
+
+        assertThrows(IllegalStateException.class, () -> ship.removeSeatCapacity(deck));
+        assertThrows(IllegalStateException.class, () -> ship.removeVehicleCapacity(car));
+        assertEquals(List.of(deck), ship.getSeatCapacities());
+        assertEquals(List.of(car), ship.getVehicleCapacities());
+
+        Route route = route();
+        RouteTariff highDeck = tariff(TariffCategoryType.SEAT, "DECK", Season.HIGH);
+        route.addRouteTariff(highDeck);
+
+        assertThrows(IllegalStateException.class, () -> route.removeRouteTariff(highDeck));
+        assertEquals(List.of(highDeck), route.getRouteTariffs());
+    }
+
+    @Test
+    void nonLastChildrenCanBeRemoved() {
+        Ship ship = ship();
+        ShipSeatCapacity deck = new ShipSeatCapacity(SeatCategory.DECK, 100);
+        ShipSeatCapacity cabin = new ShipSeatCapacity(SeatCategory.CABIN_2_BED, 8);
+        ship.addSeatCapacity(deck);
+        ship.addSeatCapacity(cabin);
+        ship.removeSeatCapacity(cabin);
+        assertEquals(List.of(deck), ship.getSeatCapacities());
+
+        ShipVehicleCapacity car = new ShipVehicleCapacity(VehicleCategory.CAR, 40);
+        ShipVehicleCapacity truck = new ShipVehicleCapacity(VehicleCategory.TRUCK, 20);
+        ship.addVehicleCapacity(car);
+        ship.addVehicleCapacity(truck);
+        ship.removeVehicleCapacity(truck);
+        assertEquals(List.of(car), ship.getVehicleCapacities());
+
+        Route route = route();
+        RouteTariff highDeck = tariff(TariffCategoryType.SEAT, "DECK", Season.HIGH);
+        RouteTariff lowDeck = tariff(TariffCategoryType.SEAT, "DECK", Season.LOW);
+        route.addRouteTariff(highDeck);
+        route.addRouteTariff(lowDeck);
+        route.removeRouteTariff(lowDeck);
+        assertEquals(List.of(highDeck), route.getRouteTariffs());
+    }
+
+    @Test
+    void removingNullOrAbsentChildIsNoOp() {
+        Ship ship = ship();
+        Route route = route();
+
+        assertDoesNotThrow(() -> ship.removeSeatCapacity(null));
+        assertDoesNotThrow(() -> ship.removeVehicleCapacity(null));
+        assertDoesNotThrow(() -> route.removeRouteTariff(null));
+        assertDoesNotThrow(() -> ship.removeSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 1)));
+        assertDoesNotThrow(() -> route.removeRouteTariff(
+                tariff(TariffCategoryType.SEAT, "DECK", Season.HIGH)));
     }
 
     @Test

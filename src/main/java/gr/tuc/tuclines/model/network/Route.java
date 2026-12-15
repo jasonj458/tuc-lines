@@ -188,7 +188,16 @@ public class Route {
     }
 
     public void removeRouteTariff(RouteTariff routeTariff) {
+        if (routeTariff == null) {
+            return;
+        }
         synchronized (ASSOCIATION_LOCK) {
+            if (!routeTariffs.contains(routeTariff)) {
+                return;
+            }
+            if (routeTariffs.size() == 1) {
+                throw new IllegalStateException("route must keep at least one tariff");
+            }
             routeTariffs.remove(routeTariff);
         }
     }
