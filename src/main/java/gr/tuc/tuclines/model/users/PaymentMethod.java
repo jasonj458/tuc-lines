@@ -35,6 +35,21 @@ public class PaymentMethod {
         this.isDefault = isDefault;
     }
 
+    /** Moves this method to another customer atomically, without leaving it unowned. */
+    public void moveTo(Customer newOwner) {
+        Objects.requireNonNull(newOwner, "newOwner");
+        synchronized (UserAssociations.LOCK) {
+            if (owner == newOwner) {
+                return;
+            }
+            if (owner != null) {
+                owner.detachPaymentMethod(this);
+            }
+            owner = null;
+            newOwner.addPaymentMethod(this);
+        }
+    }
+
     /** Package-private ownership state; access is guarded by {@link UserAssociations#LOCK}. */
     Customer getOwner() {
         return owner;

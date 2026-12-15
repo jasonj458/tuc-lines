@@ -2,9 +2,14 @@ package gr.tuc.tuclines.model.users;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +19,40 @@ class CustomerAssociationTest {
 
     private static Customer customer(String username) {
         return new Customer(username, null, null, null, null, null, null);
+    }
+
+    private static void runTogether(Runnable first, Runnable second) throws InterruptedException {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        Thread firstThread = concurrent(ready, start, first, failure);
+        Thread secondThread = concurrent(ready, start, second, failure);
+        firstThread.start();
+        secondThread.start();
+        ready.await();
+        start.countDown();
+        firstThread.join();
+        secondThread.join();
+
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    private static Thread concurrent(CountDownLatch ready, CountDownLatch start, Runnable action,
+            AtomicReference<Throwable> failure) {
+        Thread thread = new Thread(() -> {
+            try {
+                ready.countDown();
+                start.await();
+                action.run();
+            } catch (Throwable throwable) {
+                failure.compareAndSet(null, throwable);
+            }
+        });
+        thread.setDaemon(true);
+        return thread;
     }
 
     @Test
@@ -38,6 +77,41 @@ class CustomerAssociationTest {
 
         assertEquals(List.of(card), first.getPaymentMethods());
         assertEquals(List.of(), second.getPaymentMethods());
+    }
+
+    @Test
+    void duplicateMethodTypeIsRejected() {
+        Customer customer = customer("u1");
+        PaymentMethod card = new PaymentMethod(PaymentMethodType.CARD, "**** 4242", Boolean.TRUE);
+        customer.addPaymentMethod(card);
+
+        assertThrows(IllegalArgumentException.class, () -> customer.addPaymentMethod(
+                new PaymentMethod(PaymentMethodType.CARD, "**** 1111", Boolean.FALSE)));
+
+        assertEquals(List.of(card), customer.getPaymentMethods());
+
+        customer.addPaymentMethod(new PaymentMethod(PaymentMethodType.IRIS, "iris", Boolean.FALSE));
+        assertEquals(2, customer.getPaymentMethods().size());
+    }
+
+    @Test
+    void moveToTransfersOwnershipAtomically() throws InterruptedException {
+        Customer first = customer("u1");
+        Customer second = customer("u2");
+        Customer third = customer("u3");
+        PaymentMethod card = new PaymentMethod(PaymentMethodType.CARD, "**** 4242", Boolean.TRUE);
+        first.addPaymentMethod(card);
+
+        runTogether(() -> card.moveTo(second), () -> card.moveTo(third));
+
+        Customer registered = Stream.of(first, second, third)
+                .filter(candidate -> candidate.getPaymentMethods().stream().anyMatch(method -> method == card))
+                .findFirst().orElseThrow();
+        assertTrue(registered == second || registered == third);
+        assertSame(registered, card.getOwner());
+        assertEquals(1, Stream.of(first, second, third)
+                .filter(candidate -> candidate.getPaymentMethods().stream().anyMatch(method -> method == card))
+                .count());
     }
 
     @Test

@@ -75,16 +75,34 @@ public class Customer extends User {
 
     public void addPaymentMethod(PaymentMethod paymentMethod) {
         Objects.requireNonNull(paymentMethod, "paymentMethod");
+        PaymentMethodType type = Objects.requireNonNull(paymentMethod.getMethodType(), "methodType");
         synchronized (UserAssociations.LOCK) {
             Customer owner = paymentMethod.getOwner();
             if (owner != null && owner != this) {
                 throw new IllegalArgumentException("payment method belongs to a different customer");
             }
-            if (paymentMethods.contains(paymentMethod)) {
-                return;
+            for (PaymentMethod existing : paymentMethods) {
+                if (existing == paymentMethod) {
+                    return;
+                }
+                if (existing.getMethodType() == type) {
+                    throw new IllegalArgumentException("payment method already defined for " + type);
+                }
             }
             paymentMethod.setOwner(this);
             paymentMethods.add(paymentMethod);
+        }
+    }
+
+    /** Removes the exact instance without clearing its owner, for atomic transfers. */
+    void detachPaymentMethod(PaymentMethod paymentMethod) {
+        synchronized (UserAssociations.LOCK) {
+            for (int i = 0; i < paymentMethods.size(); i++) {
+                if (paymentMethods.get(i) == paymentMethod) {
+                    paymentMethods.remove(i);
+                    return;
+                }
+            }
         }
     }
 
