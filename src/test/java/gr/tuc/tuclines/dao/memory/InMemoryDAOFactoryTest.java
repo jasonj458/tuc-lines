@@ -46,8 +46,12 @@ class InMemoryDAOFactoryTest {
     }
 
     private static Trip trip(String code) {
-        return new Trip(code, null, null, null, null, null, null, TripStatus.SCHEDULED,
-                route("R1"), ship("S1"));
+        return trip(code, "R1", null);
+    }
+
+    private static Trip trip(String code, String routeCode, LocalDate departureDate) {
+        return new Trip(code, null, departureDate == null ? null : departureDate.atTime(21, 0),
+                null, null, null, null, TripStatus.SCHEDULED, route(routeCode), ship("S1"));
     }
 
     @Test
@@ -172,36 +176,55 @@ class InMemoryDAOFactoryTest {
     void routeQueryTracksUpdatesAndDeletes() {
         var trips = new InMemoryDAOFactory().getTripDAO();
         var day = LocalDate.of(2027, 7, 5);
-        var trip = trip("T1");
-        trips.save("T1", trip, "R1", day);
-        trips.save("T2", trip("T2"), "R2", day);
-        trips.save("T3", trip("T3"), "R1", day.plusDays(1));
+        var trip = trip("T1", "R1", day);
+        trips.save("T1", trip);
+        trips.save("T2", trip("T2", "R2", day));
+        trips.save("T3", trip("T3", "R1", day.plusDays(1)));
+
         assertEquals(List.of(trip), trips.findByRouteAndDate("R1", day));
-        trips.save("T1", trip("T1"), "R2", day);
+
+        trip.moveTo(route("R2"));
         assertTrue(trips.findByRouteAndDate("R1", day).isEmpty());
+
         trips.delete("T2");
-        var updated = trip("T1");
+        var nextDay = day.plusDays(1);
+        var updated = trip("T1", "R2", nextDay);
         trips.save("T1", updated);
-        assertEquals(List.of(updated), trips.findByRouteAndDate("R2", day));
+        assertEquals(List.of(updated), trips.findByRouteAndDate("R2", nextDay));
+
         trips.delete("T1");
-        assertTrue(trips.findByRouteAndDate("R2", day).isEmpty());
+        assertTrue(trips.findByRouteAndDate("R2", nextDay).isEmpty());
     }
 
     @Test
-    void updateThroughTheInterfaceKeepsTheTripSearchable() {
-        var factory = new InMemoryDAOFactory();
+    void populatedTripSavedThroughInterfaceIsSearchableByRouteAndDate() {
         var day = LocalDate.of(2027, 7, 6);
-        factory.getTripDAO().save("T1", trip("T1"), "CHQ-PIR", day);
-
         TripDAO trips = factory.getTripDAO();
-        var updated = trip("T1");
-        trips.save("T1", updated);
+        var trip = trip("T1", "CHQ-PIR", day);
 
-        assertEquals(List.of(updated), trips.findByRouteAndDate("CHQ-PIR", day));
+        trips.save("T1", trip);
+
+        assertEquals(List.of(trip), trips.findByRouteAndDate("CHQ-PIR", day));
     }
 
     @Test
-    void tripSavedWithoutDepartureIsNotSearchable() {
+    void tripFieldChangesAreReflectedInRouteDateQueries() {
+        var day = LocalDate.of(2027, 7, 7);
+        var trips = factory.getTripDAO();
+        var trip = trip("T1", "R1", day);
+        trips.save("T1", trip);
+
+        trip.setDepartureDateTime(day.plusDays(1).atTime(21, 0));
+        assertTrue(trips.findByRouteAndDate("R1", day).isEmpty());
+        assertEquals(List.of(trip), trips.findByRouteAndDate("R1", day.plusDays(1)));
+
+        trip.moveTo(route("R2"));
+        assertTrue(trips.findByRouteAndDate("R1", day.plusDays(1)).isEmpty());
+        assertEquals(List.of(trip), trips.findByRouteAndDate("R2", day.plusDays(1)));
+    }
+
+    @Test
+    void unpopulatedTripSavedThroughInterfaceIsNotSearchableByRouteAndDate() {
         var trips = new InMemoryDAOFactory().getTripDAO();
         trips.save("T1", trip("T1"));
         assertEquals(1, trips.findAll().size());
