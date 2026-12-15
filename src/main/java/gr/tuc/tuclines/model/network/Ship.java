@@ -72,11 +72,11 @@ public class Ship {
             return false;
         }
         Ship ship = (Ship) o;
-        return Objects.equals(shipId, ship.shipId);
+        return shipId != null && Objects.equals(shipId, ship.shipId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(shipId);
+        return shipId == null ? System.identityHashCode(this) : Objects.hash(shipId);
     }
 }

@@ -181,11 +181,11 @@ public class Route {
             return false;
         }
         Route route = (Route) o;
-        return Objects.equals(routeCode, route.routeCode);
+        return routeCode != null && Objects.equals(routeCode, route.routeCode);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(routeCode);
+        return routeCode == null ? System.identityHashCode(this) : Objects.hash(routeCode);
     }
 }

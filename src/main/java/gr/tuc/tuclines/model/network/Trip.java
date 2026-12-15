@@ -125,11 +125,11 @@ public class Trip {
             return false;
         }
         Trip trip = (Trip) o;
-        return Objects.equals(tripCode, trip.tripCode);
+        return tripCode != null && Objects.equals(tripCode, trip.tripCode);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(tripCode);
+        return tripCode == null ? System.identityHashCode(this) : Objects.hash(tripCode);
     }
 }

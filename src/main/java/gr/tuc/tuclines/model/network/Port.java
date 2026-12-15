@@ -54,11 +54,11 @@ public class Port {
             return false;
         }
         Port port = (Port) o;
-        return Objects.equals(portCode, port.portCode);
+        return portCode != null && Objects.equals(portCode, port.portCode);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(portCode);
+        return portCode == null ? System.identityHashCode(this) : Objects.hash(portCode);
     }
 }
