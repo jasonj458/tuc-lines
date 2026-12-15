@@ -146,7 +146,7 @@ class InMemoryDAOFactoryTest {
         factory.getRouteDAO().save("R1", route("R1"));
         factory.getTripDAO().save("T1", trip("T1"));
         factory.getBookingDAO().save("B1", BookingFixtures.booking("B1"));
-        factory.getUserDAO().save("u1", new Customer());
+        factory.getUserDAO().save("u1", new Customer("u1", null, null, null, null, null, null));
         factory.getAgencyDAO().save("A1", new Agency());
         factory.getAgencyRequestDAO().save("Q1", new AgencyRequest());
         factory.getNotificationDAO().save("N1", new Notification());
