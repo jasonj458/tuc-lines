@@ -6,6 +6,7 @@ public class AgencyWallet {
 
     private BigDecimal currentDebt;
     private BigDecimal creditLimit;
+    private Agency owner;
 
     public AgencyWallet(BigDecimal currentDebt, BigDecimal creditLimit) {
         this.currentDebt = currentDebt;
@@ -26,5 +27,14 @@ public class AgencyWallet {
 
     public void setCreditLimit(BigDecimal creditLimit) {
         this.creditLimit = creditLimit;
+    }
+
+    /** Package-private ownership state; access is guarded by {@link UserAssociations#LOCK}. */
+    Agency getOwner() {
+        return owner;
+    }
+
+    void setOwner(Agency owner) {
+        this.owner = owner;
     }
 }
