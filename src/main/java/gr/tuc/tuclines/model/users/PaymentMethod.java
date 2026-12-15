@@ -7,6 +7,7 @@ public class PaymentMethod {
     private final PaymentMethodType methodType;
     private String details;
     private Boolean isDefault;
+    private Customer owner;
 
     public PaymentMethod(PaymentMethodType methodType, String details, Boolean isDefault) {
         this.methodType = Objects.requireNonNull(methodType, "methodType");
@@ -32,5 +33,14 @@ public class PaymentMethod {
 
     public void setIsDefault(Boolean isDefault) {
         this.isDefault = isDefault;
+    }
+
+    /** Package-private ownership state; access is guarded by {@link UserAssociations#LOCK}. */
+    Customer getOwner() {
+        return owner;
+    }
+
+    void setOwner(Customer owner) {
+        this.owner = owner;
     }
 }
