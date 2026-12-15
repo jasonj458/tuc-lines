@@ -7,6 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
+
 import org.junit.jupiter.api.Test;
 
 class NetworkAssociationTest {
@@ -26,6 +30,40 @@ class NetworkAssociationTest {
 
     private static Trip trip(String code, Route route) {
         return trip(code, route, ship());
+    }
+
+    private static void runTogether(Runnable first, Runnable second) throws InterruptedException {
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        Thread firstThread = concurrent(ready, start, first, failure);
+        Thread secondThread = concurrent(ready, start, second, failure);
+        firstThread.start();
+        secondThread.start();
+        ready.await();
+        start.countDown();
+        firstThread.join();
+        secondThread.join();
+
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    private static Thread concurrent(CountDownLatch ready, CountDownLatch start, Runnable action,
+            AtomicReference<Throwable> failure) {
+        Thread thread = new Thread(() -> {
+            try {
+                ready.countDown();
+                start.await();
+                action.run();
+            } catch (Throwable throwable) {
+                failure.compareAndSet(null, throwable);
+            }
+        });
+        thread.setDaemon(true);
+        return thread;
     }
 
     @Test
@@ -109,6 +147,40 @@ class NetworkAssociationTest {
         assertNull(existingOnTarget.getRoute());
         assertSame(second, moving.getRoute());
         assertFalse(first.getTrips().contains(moving));
+    }
+
+    @Test
+    void concurrentMovesLeaveTripOnSingleRoute() throws InterruptedException {
+        Route first = route("R1");
+        Route second = route("R2");
+        Route third = route("R3");
+        Trip trip = trip("T1", first);
+
+        runTogether(() -> trip.moveTo(second), () -> trip.moveTo(third));
+
+        Route registered = trip.getRoute();
+        assertTrue(registered == second || registered == third);
+        assertTrue(registered.getTrips().stream().anyMatch(candidate -> candidate == trip));
+        assertEquals(1, Stream.of(first, second, third)
+                .filter(candidate -> candidate.getTrips().stream().anyMatch(current -> current == trip))
+                .count());
+    }
+
+    @Test
+    void concurrentAddsRegisterOnlyOneTripInstance() throws InterruptedException {
+        Route route = route("R1");
+        Trip first = trip("T1", route);
+        Trip second = trip("T1", route);
+        route.removeTrip(first);
+        route.removeTrip(second);
+
+        runTogether(() -> route.addTrip(first), () -> route.addTrip(second));
+
+        assertEquals(1, route.getTrips().size());
+        Trip stored = route.getTrips().get(0);
+        assertTrue(stored == first || stored == second);
+        assertSame(route, stored.getRoute());
+        assertNull((stored == first ? second : first).getRoute());
     }
 
     @Test

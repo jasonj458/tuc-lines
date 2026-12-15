@@ -13,7 +13,7 @@ public class Trip {
     private LocalDateTime actualArrivalTime;
     private String cancellationReason;
     private TripStatus status;
-    private Route route;
+    private volatile Route route;
     private final Ship ship;
 
     public Trip(String tripCode, LocalDateTime originalDepartureDateTime, LocalDateTime departureDateTime,
@@ -92,22 +92,24 @@ public class Trip {
         return route;
     }
 
-    /** Package-private so that Route can keep both sides of the association in sync. */
+    /** Package-private so that Route can keep both sides of the association in sync. Caller holds the association lock. */
     void setRoute(Route route) {
         this.route = route;
     }
 
-    /** Moves this trip to another route without leaving it detached. */
+    /** Moves this trip to another route atomically, without leaving it detached. */
     public void moveTo(Route newRoute) {
         Objects.requireNonNull(newRoute, "newRoute");
-        if (this.route == newRoute) {
-            return;
+        synchronized (Route.ASSOCIATION_LOCK) {
+            if (this.route == newRoute) {
+                return;
+            }
+            if (this.route != null) {
+                this.route.detachTrip(this);
+            }
+            this.route = newRoute;
+            newRoute.addTrip(this);
         }
-        if (this.route != null) {
-            this.route.detachTrip(this);
-        }
-        this.route = newRoute;
-        newRoute.addTrip(this);
     }
 
     public Ship getShip() {

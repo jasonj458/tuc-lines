@@ -4,11 +4,13 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
 public class Route {
+
+    /** Shared by Route and Trip so every association mutation is atomic. */
+    static final Object ASSOCIATION_LOCK = new Object();
 
     private final String routeCode;
     private LocalTime departureTime;
@@ -103,36 +105,42 @@ public class Route {
     }
 
     public List<Trip> getTrips() {
-        return Collections.unmodifiableList(trips);
+        synchronized (ASSOCIATION_LOCK) {
+            return List.copyOf(trips);
+        }
     }
 
     public void addTrip(Trip trip) {
         Objects.requireNonNull(trip, "trip");
-        if (trip.getRoute() != null && trip.getRoute() != this) {
-            throw new IllegalArgumentException("trip belongs to a different route");
-        }
-        for (int i = 0; i < trips.size(); i++) {
-            Trip registered = trips.get(i);
-            if (registered == trip) {
-                return;
+        synchronized (ASSOCIATION_LOCK) {
+            if (trip.getRoute() != null && trip.getRoute() != this) {
+                throw new IllegalArgumentException("trip belongs to a different route");
             }
-            if (registered.equals(trip)) {
-                registered.setRoute(null);
-                trips.set(i, trip);
-                trip.setRoute(this);
-                return;
+            for (int i = 0; i < trips.size(); i++) {
+                Trip registered = trips.get(i);
+                if (registered == trip) {
+                    return;
+                }
+                if (registered.equals(trip)) {
+                    registered.setRoute(null);
+                    trips.set(i, trip);
+                    trip.setRoute(this);
+                    return;
+                }
             }
+            trip.setRoute(this);
+            trips.add(trip);
         }
-        trip.setRoute(this);
-        trips.add(trip);
     }
 
     /** Removes the exact trip instance from this route without clearing its route link, for atomic moves. */
     void detachTrip(Trip trip) {
-        for (int i = 0; i < trips.size(); i++) {
-            if (trips.get(i) == trip) {
-                trips.remove(i);
-                return;
+        synchronized (ASSOCIATION_LOCK) {
+            for (int i = 0; i < trips.size(); i++) {
+                if (trips.get(i) == trip) {
+                    trips.remove(i);
+                    return;
+                }
             }
         }
     }
@@ -141,11 +149,13 @@ public class Route {
         if (trip == null) {
             return;
         }
-        for (int i = 0; i < trips.size(); i++) {
-            if (trips.get(i) == trip) {
-                trips.remove(i);
-                trip.setRoute(null);
-                return;
+        synchronized (ASSOCIATION_LOCK) {
+            for (int i = 0; i < trips.size(); i++) {
+                if (trips.get(i) == trip) {
+                    trips.remove(i);
+                    trip.setRoute(null);
+                    return;
+                }
             }
         }
     }
