@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -106,15 +107,32 @@ public class Route {
     }
 
     public List<Trip> getTrips() {
-        return trips;
+        return Collections.unmodifiableList(trips);
     }
 
     public void addTrip(Trip trip) {
+        Objects.requireNonNull(trip, "trip");
+        if (trip.getRoute() != null && trip.getRoute() != this) {
+            throw new IllegalArgumentException("trip belongs to a different route");
+        }
+        if (trips.contains(trip)) {
+            return;
+        }
+        trip.setRoute(this);
         trips.add(trip);
     }
 
     public void removeTrip(Trip trip) {
-        trips.remove(trip);
+        if (trip == null) {
+            return;
+        }
+        for (Trip registered : trips) {
+            if (registered.equals(trip)) {
+                trips.remove(registered);
+                registered.setRoute(null);
+                return;
+            }
+        }
     }
 
     public List<RouteTariff> getRouteTariffs() {

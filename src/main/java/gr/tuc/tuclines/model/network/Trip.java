@@ -13,7 +13,7 @@ public class Trip {
     private LocalDateTime actualArrivalTime;
     private String cancellationReason;
     private TripStatus status;
-    private final Route route;
+    private Route route;
     private final Ship ship;
 
     public Trip() {
@@ -33,6 +33,9 @@ public class Trip {
         this.status = status;
         this.route = route;
         this.ship = ship;
+        if (route != null) {
+            route.addTrip(this);
+        }
     }
 
     public String getTripCode() {
@@ -93,6 +96,11 @@ public class Trip {
 
     public Route getRoute() {
         return route;
+    }
+
+    /** Package-private so that Route can keep both sides of the association in sync. */
+    void setRoute(Route route) {
+        this.route = route;
     }
 
     public Ship getShip() {
