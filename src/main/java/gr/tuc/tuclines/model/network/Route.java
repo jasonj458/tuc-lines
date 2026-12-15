@@ -161,15 +161,36 @@ public class Route {
     }
 
     public List<RouteTariff> getRouteTariffs() {
-        return routeTariffs;
+        synchronized (ASSOCIATION_LOCK) {
+            return List.copyOf(routeTariffs);
+        }
     }
 
     public void addRouteTariff(RouteTariff routeTariff) {
-        routeTariffs.add(routeTariff);
+        Objects.requireNonNull(routeTariff, "routeTariff");
+        TariffCategoryType categoryType = Objects.requireNonNull(routeTariff.getCategoryType(), "categoryType");
+        String categoryName = Objects.requireNonNull(routeTariff.getCategoryName(), "categoryName");
+        Season season = Objects.requireNonNull(routeTariff.getSeason(), "season");
+        synchronized (ASSOCIATION_LOCK) {
+            for (RouteTariff existing : routeTariffs) {
+                if (existing == routeTariff) {
+                    return;
+                }
+                if (existing.getCategoryType() == categoryType
+                        && categoryName.equals(existing.getCategoryName())
+                        && existing.getSeason() == season) {
+                    throw new IllegalArgumentException("tariff already defined for "
+                            + categoryType + "/" + categoryName + "/" + season);
+                }
+            }
+            routeTariffs.add(routeTariff);
+        }
     }
 
     public void removeRouteTariff(RouteTariff routeTariff) {
-        routeTariffs.remove(routeTariff);
+        synchronized (ASSOCIATION_LOCK) {
+            routeTariffs.remove(routeTariff);
+        }
     }
 
     @Override

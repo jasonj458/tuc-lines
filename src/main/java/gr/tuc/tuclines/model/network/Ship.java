@@ -40,10 +40,20 @@ public class Ship {
     }
 
     public List<ShipSeatCapacity> getSeatCapacities() {
-        return seatCapacities;
+        return List.copyOf(seatCapacities);
     }
 
     public void addSeatCapacity(ShipSeatCapacity seatCapacity) {
+        Objects.requireNonNull(seatCapacity, "seatCapacity");
+        SeatCategory category = Objects.requireNonNull(seatCapacity.getSeatCategory(), "seatCategory");
+        for (ShipSeatCapacity existing : seatCapacities) {
+            if (existing == seatCapacity) {
+                return;
+            }
+            if (existing.getSeatCategory() == category) {
+                throw new IllegalArgumentException("seat capacity already defined for " + category);
+            }
+        }
         seatCapacities.add(seatCapacity);
     }
 
@@ -52,10 +62,20 @@ public class Ship {
     }
 
     public List<ShipVehicleCapacity> getVehicleCapacities() {
-        return vehicleCapacities;
+        return List.copyOf(vehicleCapacities);
     }
 
     public void addVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
+        Objects.requireNonNull(vehicleCapacity, "vehicleCapacity");
+        VehicleCategory category = Objects.requireNonNull(vehicleCapacity.getVehicleCategory(), "vehicleCategory");
+        for (ShipVehicleCapacity existing : vehicleCapacities) {
+            if (existing == vehicleCapacity) {
+                return;
+            }
+            if (existing.getVehicleCategory() == category) {
+                throw new IllegalArgumentException("vehicle capacity already defined for " + category);
+            }
+        }
         vehicleCapacities.add(vehicleCapacity);
     }
 
