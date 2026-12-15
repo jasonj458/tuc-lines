@@ -10,10 +10,6 @@ public class Port {
     private String location;
     private BigDecimal portFee;
 
-    public Port() {
-        this(null, null, null, null);
-    }
-
     public Port(String portCode, String name, String location, BigDecimal portFee) {
         this.portCode = portCode;
         this.name = name;

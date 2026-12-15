@@ -11,12 +11,21 @@ import org.junit.jupiter.api.Test;
 
 class NetworkAssociationTest {
 
+    private static Ship ship() {
+        return new Ship("S1", null, null);
+    }
+
     private static Route route(String code) {
-        return new Route(code, null, null, null, null, null, Boolean.TRUE, null, null, null);
+        return new Route(code, null, null, null, null, null, Boolean.TRUE,
+                new Port("DEP", null, null, null), new Port("ARR", null, null, null), ship());
+    }
+
+    private static Trip trip(String code, Route route, Ship ship) {
+        return new Trip(code, null, null, null, null, null, null, TripStatus.SCHEDULED, route, ship);
     }
 
     private static Trip trip(String code, Route route) {
-        return new Trip(code, null, null, null, null, null, null, TripStatus.SCHEDULED, route, null);
+        return trip(code, route, ship());
     }
 
     @Test
@@ -31,10 +40,9 @@ class NetworkAssociationTest {
     }
 
     @Test
-    void nullRouteIsNotRegistered() {
-        Trip trip = trip("T1", null);
-
-        assertNull(trip.getRoute());
+    void constructorRejectsMissingRequiredLinks() {
+        assertThrows(NullPointerException.class, () -> trip("T1", null, ship()));
+        assertThrows(NullPointerException.class, () -> trip("T1", route("R1"), null));
     }
 
     @Test
@@ -49,14 +57,23 @@ class NetworkAssociationTest {
     }
 
     @Test
-    void addingOrphanTripSetsBothSides() {
-        Route route = route("R1");
-        Trip trip = trip("T1", null);
+    void moveToTransfersBothSidesWithoutDetaching() {
+        Route first = route("R1");
+        Route second = route("R2");
+        Trip trip = trip("T1", first);
 
-        route.addTrip(trip);
+        trip.moveTo(second);
 
-        assertSame(route, trip.getRoute());
-        assertTrue(route.getTrips().contains(trip));
+        assertSame(second, trip.getRoute());
+        assertFalse(first.getTrips().contains(trip));
+        assertTrue(second.getTrips().contains(trip));
+    }
+
+    @Test
+    void moveToRejectsNullRoute() {
+        Trip trip = trip("T1", route("R1"));
+
+        assertThrows(NullPointerException.class, () -> trip.moveTo(null));
     }
 
     @Test
@@ -84,6 +101,7 @@ class NetworkAssociationTest {
     void tripsViewCannotBeModifiedDirectly() {
         Route route = route("R1");
 
-        assertThrows(UnsupportedOperationException.class, () -> route.getTrips().add(new Trip()));
+        assertThrows(UnsupportedOperationException.class,
+                () -> route.getTrips().add(trip("T2", route("R2"))));
     }
 }

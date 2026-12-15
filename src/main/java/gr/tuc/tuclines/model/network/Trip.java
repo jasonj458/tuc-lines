@@ -16,10 +16,6 @@ public class Trip {
     private Route route;
     private final Ship ship;
 
-    public Trip() {
-        this(null, null, null, null, null, null, null, null, null, null);
-    }
-
     public Trip(String tripCode, LocalDateTime originalDepartureDateTime, LocalDateTime departureDateTime,
             LocalDateTime arrivalDateTime, LocalDateTime actualDepartureTime, LocalDateTime actualArrivalTime,
             String cancellationReason, TripStatus status, Route route, Ship ship) {
@@ -31,11 +27,9 @@ public class Trip {
         this.actualArrivalTime = actualArrivalTime;
         this.cancellationReason = cancellationReason;
         this.status = status;
-        this.route = route;
-        this.ship = ship;
-        if (route != null) {
-            route.addTrip(this);
-        }
+        this.route = Objects.requireNonNull(route, "route");
+        this.ship = Objects.requireNonNull(ship, "ship");
+        route.addTrip(this);
     }
 
     public String getTripCode() {
@@ -101,6 +95,19 @@ public class Trip {
     /** Package-private so that Route can keep both sides of the association in sync. */
     void setRoute(Route route) {
         this.route = route;
+    }
+
+    /** Moves this trip to another route without leaving it detached. */
+    public void moveTo(Route newRoute) {
+        Objects.requireNonNull(newRoute, "newRoute");
+        if (this.route == newRoute) {
+            return;
+        }
+        if (this.route != null) {
+            this.route.detachTrip(this);
+        }
+        this.route = newRoute;
+        newRoute.addTrip(this);
     }
 
     public Ship getShip() {

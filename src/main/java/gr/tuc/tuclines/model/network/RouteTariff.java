@@ -10,10 +10,6 @@ public class RouteTariff {
     private BigDecimal basePrice;
     private BigDecimal residentDiscountPct;
 
-    public RouteTariff() {
-        this(null, null, null, null, null);
-    }
-
     public RouteTariff(TariffCategoryType categoryType, String categoryName, Season season, BigDecimal basePrice,
             BigDecimal residentDiscountPct) {
         this.categoryType = categoryType;

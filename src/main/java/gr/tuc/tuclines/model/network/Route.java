@@ -23,10 +23,6 @@ public class Route {
     private final List<Trip> trips = new ArrayList<>();
     private final List<RouteTariff> routeTariffs = new ArrayList<>();
 
-    public Route() {
-        this(null, null, null, null, null, null, null, null, null, null);
-    }
-
     public Route(String routeCode, LocalTime departureTime, Duration duration, String daysOfWeek,
             LocalDate validFrom, LocalDate validTo, Boolean isActive, Port departurePort, Port arrivalPort,
             Ship defaultShip) {
@@ -37,9 +33,9 @@ public class Route {
         this.validFrom = validFrom;
         this.validTo = validTo;
         this.isActive = isActive;
-        this.departurePort = departurePort;
-        this.arrivalPort = arrivalPort;
-        this.defaultShip = defaultShip;
+        this.departurePort = Objects.requireNonNull(departurePort, "departurePort");
+        this.arrivalPort = Objects.requireNonNull(arrivalPort, "arrivalPort");
+        this.defaultShip = Objects.requireNonNull(defaultShip, "defaultShip");
     }
 
     public String getRouteCode() {
@@ -120,6 +116,11 @@ public class Route {
         }
         trip.setRoute(this);
         trips.add(trip);
+    }
+
+    /** Removes the trip from this route without clearing its route link, for atomic moves. */
+    void detachTrip(Trip trip) {
+        trips.remove(trip);
     }
 
     public void removeTrip(Trip trip) {

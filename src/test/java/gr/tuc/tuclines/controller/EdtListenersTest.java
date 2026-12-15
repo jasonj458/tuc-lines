@@ -13,6 +13,9 @@ import org.junit.jupiter.api.Timeout;
 
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
+import gr.tuc.tuclines.model.network.Port;
+import gr.tuc.tuclines.model.network.Route;
+import gr.tuc.tuclines.model.network.Ship;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 
@@ -20,6 +23,14 @@ import gr.tuc.tuclines.model.network.TripStatus;
 class EdtListenersTest {
 
     private record Event(Object source, Object before, Object after, boolean onEdt) {}
+
+    private static Trip trip(String code) {
+        Route route = new Route("R1", null, null, null, null, null, Boolean.TRUE,
+                new Port("PIR", null, null, null), new Port("HER", null, null, null),
+                new Ship("S1", null, null));
+        return new Trip(code, null, null, null, null, null, null, TripStatus.SCHEDULED, route,
+                new Ship("S1", null, null));
+    }
 
     private static void enqueueFromWorkerThenEdt(Runnable first, Runnable second) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
@@ -38,7 +49,7 @@ class EdtListenersTest {
     @Test
     void tripEventsReachEdtExactlyOnceInSubmissionOrder() throws Exception {
         var seen = new ArrayList<Event>();
-        Trip trip = new Trip();
+        Trip trip = trip("T1");
         var listener = new EdtTripStatusListener((t, a, b) ->
                 seen.add(new Event(t, a, b, SwingUtilities.isEventDispatchThread())));
         enqueueFromWorkerThenEdt(
@@ -67,7 +78,7 @@ class EdtListenersTest {
         var trips = new EdtTripStatusListener((t, a, b) -> seen.add(t));
         var bookings = new EdtBookingListener((t, a, b) -> seen.add(t));
         Runnable send = () -> {
-            trips.onTripStatusChanged(new Trip(), TripStatus.SCHEDULED, TripStatus.DELAYED);
+            trips.onTripStatusChanged(trip("T1"), TripStatus.SCHEDULED, TripStatus.DELAYED);
             bookings.onBookingStatusChanged(new Booking(), BookingStatus.PENDING, BookingStatus.EXPIRED);
         };
         enqueueFromWorkerThenEdt(send, () -> {

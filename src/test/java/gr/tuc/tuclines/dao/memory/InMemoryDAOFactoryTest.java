@@ -18,6 +18,7 @@ import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.network.Route;
 import gr.tuc.tuclines.model.network.Ship;
 import gr.tuc.tuclines.model.network.Trip;
+import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.operations.Notification;
 import gr.tuc.tuclines.model.operations.PendingServiceCall;
 import gr.tuc.tuclines.model.users.Agency;
@@ -30,6 +31,24 @@ import gr.tuc.tuclines.model.users.Customer;
 class InMemoryDAOFactoryTest {
 
     private final InMemoryDAOFactory factory = new InMemoryDAOFactory();
+
+    private static Port port(String code) {
+        return new Port(code, null, null, null);
+    }
+
+    private static Ship ship(String id) {
+        return new Ship(id, null, null);
+    }
+
+    private static Route route(String code) {
+        return new Route(code, null, null, null, null, null, Boolean.TRUE,
+                port("DEP"), port("ARR"), ship("S1"));
+    }
+
+    private static Trip trip(String code) {
+        return new Trip(code, null, null, null, null, null, null, TripStatus.SCHEDULED,
+                route("R1"), ship("S1"));
+    }
 
     @Test
     void providesEveryDao() {
@@ -61,7 +80,7 @@ class InMemoryDAOFactoryTest {
 
     @Test
     void portDaoStoresFindsAndDeletes() {
-        Port port = new Port();
+        Port port = port("PIR");
 
         factory.getPortDAO().save("PIR", port);
 
@@ -76,8 +95,8 @@ class InMemoryDAOFactoryTest {
 
     @Test
     void saveReplacesTheEntityWithTheSameKey() {
-        Port first = new Port();
-        Port second = new Port();
+        Port first = port("PIR");
+        Port second = port("PIR");
 
         factory.getPortDAO().save("HER", first);
         factory.getPortDAO().save("HER", second);
@@ -88,13 +107,13 @@ class InMemoryDAOFactoryTest {
 
     @Test
     void findAllReturnsAnImmutableSnapshot() {
-        factory.getPortDAO().save("PIR", new Port());
+        factory.getPortDAO().save("PIR", port("PIR"));
         List<Port> snapshot = factory.getPortDAO().findAll();
 
-        factory.getPortDAO().save("HER", new Port());
+        factory.getPortDAO().save("HER", port("PIR"));
 
         assertEquals(1, snapshot.size());
-        assertThrows(UnsupportedOperationException.class, () -> snapshot.add(new Port()));
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.add(port("PIR")));
     }
 
     @Test
@@ -106,15 +125,15 @@ class InMemoryDAOFactoryTest {
     void rejectsNullKeysAndEntities() {
         assertThrows(NullPointerException.class, () -> factory.getPortDAO().findById(null));
         assertThrows(NullPointerException.class, () -> factory.getPortDAO().delete(null));
-        assertThrows(NullPointerException.class, () -> factory.getPortDAO().save(null, new Port()));
+        assertThrows(NullPointerException.class, () -> factory.getPortDAO().save(null, port("PIR")));
         assertThrows(NullPointerException.class, () -> factory.getPortDAO().save("PIR", null));
     }
 
     @Test
     void storesEveryEntityType() {
-        factory.getShipDAO().save("S1", new Ship());
-        factory.getRouteDAO().save("R1", new Route());
-        factory.getTripDAO().save("T1", new Trip());
+        factory.getShipDAO().save("S1", ship("S1"));
+        factory.getRouteDAO().save("R1", route("R1"));
+        factory.getTripDAO().save("T1", trip("T1"));
         factory.getBookingDAO().save("B1", new Booking());
         factory.getUserDAO().save("u1", new Customer());
         factory.getAgencyDAO().save("A1", new Agency());
@@ -136,7 +155,7 @@ class InMemoryDAOFactoryTest {
     @Test
     void factoriesHaveIndependentStores() {
         InMemoryDAOFactory other = new InMemoryDAOFactory();
-        factory.getPortDAO().save("PIR", new Port());
+        factory.getPortDAO().save("PIR", port("PIR"));
 
         assertTrue(other.getPortDAO().findAll().isEmpty());
     }
@@ -153,15 +172,15 @@ class InMemoryDAOFactoryTest {
     void routeQueryTracksUpdatesAndDeletes() {
         var trips = new InMemoryDAOFactory().getTripDAO();
         var day = LocalDate.of(2027, 7, 5);
-        var trip = new Trip();
+        var trip = trip("T1");
         trips.save("T1", trip, "R1", day);
-        trips.save("T2", new Trip(), "R2", day);
-        trips.save("T3", new Trip(), "R1", day.plusDays(1));
+        trips.save("T2", trip("T2"), "R2", day);
+        trips.save("T3", trip("T3"), "R1", day.plusDays(1));
         assertEquals(List.of(trip), trips.findByRouteAndDate("R1", day));
-        trips.save("T1", new Trip(), "R2", day);
+        trips.save("T1", trip("T1"), "R2", day);
         assertTrue(trips.findByRouteAndDate("R1", day).isEmpty());
         trips.delete("T2");
-        var updated = new Trip();
+        var updated = trip("T1");
         trips.save("T1", updated);
         assertEquals(List.of(updated), trips.findByRouteAndDate("R2", day));
         trips.delete("T1");
@@ -172,10 +191,10 @@ class InMemoryDAOFactoryTest {
     void updateThroughTheInterfaceKeepsTheTripSearchable() {
         var factory = new InMemoryDAOFactory();
         var day = LocalDate.of(2027, 7, 6);
-        factory.getTripDAO().save("T1", new Trip(), "CHQ-PIR", day);
+        factory.getTripDAO().save("T1", trip("T1"), "CHQ-PIR", day);
 
         TripDAO trips = factory.getTripDAO();
-        var updated = new Trip();
+        var updated = trip("T1");
         trips.save("T1", updated);
 
         assertEquals(List.of(updated), trips.findByRouteAndDate("CHQ-PIR", day));
@@ -184,7 +203,7 @@ class InMemoryDAOFactoryTest {
     @Test
     void tripSavedWithoutDepartureIsNotSearchable() {
         var trips = new InMemoryDAOFactory().getTripDAO();
-        trips.save("T1", new Trip());
+        trips.save("T1", trip("T1"));
         assertEquals(1, trips.findAll().size());
         assertTrue(trips.findByRouteAndDate("R1", LocalDate.of(2027, 7, 5)).isEmpty());
     }
@@ -192,10 +211,10 @@ class InMemoryDAOFactoryTest {
     @Test
     void missingDeleteAndBlankKeyDoNotChangeExistingRecords() {
         var dao = factory.getTripDAO();
-        var trip = new Trip();
+        var trip = trip("T");
         dao.save("T", trip);
         dao.delete("missing");
-        assertThrows(IllegalArgumentException.class, () -> dao.save(" ", new Trip()));
+        assertThrows(IllegalArgumentException.class, () -> dao.save(" ", trip("X")));
         assertEquals(List.of(trip), dao.findAll());
     }
 
@@ -203,7 +222,7 @@ class InMemoryDAOFactoryTest {
     void parallelWritesAndSnapshotsRetainAllKeys() {
         var dao = factory.getTripDAO();
         java.util.stream.IntStream.range(0, 250).parallel().forEach(i -> {
-            dao.save("T" + i, new Trip());
+            dao.save("T" + i, trip("T" + i));
             dao.findAll();
         });
         assertEquals(250, dao.findAll().size());

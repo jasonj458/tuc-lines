@@ -13,10 +13,6 @@ public class Ship {
     private final List<ShipSeatCapacity> seatCapacities = new ArrayList<>();
     private final List<ShipVehicleCapacity> vehicleCapacities = new ArrayList<>();
 
-    public Ship() {
-        this(null, null, null);
-    }
-
     public Ship(String shipId, String name, Duration gettingReadyTime) {
         this.shipId = shipId;
         this.name = name;

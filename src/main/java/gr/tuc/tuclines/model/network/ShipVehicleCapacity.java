@@ -5,10 +5,6 @@ public class ShipVehicleCapacity {
     private final VehicleCategory vehicleCategory;
     private Integer totalSpots;
 
-    public ShipVehicleCapacity() {
-        this(null, null);
-    }
-
     public ShipVehicleCapacity(VehicleCategory vehicleCategory, Integer totalSpots) {
         this.vehicleCategory = vehicleCategory;
         this.totalSpots = totalSpots;
