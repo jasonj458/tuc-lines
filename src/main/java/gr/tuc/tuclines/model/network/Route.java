@@ -111,26 +111,40 @@ public class Route {
         if (trip.getRoute() != null && trip.getRoute() != this) {
             throw new IllegalArgumentException("trip belongs to a different route");
         }
-        if (trips.contains(trip)) {
-            return;
+        for (int i = 0; i < trips.size(); i++) {
+            Trip registered = trips.get(i);
+            if (registered == trip) {
+                return;
+            }
+            if (registered.equals(trip)) {
+                registered.setRoute(null);
+                trips.set(i, trip);
+                trip.setRoute(this);
+                return;
+            }
         }
         trip.setRoute(this);
         trips.add(trip);
     }
 
-    /** Removes the trip from this route without clearing its route link, for atomic moves. */
+    /** Removes the exact trip instance from this route without clearing its route link, for atomic moves. */
     void detachTrip(Trip trip) {
-        trips.remove(trip);
+        for (int i = 0; i < trips.size(); i++) {
+            if (trips.get(i) == trip) {
+                trips.remove(i);
+                return;
+            }
+        }
     }
 
     public void removeTrip(Trip trip) {
         if (trip == null) {
             return;
         }
-        for (Trip registered : trips) {
-            if (registered.equals(trip)) {
-                trips.remove(registered);
-                registered.setRoute(null);
+        for (int i = 0; i < trips.size(); i++) {
+            if (trips.get(i) == trip) {
+                trips.remove(i);
+                trip.setRoute(null);
                 return;
             }
         }

@@ -57,6 +57,32 @@ class NetworkAssociationTest {
     }
 
     @Test
+    void addingSameCodeReplacesStoredTripAndReconcilesLinks() {
+        Route route = route("R1");
+        Trip old = trip("T1", route);
+
+        Trip replacement = trip("T1", route);
+
+        assertEquals(1, route.getTrips().size());
+        assertSame(replacement, route.getTrips().get(0));
+        assertNull(old.getRoute());
+        assertSame(route, replacement.getRoute());
+    }
+
+    @Test
+    void removeTripWithSameCodeButDifferentInstanceIsIgnored() {
+        Route route = route("R1");
+        Trip stored = trip("T1", route);
+        Trip other = trip("T1", route("R2"));
+
+        route.removeTrip(other);
+
+        assertEquals(1, route.getTrips().size());
+        assertSame(stored, route.getTrips().get(0));
+        assertSame(route, stored.getRoute());
+    }
+
+    @Test
     void moveToTransfersBothSidesWithoutDetaching() {
         Route first = route("R1");
         Route second = route("R2");
@@ -67,6 +93,22 @@ class NetworkAssociationTest {
         assertSame(second, trip.getRoute());
         assertFalse(first.getTrips().contains(trip));
         assertTrue(second.getTrips().contains(trip));
+    }
+
+    @Test
+    void moveToReplacesSameCodeTripOnTargetRoute() {
+        Route first = route("R1");
+        Route second = route("R2");
+        Trip moving = trip("T1", first);
+        Trip existingOnTarget = trip("T1", second);
+
+        moving.moveTo(second);
+
+        assertEquals(1, second.getTrips().size());
+        assertSame(moving, second.getTrips().get(0));
+        assertNull(existingOnTarget.getRoute());
+        assertSame(second, moving.getRoute());
+        assertFalse(first.getTrips().contains(moving));
     }
 
     @Test
