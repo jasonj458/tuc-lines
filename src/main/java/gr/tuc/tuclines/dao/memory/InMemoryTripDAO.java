@@ -18,7 +18,19 @@ public final class InMemoryTripDAO extends InMemoryDAO<Trip> implements TripDAO 
 
     @Override
     public synchronized void save(String id, Trip trip) {
+        Trip previous = findById(id).orElse(null);
+        Objects.requireNonNull(trip, "entity");
         super.save(id, trip);
+        if (previous != null && previous != trip) {
+            detach(previous);
+        }
+    }
+
+    @Override
+    public synchronized void delete(String id) {
+        Trip previous = findById(id).orElse(null);
+        super.delete(id);
+        detach(previous);
     }
 
     @Override
@@ -29,6 +41,16 @@ public final class InMemoryTripDAO extends InMemoryDAO<Trip> implements TripDAO 
                 .filter(trip -> routeCode.equals(routeCodeOf(trip)))
                 .filter(trip -> departureDate.equals(departureDateOf(trip)))
                 .toList();
+    }
+
+    private static void detach(Trip trip) {
+        if (trip == null) {
+            return;
+        }
+        Route route = trip.getRoute();
+        if (route != null) {
+            route.removeTrip(trip);
+        }
     }
 
     private static String routeCodeOf(Trip trip) {

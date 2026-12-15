@@ -3,6 +3,7 @@ package gr.tuc.tuclines.dao.memory;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -194,6 +195,55 @@ class InMemoryDAOFactoryTest {
 
         trips.delete("T1");
         assertTrue(trips.findByRouteAndDate("R2", nextDay).isEmpty());
+    }
+
+    @Test
+    void deletingTripDetachesItFromItsRoute() {
+        var dao = factory.getTripDAO();
+        var trip = trip("T1", "R1", LocalDate.of(2027, 7, 5));
+        Route route = trip.getRoute();
+        dao.save("T1", trip);
+
+        assertTrue(route.getTrips().contains(trip));
+
+        dao.delete("T1");
+
+        assertTrue(route.getTrips().isEmpty());
+        assertNull(trip.getRoute());
+        assertTrue(dao.findById("T1").isEmpty());
+    }
+
+    @Test
+    void replacingTripDetachesThePreviousInstance() {
+        var dao = factory.getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        var previous = trip("T1", "R1", day);
+        Route previousRoute = previous.getRoute();
+        dao.save("T1", previous);
+
+        var replacement = trip("T1", "R2", day);
+        Route replacementRoute = replacement.getRoute();
+        dao.save("T1", replacement);
+
+        assertTrue(previousRoute.getTrips().isEmpty());
+        assertNull(previous.getRoute());
+        assertSame(replacement, dao.findById("T1").orElseThrow());
+        assertEquals(1, replacementRoute.getTrips().size());
+        assertSame(replacement, replacementRoute.getTrips().get(0));
+    }
+
+    @Test
+    void savingSameTripInstanceAgainKeepsItsRouteLink() {
+        var dao = factory.getTripDAO();
+        var trip = trip("T1", "R1", LocalDate.of(2027, 7, 5));
+        Route route = trip.getRoute();
+        dao.save("T1", trip);
+
+        dao.save("T1", trip);
+
+        assertSame(route, trip.getRoute());
+        assertEquals(1, route.getTrips().size());
+        assertSame(trip, dao.findById("T1").orElseThrow());
     }
 
     @Test
