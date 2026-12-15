@@ -1,4 +1,36 @@
 package gr.tuc.tuclines.model.users;
 
+import java.util.Objects;
+
 public class PaymentMethod {
+
+    private final PaymentMethodType methodType;
+    private String details;
+    private Boolean isDefault;
+
+    public PaymentMethod(PaymentMethodType methodType, String details, Boolean isDefault) {
+        this.methodType = Objects.requireNonNull(methodType, "methodType");
+        this.details = details;
+        this.isDefault = isDefault;
+    }
+
+    public PaymentMethodType getMethodType() {
+        return methodType;
+    }
+
+    public String getDetails() {
+        return details;
+    }
+
+    public void setDetails(String details) {
+        this.details = details;
+    }
+
+    public Boolean getIsDefault() {
+        return isDefault;
+    }
+
+    public void setIsDefault(Boolean isDefault) {
+        this.isDefault = isDefault;
+    }
 }
