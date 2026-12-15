@@ -10,7 +10,6 @@ public class Ship {
     private final String shipId;
     private String name;
     private Duration gettingReadyTime;
-    private final Object capacitiesLock = new Object();
     private final List<ShipSeatCapacity> seatCapacities = new ArrayList<>();
     private final List<ShipVehicleCapacity> vehicleCapacities = new ArrayList<>();
 
@@ -41,7 +40,7 @@ public class Ship {
     }
 
     public List<ShipSeatCapacity> getSeatCapacities() {
-        synchronized (capacitiesLock) {
+        synchronized (CompositionOwnership.LOCK) {
             return List.copyOf(seatCapacities);
         }
     }
@@ -49,7 +48,11 @@ public class Ship {
     public void addSeatCapacity(ShipSeatCapacity seatCapacity) {
         Objects.requireNonNull(seatCapacity, "seatCapacity");
         SeatCategory category = Objects.requireNonNull(seatCapacity.getSeatCategory(), "seatCategory");
-        synchronized (capacitiesLock) {
+        synchronized (CompositionOwnership.LOCK) {
+            Ship owner = seatCapacity.getOwner();
+            if (owner != null && owner != this) {
+                throw new IllegalStateException("seat capacity already belongs to another ship");
+            }
             for (ShipSeatCapacity existing : seatCapacities) {
                 if (existing == seatCapacity) {
                     return;
@@ -58,6 +61,7 @@ public class Ship {
                     throw new IllegalArgumentException("seat capacity already defined for " + category);
                 }
             }
+            seatCapacity.setOwner(this);
             seatCapacities.add(seatCapacity);
         }
     }
@@ -66,19 +70,20 @@ public class Ship {
         if (seatCapacity == null) {
             return;
         }
-        synchronized (capacitiesLock) {
-            if (!seatCapacities.contains(seatCapacity)) {
+        synchronized (CompositionOwnership.LOCK) {
+            if (seatCapacity.getOwner() != this || !seatCapacities.contains(seatCapacity)) {
                 return;
             }
             if (seatCapacities.size() == 1) {
                 throw new IllegalStateException("ship must keep at least one seat capacity");
             }
             seatCapacities.remove(seatCapacity);
+            seatCapacity.setOwner(null);
         }
     }
 
     public List<ShipVehicleCapacity> getVehicleCapacities() {
-        synchronized (capacitiesLock) {
+        synchronized (CompositionOwnership.LOCK) {
             return List.copyOf(vehicleCapacities);
         }
     }
@@ -86,7 +91,11 @@ public class Ship {
     public void addVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
         Objects.requireNonNull(vehicleCapacity, "vehicleCapacity");
         VehicleCategory category = Objects.requireNonNull(vehicleCapacity.getVehicleCategory(), "vehicleCategory");
-        synchronized (capacitiesLock) {
+        synchronized (CompositionOwnership.LOCK) {
+            Ship owner = vehicleCapacity.getOwner();
+            if (owner != null && owner != this) {
+                throw new IllegalStateException("vehicle capacity already belongs to another ship");
+            }
             for (ShipVehicleCapacity existing : vehicleCapacities) {
                 if (existing == vehicleCapacity) {
                     return;
@@ -95,6 +104,7 @@ public class Ship {
                     throw new IllegalArgumentException("vehicle capacity already defined for " + category);
                 }
             }
+            vehicleCapacity.setOwner(this);
             vehicleCapacities.add(vehicleCapacity);
         }
     }
@@ -103,14 +113,15 @@ public class Ship {
         if (vehicleCapacity == null) {
             return;
         }
-        synchronized (capacitiesLock) {
-            if (!vehicleCapacities.contains(vehicleCapacity)) {
+        synchronized (CompositionOwnership.LOCK) {
+            if (vehicleCapacity.getOwner() != this || !vehicleCapacities.contains(vehicleCapacity)) {
                 return;
             }
             if (vehicleCapacities.size() == 1) {
                 throw new IllegalStateException("ship must keep at least one vehicle capacity");
             }
             vehicleCapacities.remove(vehicleCapacity);
+            vehicleCapacity.setOwner(null);
         }
     }
 

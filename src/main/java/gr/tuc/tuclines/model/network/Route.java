@@ -161,7 +161,7 @@ public class Route {
     }
 
     public List<RouteTariff> getRouteTariffs() {
-        synchronized (ASSOCIATION_LOCK) {
+        synchronized (CompositionOwnership.LOCK) {
             return List.copyOf(routeTariffs);
         }
     }
@@ -171,7 +171,11 @@ public class Route {
         TariffCategoryType categoryType = Objects.requireNonNull(routeTariff.getCategoryType(), "categoryType");
         String categoryName = Objects.requireNonNull(routeTariff.getCategoryName(), "categoryName");
         Season season = Objects.requireNonNull(routeTariff.getSeason(), "season");
-        synchronized (ASSOCIATION_LOCK) {
+        synchronized (CompositionOwnership.LOCK) {
+            Route owner = routeTariff.getOwner();
+            if (owner != null && owner != this) {
+                throw new IllegalStateException("tariff already belongs to another route");
+            }
             for (RouteTariff existing : routeTariffs) {
                 if (existing == routeTariff) {
                     return;
@@ -183,6 +187,7 @@ public class Route {
                             + categoryType + "/" + categoryName + "/" + season);
                 }
             }
+            routeTariff.setOwner(this);
             routeTariffs.add(routeTariff);
         }
     }
@@ -191,14 +196,15 @@ public class Route {
         if (routeTariff == null) {
             return;
         }
-        synchronized (ASSOCIATION_LOCK) {
-            if (!routeTariffs.contains(routeTariff)) {
+        synchronized (CompositionOwnership.LOCK) {
+            if (routeTariff.getOwner() != this || !routeTariffs.contains(routeTariff)) {
                 return;
             }
             if (routeTariffs.size() == 1) {
                 throw new IllegalStateException("route must keep at least one tariff");
             }
             routeTariffs.remove(routeTariff);
+            routeTariff.setOwner(null);
         }
     }
 

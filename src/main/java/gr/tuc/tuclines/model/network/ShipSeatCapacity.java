@@ -4,6 +4,7 @@ public class ShipSeatCapacity {
 
     private final SeatCategory seatCategory;
     private Integer totalSeats;
+    private Ship owner;
 
     public ShipSeatCapacity(SeatCategory seatCategory, Integer totalSeats) {
         this.seatCategory = seatCategory;
@@ -20,5 +21,14 @@ public class ShipSeatCapacity {
 
     public void setTotalSeats(Integer totalSeats) {
         this.totalSeats = totalSeats;
+    }
+
+    /** Package-private ownership state; access is guarded by {@link CompositionOwnership#LOCK}. */
+    Ship getOwner() {
+        return owner;
+    }
+
+    void setOwner(Ship owner) {
+        this.owner = owner;
     }
 }

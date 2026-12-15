@@ -9,6 +9,7 @@ public class RouteTariff {
     private final Season season;
     private BigDecimal basePrice;
     private BigDecimal residentDiscountPct;
+    private Route owner;
 
     public RouteTariff(TariffCategoryType categoryType, String categoryName, Season season, BigDecimal basePrice,
             BigDecimal residentDiscountPct) {
@@ -45,5 +46,14 @@ public class RouteTariff {
 
     public void setResidentDiscountPct(BigDecimal residentDiscountPct) {
         this.residentDiscountPct = residentDiscountPct;
+    }
+
+    /** Package-private ownership state; access is guarded by {@link CompositionOwnership#LOCK}. */
+    Route getOwner() {
+        return owner;
+    }
+
+    void setOwner(Route owner) {
+        this.owner = owner;
     }
 }

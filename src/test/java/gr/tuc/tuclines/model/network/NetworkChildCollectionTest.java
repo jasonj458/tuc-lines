@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -13,11 +14,19 @@ import org.junit.jupiter.api.Test;
 class NetworkChildCollectionTest {
 
     private static Ship ship() {
-        return new Ship("S1", null, null);
+        return ship("S1");
+    }
+
+    private static Ship ship(String id) {
+        return new Ship(id, null, null);
     }
 
     private static Route route() {
-        return new Route("R1", null, null, null, null, null, Boolean.TRUE,
+        return route("R1");
+    }
+
+    private static Route route(String code) {
+        return new Route(code, null, null, null, null, null, Boolean.TRUE,
                 new Port("DEP", null, null, null), new Port("ARR", null, null, null), ship());
     }
 
@@ -170,5 +179,46 @@ class NetworkChildCollectionTest {
         assertThrows(NullPointerException.class, () -> ship.addSeatCapacity(null));
         assertThrows(NullPointerException.class, () -> ship.addVehicleCapacity(null));
         assertThrows(NullPointerException.class, () -> route.addRouteTariff(null));
+    }
+
+    @Test
+    void compositionChildrenCannotBeSharedBetweenOwners() {
+        Ship first = ship("S1");
+        Ship second = ship("S2");
+        Route firstRoute = route("R1");
+        Route secondRoute = route("R2");
+        ShipSeatCapacity deck = new ShipSeatCapacity(SeatCategory.DECK, 100);
+        ShipVehicleCapacity car = new ShipVehicleCapacity(VehicleCategory.CAR, 40);
+        RouteTariff highDeck = tariff(TariffCategoryType.SEAT, "DECK", Season.HIGH);
+
+        first.addSeatCapacity(deck);
+        first.addVehicleCapacity(car);
+        firstRoute.addRouteTariff(highDeck);
+
+        assertThrows(IllegalStateException.class, () -> second.addSeatCapacity(deck));
+        assertThrows(IllegalStateException.class, () -> second.addVehicleCapacity(car));
+        assertThrows(IllegalStateException.class, () -> secondRoute.addRouteTariff(highDeck));
+
+        assertEquals(List.of(deck), first.getSeatCapacities());
+        assertTrue(second.getSeatCapacities().isEmpty());
+        assertEquals(List.of(car), first.getVehicleCapacities());
+        assertTrue(second.getVehicleCapacities().isEmpty());
+        assertEquals(List.of(highDeck), firstRoute.getRouteTariffs());
+        assertTrue(secondRoute.getRouteTariffs().isEmpty());
+    }
+
+    @Test
+    void removedChildCanBeAddedToAnotherOwner() {
+        Ship first = ship("S1");
+        Ship second = ship("S2");
+        ShipSeatCapacity deck = new ShipSeatCapacity(SeatCategory.DECK, 100);
+        first.addSeatCapacity(deck);
+        first.addSeatCapacity(new ShipSeatCapacity(SeatCategory.CABIN_2_BED, 8));
+
+        first.removeSeatCapacity(deck);
+        second.addSeatCapacity(deck);
+
+        assertEquals(List.of(deck), second.getSeatCapacities());
+        assertTrue(first.getSeatCapacities().stream().noneMatch(candidate -> candidate == deck));
     }
 }
