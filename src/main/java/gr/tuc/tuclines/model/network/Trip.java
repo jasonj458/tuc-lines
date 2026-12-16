@@ -23,7 +23,8 @@ public class Trip {
      * ίση με την προγραμματισμένη.
      */
     Trip(String tripCode, LocalDateTime departureDateTime, LocalDateTime arrivalDateTime, Route route, Ship ship) {
-        this.tripCode = Objects.requireNonNull(tripCode, "tripCode");
+        Require.arrivalAfterDeparture(departureDateTime, arrivalDateTime);
+        this.tripCode = Require.text(tripCode, "tripCode");
         this.originalDepartureDateTime = departureDateTime;
         this.departureDateTime = departureDateTime;
         this.arrivalDateTime = arrivalDateTime;
@@ -44,15 +45,29 @@ public class Trip {
         return departureDateTime;
     }
 
+    /** @throws IllegalArgumentException αν η νέα αναχώρηση δεν είναι πριν την {@link #getArrivalDateTime()} */
     public void setDepartureDateTime(LocalDateTime departureDateTime) {
-        this.departureDateTime = departureDateTime;
+        reschedule(departureDateTime, arrivalDateTime);
     }
 
     public LocalDateTime getArrivalDateTime() {
         return arrivalDateTime;
     }
 
+    /** @throws IllegalArgumentException αν η νέα άφιξη δεν είναι μετά την {@link #getDepartureDateTime()} */
     public void setArrivalDateTime(LocalDateTime arrivalDateTime) {
+        reschedule(departureDateTime, arrivalDateTime);
+    }
+
+    /**
+     * Αλλάζει μαζί αναχώρηση και άφιξη (π.χ. καθυστέρηση που μεταθέτει και τις δύο),
+     * χωρίς ενδιάμεση άκυρη κατάσταση. Η {@link #getOriginalDepartureDateTime()} δεν αλλάζει.
+     *
+     * @throws IllegalArgumentException αν η άφιξη δεν είναι μετά την αναχώρηση
+     */
+    public void reschedule(LocalDateTime departureDateTime, LocalDateTime arrivalDateTime) {
+        Require.arrivalAfterDeparture(departureDateTime, arrivalDateTime);
+        this.departureDateTime = departureDateTime;
         this.arrivalDateTime = arrivalDateTime;
     }
 
@@ -85,7 +100,7 @@ public class Trip {
     }
 
     public void setStatus(TripStatus status) {
-        this.status = status;
+        this.status = Require.present(status, "status");
     }
 
     public Route getRoute() {
@@ -105,11 +120,11 @@ public class Trip {
             return false;
         }
         Trip trip = (Trip) o;
-        return tripCode != null && Objects.equals(tripCode, trip.tripCode);
+        return tripCode.equals(trip.tripCode);
     }
 
     @Override
     public int hashCode() {
-        return tripCode == null ? System.identityHashCode(this) : Objects.hash(tripCode);
+        return tripCode.hashCode();
     }
 }

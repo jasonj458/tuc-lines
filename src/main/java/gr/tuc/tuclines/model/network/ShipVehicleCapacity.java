@@ -7,8 +7,8 @@ public class ShipVehicleCapacity {
     private Ship owner;
 
     public ShipVehicleCapacity(VehicleCategory vehicleCategory, Integer totalSpots) {
-        this.vehicleCategory = vehicleCategory;
-        this.totalSpots = totalSpots;
+        this.vehicleCategory = Require.present(vehicleCategory, "vehicleCategory");
+        this.totalSpots = Require.present(totalSpots, "totalSpots");
     }
 
     public VehicleCategory getVehicleCategory() {
@@ -20,7 +20,7 @@ public class ShipVehicleCapacity {
     }
 
     public void setTotalSpots(Integer totalSpots) {
-        this.totalSpots = totalSpots;
+        this.totalSpots = Require.present(totalSpots, "totalSpots");
     }
 
     /** Package-private ownership state; access is guarded by {@link CompositionOwnership#LOCK}. */

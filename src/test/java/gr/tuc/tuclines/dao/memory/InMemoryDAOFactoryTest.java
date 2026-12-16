@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.network.NetworkFixtures;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.network.Route;
 import gr.tuc.tuclines.model.network.RouteTariff;
@@ -40,31 +41,23 @@ class InMemoryDAOFactoryTest {
     private final InMemoryDAOFactory factory = new InMemoryDAOFactory();
 
     private static Port port(String code) {
-        return new Port(code, null, null, null);
+        return NetworkFixtures.port(code);
     }
 
     private static Ship ship(String id) {
-        Ship ship = new Ship(id, null, null);
-        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 100));
-        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.CAR, 40));
-        return ship;
+        return NetworkFixtures.ship(id);
     }
 
     private static Route route(String code) {
-        Route route = new Route(code, null, null, null, null, null, Boolean.TRUE,
-                port("DEP"), port("ARR"), ship("S1"));
-        route.addRouteTariff(new RouteTariff(TariffCategoryType.SEAT, "DECK", Season.HIGH,
-                BigDecimal.ONE, null));
-        return route;
+        return NetworkFixtures.route(code);
     }
 
     private static Trip trip(String code) {
-        return trip(code, "R1", null);
+        return NetworkFixtures.trip(route("R1"), code);
     }
 
     private static Trip trip(String code, String routeCode, LocalDate departureDate) {
-        return route(routeCode).scheduleTrip(code,
-                departureDate == null ? null : departureDate.atTime(21, 0), null, ship("S1"));
+        return NetworkFixtures.trip(route(routeCode), code, departureDate.atTime(21, 0));
     }
 
     @Test
@@ -171,7 +164,7 @@ class InMemoryDAOFactoryTest {
 
     @Test
     void shipDaoRejectsShipWithoutRequiredCapacities() {
-        Ship ship = new Ship("S1", null, null);
+        Ship ship = NetworkFixtures.bareShip("S1");
 
         assertThrows(IllegalStateException.class, () -> factory.getShipDAO().save("S1", ship));
 
@@ -185,8 +178,7 @@ class InMemoryDAOFactoryTest {
 
     @Test
     void routeDaoRejectsRouteWithoutTariff() {
-        Route route = new Route("R1", null, null, null, null, null, Boolean.TRUE,
-                port("DEP"), port("ARR"), ship("S1"));
+        Route route = NetworkFixtures.bareRoute("R1", ship("S1"));
 
         assertThrows(IllegalStateException.class, () -> factory.getRouteDAO().save("R1", route));
 
@@ -300,17 +292,10 @@ class InMemoryDAOFactoryTest {
         var trip = trip("T1", "R1", day);
         trips.save("T1", trip);
 
-        trip.setDepartureDateTime(day.plusDays(1).atTime(21, 0));
+        var delayed = day.plusDays(1).atTime(21, 0);
+        trip.reschedule(delayed, delayed.plusHours(9));
         assertTrue(trips.findByRouteAndDate("R1", day).isEmpty());
         assertEquals(List.of(trip), trips.findByRouteAndDate("R1", day.plusDays(1)));
-    }
-
-    @Test
-    void unpopulatedTripSavedThroughInterfaceIsNotSearchableByRouteAndDate() {
-        var trips = new InMemoryDAOFactory().getTripDAO();
-        trips.save("T1", trip("T1"));
-        assertEquals(1, trips.findAll().size());
-        assertTrue(trips.findByRouteAndDate("R1", LocalDate.of(2027, 7, 5)).isEmpty());
     }
 
     @Test
