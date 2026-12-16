@@ -221,4 +221,26 @@ class NetworkChildCollectionTest {
         assertEquals(List.of(deck), second.getSeatCapacities());
         assertTrue(first.getSeatCapacities().stream().noneMatch(candidate -> candidate == deck));
     }
+
+    @Test
+    void validateRequiresAtLeastOneOfEachRequiredChild() {
+        Ship ship = ship();
+        assertThrows(IllegalStateException.class, ship::validate);
+
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 100));
+        assertThrows(IllegalStateException.class, ship::validate);
+
+        Ship vehiclesOnly = ship("S2");
+        vehiclesOnly.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.CAR, 40));
+        assertThrows(IllegalStateException.class, vehiclesOnly::validate);
+
+        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.CAR, 40));
+        assertDoesNotThrow(ship::validate);
+
+        Route route = route();
+        assertThrows(IllegalStateException.class, route::validate);
+
+        route.addRouteTariff(tariff(TariffCategoryType.SEAT, "DECK", Season.HIGH));
+        assertDoesNotThrow(route::validate);
+    }
 }
