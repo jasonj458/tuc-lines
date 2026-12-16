@@ -76,6 +76,25 @@ class NetworkAssociationTest {
     }
 
     @Test
+    void changeShipReplacesTheShipOfTheTrip() {
+        Trip trip = trip("T1", route("R1"));
+        Ship replacement = new Ship("S2", null, null);
+
+        trip.changeShip(replacement);
+
+        assertSame(replacement, trip.getShip());
+    }
+
+    @Test
+    void changeShipRejectsNullAndKeepsTheCurrentShip() {
+        Trip trip = trip("T1", route("R1"));
+        Ship current = trip.getShip();
+
+        assertThrows(NullPointerException.class, () -> trip.changeShip(null));
+        assertSame(current, trip.getShip());
+    }
+
+    @Test
     void scheduledTripStartsScheduledWithOriginalDeparture() {
         Trip trip = trip("T1", route("R1"));
 
