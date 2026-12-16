@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.util.Require;
+
 public class ShipSeatCapacity {
 
     private final SeatCategory seatCategory;

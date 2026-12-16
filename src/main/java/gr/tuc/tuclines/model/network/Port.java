@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.math.BigDecimal;
 
 public class Port {

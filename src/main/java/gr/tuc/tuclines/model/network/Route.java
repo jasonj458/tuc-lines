@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -29,7 +31,7 @@ public class Route {
     public Route(String routeCode, LocalTime departureTime, Duration duration, String daysOfWeek,
             LocalDate validFrom, LocalDate validTo, Boolean isActive, Port departurePort, Port arrivalPort,
             Ship defaultShip) {
-        Require.validityPeriod(validFrom, validTo);
+        requireValidityPeriod(validFrom, validTo);
         this.routeCode = Require.text(routeCode, "routeCode");
         this.departureTime = Require.present(departureTime, "departureTime");
         this.duration = Require.present(duration, "duration");
@@ -95,7 +97,7 @@ public class Route {
      * @throws IllegalArgumentException αν {@code validFrom > validTo}
      */
     public void setValidityPeriod(LocalDate validFrom, LocalDate validTo) {
-        Require.validityPeriod(validFrom, validTo);
+        requireValidityPeriod(validFrom, validTo);
         this.validFrom = validFrom;
         this.validTo = validTo;
     }
@@ -138,7 +140,7 @@ public class Route {
             Ship ship) {
         Require.text(tripCode, "tripCode");
         Require.present(ship, "ship");
-        Require.arrivalAfterDeparture(departureDateTime, arrivalDateTime);
+        Trip.requireArrivalAfterDeparture(departureDateTime, arrivalDateTime);
         synchronized (ASSOCIATION_LOCK) {
             for (Trip registered : trips) {
                 if (tripCode.equals(registered.getTripCode())) {
@@ -227,5 +229,14 @@ public class Route {
     @Override
     public int hashCode() {
         return routeCode.hashCode();
+    }
+
+    /** Διάστημα ισχύος: {@code validFrom ≤ validTo}. */
+    private static void requireValidityPeriod(LocalDate validFrom, LocalDate validTo) {
+        Require.present(validFrom, "validFrom");
+        Require.present(validTo, "validTo");
+        if (validFrom.isAfter(validTo)) {
+            throw new IllegalArgumentException("validFrom " + validFrom + " is after validTo " + validTo);
+        }
     }
 }

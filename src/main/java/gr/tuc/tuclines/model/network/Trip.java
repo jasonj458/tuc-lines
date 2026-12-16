@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.time.LocalDateTime;
 import java.util.Objects;
 
@@ -23,7 +25,7 @@ public class Trip {
      * ίση με την προγραμματισμένη.
      */
     Trip(String tripCode, LocalDateTime departureDateTime, LocalDateTime arrivalDateTime, Route route, Ship ship) {
-        Require.arrivalAfterDeparture(departureDateTime, arrivalDateTime);
+        requireArrivalAfterDeparture(departureDateTime, arrivalDateTime);
         this.tripCode = Require.text(tripCode, "tripCode");
         this.originalDepartureDateTime = departureDateTime;
         this.departureDateTime = departureDateTime;
@@ -66,7 +68,7 @@ public class Trip {
      * @throws IllegalArgumentException αν η άφιξη δεν είναι μετά την αναχώρηση
      */
     public void reschedule(LocalDateTime departureDateTime, LocalDateTime arrivalDateTime) {
-        Require.arrivalAfterDeparture(departureDateTime, arrivalDateTime);
+        requireArrivalAfterDeparture(departureDateTime, arrivalDateTime);
         this.departureDateTime = departureDateTime;
         this.arrivalDateTime = arrivalDateTime;
     }
@@ -126,5 +128,18 @@ public class Trip {
     @Override
     public int hashCode() {
         return tripCode.hashCode();
+    }
+
+    /**
+     * Δρομολόγιο: η άφιξη είναι αυστηρά μετά την αναχώρηση. Package-private, ώστε να τον
+     * χρησιμοποιεί και η {@link Route#scheduleTrip} πριν δημιουργήσει το Trip.
+     */
+    static void requireArrivalAfterDeparture(LocalDateTime departure, LocalDateTime arrival) {
+        Require.present(departure, "departureDateTime");
+        Require.present(arrival, "arrivalDateTime");
+        if (!arrival.isAfter(departure)) {
+            throw new IllegalArgumentException("arrivalDateTime " + arrival
+                    + " must be after departureDateTime " + departure);
+        }
     }
 }

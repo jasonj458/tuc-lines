@@ -1,8 +1,9 @@
 package gr.tuc.tuclines.interfaces;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * Δήλωση πώλησης ή ακύρωσης εκτός πρακτορείου, όπως τη δέχεται το
@@ -30,19 +31,13 @@ public record SalesEvent(
     }
 
     public SalesEvent {
-        Objects.requireNonNull(eventId, "eventId");
-        if (eventId.isBlank()) {
-            throw new IllegalArgumentException("eventId must not be blank");
-        }
-        Objects.requireNonNull(occurredAt, "occurredAt");
+        Require.text(eventId, "eventId");
+        Require.present(occurredAt, "occurredAt");
         if (!"SOLD".equals(type) && !"CANCELLED".equals(type)) {
             throw new IllegalArgumentException("Expected SOLD or CANCELLED");
         }
-        Objects.requireNonNull(sailingId, "sailingId");
-        if (sailingId.isBlank()) {
-            throw new IllegalArgumentException("sailingId must not be blank");
-        }
-        Objects.requireNonNull(channel, "channel");
-        items = List.copyOf(Objects.requireNonNull(items, "items"));
+        Require.text(sailingId, "sailingId");
+        Require.present(channel, "channel");
+        items = List.copyOf(Require.present(items, "items"));
     }
 }
