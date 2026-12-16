@@ -13,23 +13,23 @@ public class Trip {
     private LocalDateTime actualArrivalTime;
     private String cancellationReason;
     private TripStatus status;
-    private volatile Route route;
+    private final Route route;
     private final Ship ship;
 
-    public Trip(String tripCode, LocalDateTime originalDepartureDateTime, LocalDateTime departureDateTime,
-            LocalDateTime arrivalDateTime, LocalDateTime actualDepartureTime, LocalDateTime actualArrivalTime,
-            String cancellationReason, TripStatus status, Route route, Ship ship) {
-        this.tripCode = tripCode;
-        this.originalDepartureDateTime = originalDepartureDateTime;
+    /**
+     * Package-private: τα δρομολόγια δημιουργούνται μόνο μέσω {@link Route#scheduleTrip},
+     * ώστε η Route να ελέγχει τη μοναδικότητα του κωδικού πριν καταχωρίσει το Trip.
+     * Ένα νέο δρομολόγιο ξεκινά {@link TripStatus#SCHEDULED}, με την αρχική ώρα αναχώρησης
+     * ίση με την προγραμματισμένη.
+     */
+    Trip(String tripCode, LocalDateTime departureDateTime, LocalDateTime arrivalDateTime, Route route, Ship ship) {
+        this.tripCode = Objects.requireNonNull(tripCode, "tripCode");
+        this.originalDepartureDateTime = departureDateTime;
         this.departureDateTime = departureDateTime;
         this.arrivalDateTime = arrivalDateTime;
-        this.actualDepartureTime = actualDepartureTime;
-        this.actualArrivalTime = actualArrivalTime;
-        this.cancellationReason = cancellationReason;
-        this.status = status;
+        this.status = TripStatus.SCHEDULED;
         this.route = Objects.requireNonNull(route, "route");
         this.ship = Objects.requireNonNull(ship, "ship");
-        route.addTrip(this);
     }
 
     public String getTripCode() {
@@ -90,26 +90,6 @@ public class Trip {
 
     public Route getRoute() {
         return route;
-    }
-
-    /** Package-private so that Route can keep both sides of the association in sync. Caller holds the association lock. */
-    void setRoute(Route route) {
-        this.route = route;
-    }
-
-    /** Moves this trip to another route atomically, without leaving it detached. */
-    public void moveTo(Route newRoute) {
-        Objects.requireNonNull(newRoute, "newRoute");
-        synchronized (Route.ASSOCIATION_LOCK) {
-            if (this.route == newRoute) {
-                return;
-            }
-            if (this.route != null) {
-                this.route.detachTrip(this);
-            }
-            this.route = newRoute;
-            newRoute.addTrip(this);
-        }
     }
 
     public Ship getShip() {

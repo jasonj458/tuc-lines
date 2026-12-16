@@ -2,6 +2,7 @@ package gr.tuc.tuclines.model.network;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,8 +10,8 @@ import java.util.Objects;
 
 public class Route {
 
-    /** Shared by Route and Trip so every association mutation is atomic. */
-    static final Object ASSOCIATION_LOCK = new Object();
+    /** Guards the trips list of every Route. */
+    private static final Object ASSOCIATION_LOCK = new Object();
 
     private final String routeCode;
     private LocalTime departureTime;
@@ -110,53 +111,38 @@ public class Route {
         }
     }
 
-    public void addTrip(Trip trip) {
-        Objects.requireNonNull(trip, "trip");
+    /**
+     * Δημιουργεί και καταχωρίζει νέο δρομολόγιο αυτής της γραμμής. Είναι ο μόνος τρόπος
+     * να δημιουργηθεί {@link Trip}, ώστε οι δύο πλευρές της σχέσης να μένουν πάντα συνεπείς.
+     *
+     * @throws IllegalArgumentException αν η γραμμή έχει ήδη δρομολόγιο με τον ίδιο κωδικό
+     */
+    public Trip scheduleTrip(String tripCode, LocalDateTime departureDateTime, LocalDateTime arrivalDateTime,
+            Ship ship) {
+        Objects.requireNonNull(tripCode, "tripCode");
+        Objects.requireNonNull(ship, "ship");
         synchronized (ASSOCIATION_LOCK) {
-            if (trip.getRoute() != null && trip.getRoute() != this) {
-                throw new IllegalArgumentException("trip belongs to a different route");
-            }
-            for (int i = 0; i < trips.size(); i++) {
-                Trip registered = trips.get(i);
-                if (registered == trip) {
-                    return;
-                }
-                if (registered.equals(trip)) {
-                    registered.setRoute(null);
-                    trips.set(i, trip);
-                    trip.setRoute(this);
-                    return;
+            for (Trip registered : trips) {
+                if (tripCode.equals(registered.getTripCode())) {
+                    throw new IllegalArgumentException("Trip " + tripCode + " already exists in route " + routeCode + ".");
                 }
             }
-            trip.setRoute(this);
+            Trip trip = new Trip(tripCode, departureDateTime, arrivalDateTime, this, ship);
             trips.add(trip);
+            return trip;
         }
     }
 
-    /** Removes the exact trip instance from this route without clearing its route link, for atomic moves. */
-    void detachTrip(Trip trip) {
-        synchronized (ASSOCIATION_LOCK) {
-            for (int i = 0; i < trips.size(); i++) {
-                if (trips.get(i) == trip) {
-                    trips.remove(i);
-                    return;
-                }
-            }
-        }
-    }
-
+    /**
+     * Αφαιρεί το συγκεκριμένο instance από τη γραμμή (π.χ. όταν διαγράφεται από το DAO).
+     * Το {@link Trip#getRoute()} δεν αλλάζει: το Trip ανήκει πάντα στη γραμμή που το δημιούργησε.
+     */
     public void removeTrip(Trip trip) {
         if (trip == null) {
             return;
         }
         synchronized (ASSOCIATION_LOCK) {
-            for (int i = 0; i < trips.size(); i++) {
-                if (trips.get(i) == trip) {
-                    trips.remove(i);
-                    trip.setRoute(null);
-                    return;
-                }
-            }
+            trips.removeIf(registered -> registered == trip);
         }
     }
 

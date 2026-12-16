@@ -28,8 +28,7 @@ class EdtListenersTest {
         Route route = new Route("R1", null, null, null, null, null, Boolean.TRUE,
                 new Port("PIR", null, null, null), new Port("HER", null, null, null),
                 new Ship("S1", null, null));
-        return new Trip(code, null, null, null, null, null, null, TripStatus.SCHEDULED, route,
-                new Ship("S1", null, null));
+        return route.scheduleTrip(code, null, null, new Ship("S1", null, null));
     }
 
     private static void enqueueFromWorkerThenEdt(Runnable first, Runnable second) throws Exception {

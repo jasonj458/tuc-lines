@@ -3,7 +3,6 @@ package gr.tuc.tuclines.dao.memory;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,7 +25,6 @@ import gr.tuc.tuclines.model.network.ShipSeatCapacity;
 import gr.tuc.tuclines.model.network.ShipVehicleCapacity;
 import gr.tuc.tuclines.model.network.TariffCategoryType;
 import gr.tuc.tuclines.model.network.Trip;
-import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.network.VehicleCategory;
 import gr.tuc.tuclines.model.operations.Notification;
 import gr.tuc.tuclines.model.operations.PendingServiceCall;
@@ -65,8 +63,8 @@ class InMemoryDAOFactoryTest {
     }
 
     private static Trip trip(String code, String routeCode, LocalDate departureDate) {
-        return new Trip(code, null, departureDate == null ? null : departureDate.atTime(21, 0),
-                null, null, null, null, TripStatus.SCHEDULED, route(routeCode), ship("S1"));
+        return route(routeCode).scheduleTrip(code,
+                departureDate == null ? null : departureDate.atTime(21, 0), null, ship("S1"));
     }
 
     @Test
@@ -225,9 +223,6 @@ class InMemoryDAOFactoryTest {
 
         assertEquals(List.of(trip), trips.findByRouteAndDate("R1", day));
 
-        trip.moveTo(route("R2"));
-        assertTrue(trips.findByRouteAndDate("R1", day).isEmpty());
-
         trips.delete("T2");
         var nextDay = day.plusDays(1);
         var updated = trip("T1", "R2", nextDay);
@@ -250,7 +245,7 @@ class InMemoryDAOFactoryTest {
         dao.delete("T1");
 
         assertTrue(route.getTrips().isEmpty());
-        assertNull(trip.getRoute());
+        assertSame(route, trip.getRoute());
         assertTrue(dao.findById("T1").isEmpty());
     }
 
@@ -267,7 +262,7 @@ class InMemoryDAOFactoryTest {
         dao.save("T1", replacement);
 
         assertTrue(previousRoute.getTrips().isEmpty());
-        assertNull(previous.getRoute());
+        assertSame(previousRoute, previous.getRoute());
         assertSame(replacement, dao.findById("T1").orElseThrow());
         assertEquals(1, replacementRoute.getTrips().size());
         assertSame(replacement, replacementRoute.getTrips().get(0));
@@ -308,10 +303,6 @@ class InMemoryDAOFactoryTest {
         trip.setDepartureDateTime(day.plusDays(1).atTime(21, 0));
         assertTrue(trips.findByRouteAndDate("R1", day).isEmpty());
         assertEquals(List.of(trip), trips.findByRouteAndDate("R1", day.plusDays(1)));
-
-        trip.moveTo(route("R2"));
-        assertTrue(trips.findByRouteAndDate("R1", day.plusDays(1)).isEmpty());
-        assertEquals(List.of(trip), trips.findByRouteAndDate("R2", day.plusDays(1)));
     }
 
     @Test

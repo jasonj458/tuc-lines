@@ -2,18 +2,20 @@ package gr.tuc.tuclines.model.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.LocalDateTime;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 
 class NetworkAssociationTest {
+
+    private static final LocalDateTime DEPARTURE = LocalDateTime.of(2027, 7, 5, 21, 0);
 
     private static Ship ship() {
         return new Ship("S1", null, null);
@@ -24,12 +26,8 @@ class NetworkAssociationTest {
                 new Port("DEP", null, null, null), new Port("ARR", null, null, null), ship());
     }
 
-    private static Trip trip(String code, Route route, Ship ship) {
-        return new Trip(code, null, null, null, null, null, null, TripStatus.SCHEDULED, route, ship);
-    }
-
     private static Trip trip(String code, Route route) {
-        return trip(code, route, ship());
+        return route.scheduleTrip(code, DEPARTURE, DEPARTURE.plusHours(9), ship());
     }
 
     private static void runTogether(Runnable first, Runnable second) throws InterruptedException {
@@ -67,7 +65,7 @@ class NetworkAssociationTest {
     }
 
     @Test
-    void constructorRegistersTripWithItsRoute() {
+    void scheduleTripRegistersBothSides() {
         Route route = route("R1");
 
         Trip trip = trip("T1", route);
@@ -78,33 +76,72 @@ class NetworkAssociationTest {
     }
 
     @Test
-    void constructorRejectsMissingRequiredLinks() {
-        assertThrows(NullPointerException.class, () -> trip("T1", null, ship()));
-        assertThrows(NullPointerException.class, () -> trip("T1", route("R1"), null));
+    void scheduledTripStartsScheduledWithOriginalDeparture() {
+        Trip trip = trip("T1", route("R1"));
+
+        assertEquals(TripStatus.SCHEDULED, trip.getStatus());
+        assertEquals(DEPARTURE, trip.getOriginalDepartureDateTime());
+        assertEquals(DEPARTURE, trip.getDepartureDateTime());
     }
 
     @Test
-    void addingTripWithConflictingRouteIsRejected() {
-        Route first = route("R1");
-        Route second = route("R2");
-        Trip trip = trip("T1", first);
-
-        assertThrows(IllegalArgumentException.class, () -> second.addTrip(trip));
-        assertSame(first, trip.getRoute());
-        assertFalse(second.getTrips().contains(trip));
-    }
-
-    @Test
-    void addingSameCodeReplacesStoredTripAndReconcilesLinks() {
+    void scheduleTripRejectsMissingRequiredValues() {
         Route route = route("R1");
-        Trip old = trip("T1", route);
 
-        Trip replacement = trip("T1", route);
+        assertThrows(NullPointerException.class, () -> route.scheduleTrip(null, DEPARTURE, DEPARTURE, ship()));
+        assertThrows(NullPointerException.class, () -> route.scheduleTrip("T1", DEPARTURE, DEPARTURE, null));
+        assertTrue(route.getTrips().isEmpty());
+    }
+
+    @Test
+    void duplicateTripCodeIsRejectedAndOriginalKept() {
+        Route route = route("R1");
+        Trip original = trip("T1", route);
+
+        assertThrows(IllegalArgumentException.class, () -> trip("T1", route));
 
         assertEquals(1, route.getTrips().size());
-        assertSame(replacement, route.getTrips().get(0));
-        assertNull(old.getRoute());
-        assertSame(route, replacement.getRoute());
+        assertSame(original, route.getTrips().get(0));
+        assertSame(route, original.getRoute());
+    }
+
+    @Test
+    void sameTripCodeOnDifferentRoutesIsAllowed() {
+        Trip first = trip("T1", route("R1"));
+        Trip second = trip("T1", route("R2"));
+
+        assertEquals(1, first.getRoute().getTrips().size());
+        assertEquals(1, second.getRoute().getTrips().size());
+    }
+
+    @Test
+    void concurrentSchedulesWithSameCodeRegisterOnlyOne() throws InterruptedException {
+        Route route = route("R1");
+        AtomicInteger rejected = new AtomicInteger();
+        Runnable schedule = () -> {
+            try {
+                trip("T1", route);
+            } catch (IllegalArgumentException duplicate) {
+                rejected.incrementAndGet();
+            }
+        };
+
+        runTogether(schedule, schedule);
+
+        assertEquals(1, route.getTrips().size());
+        assertEquals(1, rejected.get());
+    }
+
+    @Test
+    void removingTripKeepsItsRouteButFreesTheCode() {
+        Route route = route("R1");
+        Trip trip = trip("T1", route);
+
+        route.removeTrip(trip);
+
+        assertSame(route, trip.getRoute());
+        assertFalse(route.getTrips().contains(trip));
+        assertSame(route, trip("T1", route).getRoute());
     }
 
     @Test
@@ -117,98 +154,6 @@ class NetworkAssociationTest {
 
         assertEquals(1, route.getTrips().size());
         assertSame(stored, route.getTrips().get(0));
-        assertSame(route, stored.getRoute());
-    }
-
-    @Test
-    void moveToTransfersBothSidesWithoutDetaching() {
-        Route first = route("R1");
-        Route second = route("R2");
-        Trip trip = trip("T1", first);
-
-        trip.moveTo(second);
-
-        assertSame(second, trip.getRoute());
-        assertFalse(first.getTrips().contains(trip));
-        assertTrue(second.getTrips().contains(trip));
-    }
-
-    @Test
-    void moveToReplacesSameCodeTripOnTargetRoute() {
-        Route first = route("R1");
-        Route second = route("R2");
-        Trip moving = trip("T1", first);
-        Trip existingOnTarget = trip("T1", second);
-
-        moving.moveTo(second);
-
-        assertEquals(1, second.getTrips().size());
-        assertSame(moving, second.getTrips().get(0));
-        assertNull(existingOnTarget.getRoute());
-        assertSame(second, moving.getRoute());
-        assertFalse(first.getTrips().contains(moving));
-    }
-
-    @Test
-    void concurrentMovesLeaveTripOnSingleRoute() throws InterruptedException {
-        Route first = route("R1");
-        Route second = route("R2");
-        Route third = route("R3");
-        Trip trip = trip("T1", first);
-
-        runTogether(() -> trip.moveTo(second), () -> trip.moveTo(third));
-
-        Route registered = trip.getRoute();
-        assertTrue(registered == second || registered == third);
-        assertTrue(registered.getTrips().stream().anyMatch(candidate -> candidate == trip));
-        assertEquals(1, Stream.of(first, second, third)
-                .filter(candidate -> candidate.getTrips().stream().anyMatch(current -> current == trip))
-                .count());
-    }
-
-    @Test
-    void concurrentAddsRegisterOnlyOneTripInstance() throws InterruptedException {
-        Route route = route("R1");
-        Trip first = trip("T1", route);
-        Trip second = trip("T1", route);
-        route.removeTrip(first);
-        route.removeTrip(second);
-
-        runTogether(() -> route.addTrip(first), () -> route.addTrip(second));
-
-        assertEquals(1, route.getTrips().size());
-        Trip stored = route.getTrips().get(0);
-        assertTrue(stored == first || stored == second);
-        assertSame(route, stored.getRoute());
-        assertNull((stored == first ? second : first).getRoute());
-    }
-
-    @Test
-    void moveToRejectsNullRoute() {
-        Trip trip = trip("T1", route("R1"));
-
-        assertThrows(NullPointerException.class, () -> trip.moveTo(null));
-    }
-
-    @Test
-    void removingTripDetachesBothSides() {
-        Route route = route("R1");
-        Trip trip = trip("T1", route);
-
-        route.removeTrip(trip);
-
-        assertNull(trip.getRoute());
-        assertFalse(route.getTrips().contains(trip));
-    }
-
-    @Test
-    void duplicateAddIsNoOp() {
-        Route route = route("R1");
-        Trip trip = trip("T1", route);
-
-        route.addTrip(trip);
-
-        assertEquals(1, route.getTrips().size());
     }
 
     @Test
