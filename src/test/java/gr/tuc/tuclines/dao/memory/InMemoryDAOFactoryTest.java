@@ -332,4 +332,125 @@ class InMemoryDAOFactoryTest {
         });
         assertEquals(250, dao.findAll().size());
     }
+
+    // Κύκλος ζωής δρομολογίου: το TripDAO είναι η πηγή αλήθειας και το Route.getTrips() την ακολουθεί.
+
+    private static void assertRouteViewMatchesDao(TripDAO dao, Route route, LocalDate day) {
+        List<Trip> fromRoute = route.getTrips().stream()
+                .filter(trip -> trip.getDepartureDateTime() != null
+                        && day.equals(trip.getDepartureDateTime().toLocalDate()))
+                .toList();
+        assertEquals(dao.findByRouteAndDate(route.getRouteCode(), day), fromRoute);
+    }
+
+    @Test
+    void scheduledButUnsavedTripIsInvisibleEverywhere() {
+        var dao = factory.getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        Route route = route("R1");
+
+        route.scheduleTrip("T1", day.atTime(21, 0), null, ship("S1"));
+
+        assertTrue(route.getTrips().isEmpty());
+        assertTrue(dao.findByRouteAndDate("R1", day).isEmpty());
+        assertRouteViewMatchesDao(dao, route, day);
+    }
+
+    @Test
+    void savingScheduledTripListsItOnItsRoute() {
+        var dao = factory.getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        Route route = route("R1");
+        Trip trip = route.scheduleTrip("T1", day.atTime(21, 0), null, ship("S1"));
+
+        dao.save("T1", trip);
+
+        assertEquals(List.of(trip), route.getTrips());
+        assertEquals(List.of(trip), dao.findByRouteAndDate("R1", day));
+    }
+
+    @Test
+    void deletedTripReturnsToItsRouteWhenSavedAgain() {
+        var dao = factory.getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        Route route = route("R1");
+        Trip trip = route.scheduleTrip("T1", day.atTime(21, 0), null, ship("S1"));
+        dao.save("T1", trip);
+
+        dao.delete("T1");
+        assertTrue(route.getTrips().isEmpty());
+        assertRouteViewMatchesDao(dao, route, day);
+
+        dao.save("T1", trip);
+        assertEquals(List.of(trip), route.getTrips());
+        assertRouteViewMatchesDao(dao, route, day);
+    }
+
+    @Test
+    void routeViewAndDaoQueryAgreeAcrossLifecycle() {
+        var dao = factory.getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        Route route = route("R1");
+        Trip first = route.scheduleTrip("T1", day.atTime(9, 0), null, ship("S1"));
+        Trip second = route.scheduleTrip("T2", day.atTime(21, 0), null, ship("S1"));
+        Trip nextDay = route.scheduleTrip("T3", day.plusDays(1).atTime(9, 0), null, ship("S1"));
+        route.scheduleTrip("T4", day.atTime(12, 0), null, ship("S1"));
+
+        dao.save("T1", first);
+        dao.save("T2", second);
+        dao.save("T3", nextDay);
+        assertRouteViewMatchesDao(dao, route, day);
+        assertRouteViewMatchesDao(dao, route, day.plusDays(1));
+        assertEquals(List.of(first, second), dao.findByRouteAndDate("R1", day));
+
+        dao.delete("T1");
+        assertRouteViewMatchesDao(dao, route, day);
+        assertEquals(List.of(second), dao.findByRouteAndDate("R1", day));
+    }
+
+    @Test
+    void savingSecondInstanceWithSameCodeOnSameRouteIsRejected() {
+        var dao = factory.getTripDAO();
+        Route route = route("R1");
+        Trip first = route.scheduleTrip("T1", null, null, ship("S1"));
+        Trip second = route.scheduleTrip("T1", null, null, ship("S1"));
+        dao.save("T1", first);
+
+        assertThrows(IllegalArgumentException.class, () -> dao.save("OTHER", second));
+
+        assertEquals(List.of(first), route.getTrips());
+        assertEquals(List.of(first), dao.findAll());
+    }
+
+    @Test
+    void rejectedReplacementKeepsPreviousRecordOnItsRoute() {
+        var dao = factory.getTripDAO();
+        Route route = route("R1");
+        Trip kept = route.scheduleTrip("T1", null, null, ship("S1"));
+        Trip clash = route.scheduleTrip("T1", null, null, ship("S1"));
+        dao.save("K1", kept);
+        Trip previous = route("R2").scheduleTrip("T2", null, null, ship("S1"));
+        dao.save("K2", previous);
+
+        assertThrows(IllegalArgumentException.class, () -> dao.save("K2", clash));
+
+        assertSame(previous, dao.findById("K2").orElseThrow());
+        assertEquals(List.of(previous), previous.getRoute().getTrips());
+        assertEquals(List.of(kept), route.getTrips());
+    }
+
+    @Test
+    void sameTripStoredUnderTwoKeysStaysOnRouteUntilBothAreDeleted() {
+        var dao = factory.getTripDAO();
+        Route route = route("R1");
+        Trip trip = route.scheduleTrip("T1", null, null, ship("S1"));
+        dao.save("T1", trip);
+        dao.save("ALIAS", trip);
+
+        dao.delete("ALIAS");
+        assertEquals(List.of(trip), route.getTrips());
+
+        dao.delete("T1");
+        assertTrue(route.getTrips().isEmpty());
+    }
 }

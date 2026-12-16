@@ -33,6 +33,11 @@ class InMemoryDAO<T> {
         return List.copyOf(store.values());
     }
 
+    /** Επιστρέφει όλα τα ζεύγη κλειδιού και οντότητας με τη σειρά εισαγωγής. */
+    synchronized List<Map.Entry<String, T>> findAllEntries() {
+        return store.entrySet().stream().<Map.Entry<String, T>>map(e -> Map.entry(e.getKey(), e.getValue())).toList();
+    }
+
     /** Αποθηκεύει ή αντικαθιστά την οντότητα με κλειδί {@code id}. */
     public synchronized void save(String id, T entity) {
         requireId(id);

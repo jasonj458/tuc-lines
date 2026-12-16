@@ -112,30 +112,57 @@ public class Route {
     }
 
     /**
-     * Δημιουργεί και καταχωρίζει νέο δρομολόγιο αυτής της γραμμής. Είναι ο μόνος τρόπος
-     * να δημιουργηθεί {@link Trip}, ώστε οι δύο πλευρές της σχέσης να μένουν πάντα συνεπείς.
+     * Δημιουργεί νέο δρομολόγιο αυτής της γραμμής, σε κατάσταση {@link TripStatus#SCHEDULED}.
+     * Είναι ο μόνος τρόπος να δημιουργηθεί {@link Trip}.
      *
-     * @throws IllegalArgumentException αν η γραμμή έχει ήδη δρομολόγιο με τον ίδιο κωδικό
+     * <p><b>Κύκλος ζωής (μία πηγή αλήθειας):</b> το δρομολόγιο που επιστρέφεται <em>δεν</em>
+     * μπαίνει ακόμη στο {@link #getTrips()}. Υπάρχει για το σύστημα μόνο όταν αποθηκευτεί με
+     * {@code TripDAO.save}, που το καταχωρίζει στη γραμμή, και παύει να υπάρχει με
+     * {@code TripDAO.delete}, που το αφαιρεί. Έτσι το {@link #getTrips()} δείχνει πάντα ακριβώς
+     * τα αποθηκευμένα δρομολόγια της γραμμής, όπως και το {@code TripDAO.findByRouteAndDate}.
+     * Η ακύρωση δρομολογίου γίνεται με {@link TripStatus#CANCELLED}, όχι με διαγραφή.
+     *
+     * @throws IllegalArgumentException αν η γραμμή έχει ήδη αποθηκευμένο δρομολόγιο με τον ίδιο κωδικό
      */
     public Trip scheduleTrip(String tripCode, LocalDateTime departureDateTime, LocalDateTime arrivalDateTime,
             Ship ship) {
         Objects.requireNonNull(tripCode, "tripCode");
         Objects.requireNonNull(ship, "ship");
         synchronized (ASSOCIATION_LOCK) {
-            for (Trip registered : trips) {
-                if (tripCode.equals(registered.getTripCode())) {
-                    throw new IllegalArgumentException("Trip " + tripCode + " already exists in route " + routeCode + ".");
-                }
-            }
-            Trip trip = new Trip(tripCode, departureDateTime, arrivalDateTime, this, ship);
-            trips.add(trip);
-            return trip;
+            requireFreeTripCode(tripCode, null);
+            return new Trip(tripCode, departureDateTime, arrivalDateTime, this, ship);
         }
     }
 
     /**
-     * Αφαιρεί το συγκεκριμένο instance από τη γραμμή (π.χ. όταν διαγράφεται από το DAO).
-     * Το {@link Trip#getRoute()} δεν αλλάζει: το Trip ανήκει πάντα στη γραμμή που το δημιούργησε.
+     * Καταχωρίζει στη γραμμή ένα δρομολόγιο που μόλις αποθηκεύτηκε. Το καλούν μόνο οι
+     * υλοποιήσεις του {@code TripDAO} (βλ. {@link #scheduleTrip}). Αν το ίδιο instance είναι ήδη
+     * καταχωρισμένο, δεν κάνει τίποτα.
+     *
+     * @throws IllegalArgumentException αν το δρομολόγιο ανήκει σε άλλη γραμμή ή αν η γραμμή έχει
+     *         ήδη άλλο δρομολόγιο με τον ίδιο κωδικό
+     */
+    public void attachTrip(Trip trip) {
+        Objects.requireNonNull(trip, "trip");
+        if (trip.getRoute() != this) {
+            throw new IllegalArgumentException("Trip " + trip.getTripCode() + " belongs to another route.");
+        }
+        synchronized (ASSOCIATION_LOCK) {
+            for (Trip registered : trips) {
+                if (registered == trip) {
+                    return;
+                }
+            }
+            requireFreeTripCode(trip.getTripCode(), trip);
+            trips.add(trip);
+        }
+    }
+
+    /**
+     * Αφαιρεί το συγκεκριμένο instance από τη γραμμή. Το καλούν μόνο οι υλοποιήσεις του
+     * {@code TripDAO} όταν διαγράφεται ή αντικαθίσταται το δρομολόγιο (βλ. {@link #scheduleTrip}).
+     * Το {@link Trip#getRoute()} δεν αλλάζει: το Trip ανήκει πάντα στη γραμμή που το δημιούργησε,
+     * και αν ξανααποθηκευτεί επιστρέφει σε αυτήν.
      */
     public void removeTrip(Trip trip) {
         if (trip == null) {
@@ -143,6 +170,14 @@ public class Route {
         }
         synchronized (ASSOCIATION_LOCK) {
             trips.removeIf(registered -> registered == trip);
+        }
+    }
+
+    private void requireFreeTripCode(String tripCode, Trip except) {
+        for (Trip registered : trips) {
+            if (registered != except && tripCode.equals(registered.getTripCode())) {
+                throw new IllegalArgumentException("Trip " + tripCode + " already exists in route " + routeCode + ".");
+            }
         }
     }
 

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -28,6 +29,13 @@ class NetworkAssociationTest {
 
     private static Trip trip(String code, Route route) {
         return route.scheduleTrip(code, DEPARTURE, DEPARTURE.plusHours(9), ship());
+    }
+
+    /** Δημιουργεί και καταχωρίζει, όπως κάνει το TripDAO.save. */
+    private static Trip stored(String code, Route route) {
+        Trip trip = trip(code, route);
+        route.attachTrip(trip);
+        return trip;
     }
 
     private static void runTogether(Runnable first, Runnable second) throws InterruptedException {
@@ -65,12 +73,17 @@ class NetworkAssociationTest {
     }
 
     @Test
-    void scheduleTripRegistersBothSides() {
+    void scheduledTripIsNotListedUntilAttached() {
         Route route = route("R1");
 
         Trip trip = trip("T1", route);
 
         assertSame(route, trip.getRoute());
+        assertTrue(route.getTrips().isEmpty());
+
+        route.attachTrip(trip);
+        route.attachTrip(trip);
+
         assertEquals(1, route.getTrips().size());
         assertSame(trip, route.getTrips().get(0));
     }
@@ -95,6 +108,26 @@ class NetworkAssociationTest {
     }
 
     @Test
+    void attachTripRejectsTripOfAnotherRoute() {
+        Route route = route("R1");
+        Trip foreign = trip("T1", route("R2"));
+
+        assertThrows(IllegalArgumentException.class, () -> route.attachTrip(foreign));
+        assertTrue(route.getTrips().isEmpty());
+    }
+
+    @Test
+    void attachTripRejectsSecondInstanceWithSameCode() {
+        Route route = route("R1");
+        Trip first = trip("T1", route);
+        Trip second = trip("T1", route);
+        route.attachTrip(first);
+
+        assertThrows(IllegalArgumentException.class, () -> route.attachTrip(second));
+        assertEquals(List.of(first), route.getTrips());
+    }
+
+    @Test
     void scheduledTripStartsScheduledWithOriginalDeparture() {
         Trip trip = trip("T1", route("R1"));
 
@@ -115,7 +148,7 @@ class NetworkAssociationTest {
     @Test
     void duplicateTripCodeIsRejectedAndOriginalKept() {
         Route route = route("R1");
-        Trip original = trip("T1", route);
+        Trip original = stored("T1", route);
 
         assertThrows(IllegalArgumentException.class, () -> trip("T1", route));
 
@@ -126,8 +159,8 @@ class NetworkAssociationTest {
 
     @Test
     void sameTripCodeOnDifferentRoutesIsAllowed() {
-        Trip first = trip("T1", route("R1"));
-        Trip second = trip("T1", route("R2"));
+        Trip first = stored("T1", route("R1"));
+        Trip second = stored("T1", route("R2"));
 
         assertEquals(1, first.getRoute().getTrips().size());
         assertEquals(1, second.getRoute().getTrips().size());
@@ -139,7 +172,7 @@ class NetworkAssociationTest {
         AtomicInteger rejected = new AtomicInteger();
         Runnable schedule = () -> {
             try {
-                trip("T1", route);
+                stored("T1", route);
             } catch (IllegalArgumentException duplicate) {
                 rejected.incrementAndGet();
             }
@@ -154,7 +187,7 @@ class NetworkAssociationTest {
     @Test
     void removingTripKeepsItsRouteButFreesTheCode() {
         Route route = route("R1");
-        Trip trip = trip("T1", route);
+        Trip trip = stored("T1", route);
 
         route.removeTrip(trip);
 
@@ -166,8 +199,8 @@ class NetworkAssociationTest {
     @Test
     void removeTripWithSameCodeButDifferentInstanceIsIgnored() {
         Route route = route("R1");
-        Trip stored = trip("T1", route);
-        Trip other = trip("T1", route("R2"));
+        Trip stored = stored("T1", route);
+        Trip other = stored("T1", route("R2"));
 
         route.removeTrip(other);
 
