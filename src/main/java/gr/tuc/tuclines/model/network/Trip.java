@@ -14,7 +14,7 @@ public class Trip {
     private String cancellationReason;
     private TripStatus status;
     private final Route route;
-    private final Ship ship;
+    private Ship ship;
 
     /**
      * Package-private: τα δρομολόγια δημιουργούνται μόνο μέσω {@link Route#scheduleTrip},
@@ -94,6 +94,23 @@ public class Trip {
 
     public Ship getShip() {
         return ship;
+    }
+
+    /**
+     * Αλλάζει το πλοίο που εκτελεί το δρομολόγιο (ΛΑ 42, ΕΚ 19: ο διαχειριστής αλλάζει
+     * το πλοίο ενός προγραμματισμένου δρομολογίου). Η πολλαπλότητα {@code 1} του
+     * Σχ. 8.1 ({@code Trip "0..*" -- "1" Ship}) σημαίνει ότι το νέο πλοίο δεν μπορεί
+     * να είναι {@code null}.
+     * <p>
+     * Το model δεν ελέγχει αν το νέο πλοίο χωράει τις υπάρχουσες κρατήσεις ή αν το
+     * δρομολόγιο βρίσκεται σε κατάσταση που επιτρέπει αλλαγή: αυτοί οι έλεγχοι
+     * ανήκουν στο service που υλοποιεί την περίπτωση χρήσης.
+     *
+     * @param newShip το νέο πλοίο, όχι {@code null}
+     * @throws NullPointerException αν {@code newShip} είναι {@code null}
+     */
+    public void changeShip(Ship newShip) {
+        this.ship = Objects.requireNonNull(newShip, "ship");
     }
 
     /**
