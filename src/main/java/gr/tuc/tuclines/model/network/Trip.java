@@ -130,6 +130,10 @@ public class Trip {
         this.ship = Objects.requireNonNull(newShip, "ship");
     }
 
+    /**
+     * Δύο δρομολόγια είναι ίσα όταν έχουν τον ίδιο {@code tripCode}, ανεξάρτητα από τη γραμμή,
+     * επειδή ο κωδικός είναι μοναδικός σε όλο το σύστημα (τον επιβάλλει το {@code TripDAO.save}).
+     */
     @Override
     public boolean equals(Object o) {
         if (this == o) {

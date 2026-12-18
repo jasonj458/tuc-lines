@@ -217,6 +217,7 @@ class InMemoryDAOFactoryTest {
         assertEquals(List.of(trip), trips.findByRouteAndDate("R1", day));
 
         trips.delete("T2");
+        trips.delete("T1");
         var nextDay = day.plusDays(1);
         var updated = trip("T1", "R2", nextDay);
         trips.save("T1", updated);
@@ -243,22 +244,46 @@ class InMemoryDAOFactoryTest {
     }
 
     @Test
-    void replacingTripDetachesThePreviousInstance() {
+    void savingAnotherTripWithAnExistingCodeIsRejected() {
         var dao = factory.getTripDAO();
         var day = LocalDate.of(2027, 7, 5);
-        var previous = trip("T1", "R1", day);
-        Route previousRoute = previous.getRoute();
-        dao.save("T1", previous);
+        var first = trip("T1", "R1", day);
+        dao.save("T1", first);
+
+        var sameRouteCode = trip("T1", "R1", day);
+        var otherRoute = trip("T1", "R2", day);
+
+        assertThrows(IllegalStateException.class, () -> dao.save("T1", sameRouteCode));
+        assertThrows(IllegalStateException.class, () -> dao.save("T1", otherRoute));
+        assertSame(first, dao.findById("T1").orElseThrow());
+        assertEquals(List.of(first), dao.findAll());
+        assertEquals(List.of(first), first.getRoute().getTrips());
+    }
+
+    @Test
+    void tripCodeCanBeReusedAfterDelete() {
+        var dao = factory.getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        dao.save("T1", trip("T1", "R1", day));
+        dao.delete("T1");
 
         var replacement = trip("T1", "R2", day);
-        Route replacementRoute = replacement.getRoute();
         dao.save("T1", replacement);
 
-        assertTrue(previousRoute.getTrips().isEmpty());
-        assertSame(previousRoute, previous.getRoute());
         assertSame(replacement, dao.findById("T1").orElseThrow());
-        assertEquals(1, replacementRoute.getTrips().size());
-        assertSame(replacement, replacementRoute.getTrips().get(0));
+    }
+
+    @Test
+    void savingTripUnderAKeyOtherThanItsCodeIsRejected() {
+        var dao = factory.getTripDAO();
+        var trip = trip("T1", "R1", LocalDate.of(2027, 7, 5));
+
+        assertThrows(IllegalArgumentException.class, () -> dao.save("T2", trip));
+        assertTrue(dao.findAll().isEmpty());
+
+        dao.save("T1", trip);
+        assertThrows(IllegalArgumentException.class, () -> dao.save("T9", trip));
+        assertEquals(List.of(trip), dao.findAll());
     }
 
     @Test

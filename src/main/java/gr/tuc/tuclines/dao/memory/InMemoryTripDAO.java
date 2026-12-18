@@ -8,20 +8,34 @@ import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.model.network.Trip;
 
 /**
- * Αποθήκευση δρομολογίων. Από το F2.1 η αναζήτηση γίνεται απευθείας στα πεδία
+ * Αποθήκευση δρομολογίων. Το {@code tripCode} είναι μοναδικό σε όλο το σύστημα και είναι
+ * το κλειδί της αποθήκης: το {@link #save} δέχεται μόνο {@code id} ίσο με τον κωδικό του
+ * Trip και απορρίπτει άλλο Trip με κωδικό που υπάρχει ήδη (π.χ. από άλλη γραμμή).
+ * Από το F2.1 η αναζήτηση γίνεται απευθείας στα πεδία
  * του {@link Trip}, ώστε να μην υπάρχει ξεχωριστός πίνακας μεταδεδομένων που
  * μπορεί να μείνει εκτός συγχώνευσης με την οντότητα.
  */
 public final class InMemoryTripDAO extends InMemoryDAO<Trip> implements TripDAO {
 
+    /**
+     * {@inheritDoc}
+     *
+     * @throws IllegalArgumentException αν το {@code id} διαφέρει από το {@code trip.getTripCode()}
+     * @throws IllegalStateException αν υπάρχει ήδη άλλο Trip με τον ίδιο κωδικό
+     */
     @Override
     public synchronized void save(String id, Trip trip) {
-        Trip previous = findById(id).orElse(null);
         Objects.requireNonNull(trip, "entity");
-        super.save(id, trip);
-        if (previous != null && previous != trip) {
-            detach(previous);
+        if (!trip.getTripCode().equals(id)) {
+            throw new IllegalArgumentException(
+                    "DAO key " + id + " does not match trip code " + trip.getTripCode() + ".");
         }
+        Trip existing = findById(id).orElse(null);
+        if (existing != null && existing != trip) {
+            throw new IllegalStateException("Trip " + id + " already exists in route "
+                    + routeCodeOf(existing) + "; trip codes are unique across all routes.");
+        }
+        super.save(id, trip);
     }
 
     @Override
