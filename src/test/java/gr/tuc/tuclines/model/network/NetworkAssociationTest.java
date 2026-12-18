@@ -15,15 +15,14 @@ import org.junit.jupiter.api.Test;
 
 class NetworkAssociationTest {
 
-    private static final LocalDateTime DEPARTURE = LocalDateTime.of(2027, 7, 5, 21, 0);
+    private static final LocalDateTime DEPARTURE = NetworkFixtures.DEPARTURE;
 
     private static Ship ship() {
-        return new Ship("S1", null, null);
+        return NetworkFixtures.bareShip("S1");
     }
 
     private static Route route(String code) {
-        return new Route(code, null, null, null, null, null, Boolean.TRUE,
-                new Port("DEP", null, null, null), new Port("ARR", null, null, null), ship());
+        return NetworkFixtures.bareRoute(code, ship());
     }
 
     private static Trip trip(String code, Route route) {
@@ -107,8 +106,15 @@ class NetworkAssociationTest {
     void scheduleTripRejectsMissingRequiredValues() {
         Route route = route("R1");
 
-        assertThrows(NullPointerException.class, () -> route.scheduleTrip(null, DEPARTURE, DEPARTURE, ship()));
-        assertThrows(NullPointerException.class, () -> route.scheduleTrip("T1", DEPARTURE, DEPARTURE, null));
+        LocalDateTime arrival = DEPARTURE.plusHours(9);
+        assertThrows(NullPointerException.class, () -> route.scheduleTrip(null, DEPARTURE, arrival, ship()));
+        assertThrows(IllegalArgumentException.class, () -> route.scheduleTrip(" ", DEPARTURE, arrival, ship()));
+        assertThrows(NullPointerException.class, () -> route.scheduleTrip("T1", DEPARTURE, arrival, null));
+        assertThrows(NullPointerException.class, () -> route.scheduleTrip("T1", null, arrival, ship()));
+        assertThrows(NullPointerException.class, () -> route.scheduleTrip("T1", DEPARTURE, null, ship()));
+        assertThrows(IllegalArgumentException.class, () -> route.scheduleTrip("T1", DEPARTURE, DEPARTURE, ship()));
+        assertThrows(IllegalArgumentException.class,
+                () -> route.scheduleTrip("T1", arrival, DEPARTURE, ship()));
         assertTrue(route.getTrips().isEmpty());
     }
 

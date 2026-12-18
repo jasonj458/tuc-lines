@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -29,13 +31,14 @@ public class Route {
     public Route(String routeCode, LocalTime departureTime, Duration duration, String daysOfWeek,
             LocalDate validFrom, LocalDate validTo, Boolean isActive, Port departurePort, Port arrivalPort,
             Ship defaultShip) {
-        this.routeCode = routeCode;
-        this.departureTime = departureTime;
-        this.duration = duration;
-        this.daysOfWeek = daysOfWeek;
+        requireValidityPeriod(validFrom, validTo);
+        this.routeCode = Require.text(routeCode, "routeCode");
+        this.departureTime = Require.present(departureTime, "departureTime");
+        this.duration = Require.present(duration, "duration");
+        this.daysOfWeek = Require.text(daysOfWeek, "daysOfWeek");
         this.validFrom = validFrom;
         this.validTo = validTo;
-        this.isActive = isActive;
+        this.isActive = Require.present(isActive, "isActive");
         this.departurePort = Objects.requireNonNull(departurePort, "departurePort");
         this.arrivalPort = Objects.requireNonNull(arrivalPort, "arrivalPort");
         this.defaultShip = Objects.requireNonNull(defaultShip, "defaultShip");
@@ -50,7 +53,7 @@ public class Route {
     }
 
     public void setDepartureTime(LocalTime departureTime) {
-        this.departureTime = departureTime;
+        this.departureTime = Require.present(departureTime, "departureTime");
     }
 
     public Duration getDuration() {
@@ -58,7 +61,7 @@ public class Route {
     }
 
     public void setDuration(Duration duration) {
-        this.duration = duration;
+        this.duration = Require.present(duration, "duration");
     }
 
     public String getDaysOfWeek() {
@@ -66,22 +69,36 @@ public class Route {
     }
 
     public void setDaysOfWeek(String daysOfWeek) {
-        this.daysOfWeek = daysOfWeek;
+        this.daysOfWeek = Require.text(daysOfWeek, "daysOfWeek");
     }
 
     public LocalDate getValidFrom() {
         return validFrom;
     }
 
+    /** @throws IllegalArgumentException αν η νέα αρχή είναι μετά το {@link #getValidTo()} */
     public void setValidFrom(LocalDate validFrom) {
-        this.validFrom = validFrom;
+        setValidityPeriod(validFrom, validTo);
     }
 
     public LocalDate getValidTo() {
         return validTo;
     }
 
+    /** @throws IllegalArgumentException αν το νέο τέλος είναι πριν το {@link #getValidFrom()} */
     public void setValidTo(LocalDate validTo) {
+        setValidityPeriod(validFrom, validTo);
+    }
+
+    /**
+     * Αλλάζει μαζί αρχή και τέλος ισχύος, ώστε να μπορεί το διάστημα να μετακινηθεί
+     * χωρίς ενδιάμεση άκυρη κατάσταση.
+     *
+     * @throws IllegalArgumentException αν {@code validFrom > validTo}
+     */
+    public void setValidityPeriod(LocalDate validFrom, LocalDate validTo) {
+        requireValidityPeriod(validFrom, validTo);
+        this.validFrom = validFrom;
         this.validTo = validTo;
     }
 
@@ -90,7 +107,7 @@ public class Route {
     }
 
     public void setIsActive(Boolean isActive) {
-        this.isActive = isActive;
+        this.isActive = Require.present(isActive, "isActive");
     }
 
     public Port getDeparturePort() {
@@ -115,12 +132,15 @@ public class Route {
      * Δημιουργεί και καταχωρίζει νέο δρομολόγιο αυτής της γραμμής. Είναι ο μόνος τρόπος
      * να δημιουργηθεί {@link Trip}, ώστε οι δύο πλευρές της σχέσης να μένουν πάντα συνεπείς.
      *
-     * @throws IllegalArgumentException αν η γραμμή έχει ήδη δρομολόγιο με τον ίδιο κωδικό
+     * @throws NullPointerException αν λείπει κάποιο υποχρεωτικό όρισμα
+     * @throws IllegalArgumentException αν η γραμμή έχει ήδη δρομολόγιο με τον ίδιο κωδικό,
+     *         ή αν η άφιξη δεν είναι μετά την αναχώρηση
      */
     public Trip scheduleTrip(String tripCode, LocalDateTime departureDateTime, LocalDateTime arrivalDateTime,
             Ship ship) {
-        Objects.requireNonNull(tripCode, "tripCode");
-        Objects.requireNonNull(ship, "ship");
+        Require.text(tripCode, "tripCode");
+        Require.present(ship, "ship");
+        Trip.requireArrivalAfterDeparture(departureDateTime, arrivalDateTime);
         synchronized (ASSOCIATION_LOCK) {
             for (Trip registered : trips) {
                 if (tripCode.equals(registered.getTripCode())) {
@@ -154,9 +174,9 @@ public class Route {
 
     public void addRouteTariff(RouteTariff routeTariff) {
         Objects.requireNonNull(routeTariff, "routeTariff");
-        TariffCategoryType categoryType = Objects.requireNonNull(routeTariff.getCategoryType(), "categoryType");
-        String categoryName = Objects.requireNonNull(routeTariff.getCategoryName(), "categoryName");
-        Season season = Objects.requireNonNull(routeTariff.getSeason(), "season");
+        TariffCategoryType categoryType = routeTariff.getCategoryType();
+        String categoryName = routeTariff.getCategoryName();
+        Season season = routeTariff.getSeason();
         synchronized (CompositionOwnership.LOCK) {
             Route owner = routeTariff.getOwner();
             if (owner != null && owner != this) {
@@ -222,11 +242,20 @@ public class Route {
             return false;
         }
         Route route = (Route) o;
-        return routeCode != null && Objects.equals(routeCode, route.routeCode);
+        return routeCode.equals(route.routeCode);
     }
 
     @Override
     public int hashCode() {
-        return routeCode == null ? System.identityHashCode(this) : Objects.hash(routeCode);
+        return routeCode.hashCode();
+    }
+
+    /** Διάστημα ισχύος: {@code validFrom ≤ validTo}. */
+    private static void requireValidityPeriod(LocalDate validFrom, LocalDate validTo) {
+        Require.present(validFrom, "validFrom");
+        Require.present(validTo, "validTo");
+        if (validFrom.isAfter(validTo)) {
+            throw new IllegalArgumentException("validFrom " + validFrom + " is after validTo " + validTo);
+        }
     }
 }

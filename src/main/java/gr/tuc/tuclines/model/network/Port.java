@@ -1,7 +1,8 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.math.BigDecimal;
-import java.util.Objects;
 
 public class Port {
 
@@ -11,10 +12,10 @@ public class Port {
     private BigDecimal portFee;
 
     public Port(String portCode, String name, String location, BigDecimal portFee) {
-        this.portCode = portCode;
-        this.name = name;
-        this.location = location;
-        this.portFee = portFee;
+        this.portCode = Require.text(portCode, "portCode");
+        this.name = Require.text(name, "name");
+        this.location = Require.text(location, "location");
+        this.portFee = Require.present(portFee, "portFee");
     }
 
     public String getPortCode() {
@@ -26,7 +27,7 @@ public class Port {
     }
 
     public void setName(String name) {
-        this.name = name;
+        this.name = Require.text(name, "name");
     }
 
     public String getLocation() {
@@ -34,7 +35,7 @@ public class Port {
     }
 
     public void setLocation(String location) {
-        this.location = location;
+        this.location = Require.text(location, "location");
     }
 
     public BigDecimal getPortFee() {
@@ -42,7 +43,7 @@ public class Port {
     }
 
     public void setPortFee(BigDecimal portFee) {
-        this.portFee = portFee;
+        this.portFee = Require.present(portFee, "portFee");
     }
 
     @Override
@@ -54,11 +55,11 @@ public class Port {
             return false;
         }
         Port port = (Port) o;
-        return portCode != null && Objects.equals(portCode, port.portCode);
+        return portCode.equals(port.portCode);
     }
 
     @Override
     public int hashCode() {
-        return portCode == null ? System.identityHashCode(this) : Objects.hash(portCode);
+        return portCode.hashCode();
     }
 }

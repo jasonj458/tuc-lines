@@ -13,9 +13,7 @@ import org.junit.jupiter.api.Timeout;
 
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
-import gr.tuc.tuclines.model.network.Port;
-import gr.tuc.tuclines.model.network.Route;
-import gr.tuc.tuclines.model.network.Ship;
+import gr.tuc.tuclines.model.network.NetworkFixtures;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 
@@ -25,10 +23,7 @@ class EdtListenersTest {
     private record Event(Object source, Object before, Object after, boolean onEdt) {}
 
     private static Trip trip(String code) {
-        Route route = new Route("R1", null, null, null, null, null, Boolean.TRUE,
-                new Port("PIR", null, null, null), new Port("HER", null, null, null),
-                new Ship("S1", null, null));
-        return route.scheduleTrip(code, null, null, new Ship("S1", null, null));
+        return NetworkFixtures.trip(NetworkFixtures.bareRoute("R1"), code);
     }
 
     private static void enqueueFromWorkerThenEdt(Runnable first, Runnable second) throws Exception {

@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -14,9 +16,9 @@ public class Ship {
     private final List<ShipVehicleCapacity> vehicleCapacities = new ArrayList<>();
 
     public Ship(String shipId, String name, Duration gettingReadyTime) {
-        this.shipId = shipId;
-        this.name = name;
-        this.gettingReadyTime = gettingReadyTime;
+        this.shipId = Require.text(shipId, "shipId");
+        this.name = Require.text(name, "name");
+        this.gettingReadyTime = Require.present(gettingReadyTime, "gettingReadyTime");
     }
 
     public String getShipId() {
@@ -28,7 +30,7 @@ public class Ship {
     }
 
     public void setName(String name) {
-        this.name = name;
+        this.name = Require.text(name, "name");
     }
 
     public Duration getGettingReadyTime() {
@@ -36,7 +38,7 @@ public class Ship {
     }
 
     public void setGettingReadyTime(Duration gettingReadyTime) {
-        this.gettingReadyTime = gettingReadyTime;
+        this.gettingReadyTime = Require.present(gettingReadyTime, "gettingReadyTime");
     }
 
     public List<ShipSeatCapacity> getSeatCapacities() {
@@ -47,7 +49,7 @@ public class Ship {
 
     public void addSeatCapacity(ShipSeatCapacity seatCapacity) {
         Objects.requireNonNull(seatCapacity, "seatCapacity");
-        SeatCategory category = Objects.requireNonNull(seatCapacity.getSeatCategory(), "seatCategory");
+        SeatCategory category = seatCapacity.getSeatCategory();
         synchronized (CompositionOwnership.LOCK) {
             Ship owner = seatCapacity.getOwner();
             if (owner != null && owner != this) {
@@ -90,7 +92,7 @@ public class Ship {
 
     public void addVehicleCapacity(ShipVehicleCapacity vehicleCapacity) {
         Objects.requireNonNull(vehicleCapacity, "vehicleCapacity");
-        VehicleCategory category = Objects.requireNonNull(vehicleCapacity.getVehicleCategory(), "vehicleCategory");
+        VehicleCategory category = vehicleCapacity.getVehicleCategory();
         synchronized (CompositionOwnership.LOCK) {
             Ship owner = vehicleCapacity.getOwner();
             if (owner != null && owner != this) {
@@ -156,11 +158,11 @@ public class Ship {
             return false;
         }
         Ship ship = (Ship) o;
-        return shipId != null && Objects.equals(shipId, ship.shipId);
+        return shipId.equals(ship.shipId);
     }
 
     @Override
     public int hashCode() {
-        return shipId == null ? System.identityHashCode(this) : Objects.hash(shipId);
+        return shipId.hashCode();
     }
 }

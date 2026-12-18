@@ -18,7 +18,7 @@ class NetworkChildCollectionTest {
     }
 
     private static Ship ship(String id) {
-        return new Ship(id, null, null);
+        return NetworkFixtures.bareShip(id);
     }
 
     private static Route route() {
@@ -26,8 +26,7 @@ class NetworkChildCollectionTest {
     }
 
     private static Route route(String code) {
-        return new Route(code, null, null, null, null, null, Boolean.TRUE,
-                new Port("DEP", null, null, null), new Port("ARR", null, null, null), ship());
+        return NetworkFixtures.bareRoute(code, ship());
     }
 
     private static RouteTariff tariff(TariffCategoryType categoryType, String categoryName, Season season) {

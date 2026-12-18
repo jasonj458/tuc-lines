@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.math.BigDecimal;
 
 public class RouteTariff {
@@ -13,10 +15,10 @@ public class RouteTariff {
 
     public RouteTariff(TariffCategoryType categoryType, String categoryName, Season season, BigDecimal basePrice,
             BigDecimal residentDiscountPct) {
-        this.categoryType = categoryType;
-        this.categoryName = categoryName;
-        this.season = season;
-        this.basePrice = basePrice;
+        this.categoryType = Require.present(categoryType, "categoryType");
+        this.categoryName = Require.text(categoryName, "categoryName");
+        this.season = Require.present(season, "season");
+        this.basePrice = Require.present(basePrice, "basePrice");
         this.residentDiscountPct = residentDiscountPct;
     }
 
@@ -37,7 +39,7 @@ public class RouteTariff {
     }
 
     public void setBasePrice(BigDecimal basePrice) {
-        this.basePrice = basePrice;
+        this.basePrice = Require.present(basePrice, "basePrice");
     }
 
     public BigDecimal getResidentDiscountPct() {

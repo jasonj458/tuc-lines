@@ -1,12 +1,10 @@
 package gr.tuc.tuclines.dao.memory;
 
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 
 import gr.tuc.tuclines.interfaces.TripDAO;
-import gr.tuc.tuclines.model.network.Route;
 import gr.tuc.tuclines.model.network.Trip;
 
 /**
@@ -47,19 +45,14 @@ public final class InMemoryTripDAO extends InMemoryDAO<Trip> implements TripDAO 
         if (trip == null) {
             return;
         }
-        Route route = trip.getRoute();
-        if (route != null) {
-            route.removeTrip(trip);
-        }
+        trip.getRoute().removeTrip(trip);
     }
 
     private static String routeCodeOf(Trip trip) {
-        Route route = trip.getRoute();
-        return route == null ? null : route.getRouteCode();
+        return trip.getRoute().getRouteCode();
     }
 
     private static LocalDate departureDateOf(Trip trip) {
-        LocalDateTime departureDateTime = trip.getDepartureDateTime();
-        return departureDateTime == null ? null : departureDateTime.toLocalDate();
+        return trip.getDepartureDateTime().toLocalDate();
     }
 }
