@@ -11,9 +11,7 @@ final class InMemoryRouteDAO extends InMemoryDAO<Route> implements RouteDAO {
     @Override
     public synchronized void save(String id, Route route) {
         Objects.requireNonNull(route, "entity");
-        if (route.getRouteTariffs().isEmpty()) {
-            throw new IllegalStateException("route must define at least one tariff");
-        }
+        route.validate();
         super.save(id, route);
     }
 }

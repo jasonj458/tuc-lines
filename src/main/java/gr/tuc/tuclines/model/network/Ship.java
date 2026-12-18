@@ -125,6 +125,28 @@ public class Ship {
         }
     }
 
+    /**
+     * Checks the {@code 1..*} multiplicities of Fig. 8.1: a ship must have at least one
+     * {@link ShipSeatCapacity} and at least one {@link ShipVehicleCapacity}.
+     *
+     * <p>A ship is built step by step (constructor, then {@code add*}), so it may be
+     * incomplete while it is being assembled. This method is the single place that
+     * decides whether it is complete; every {@code ShipDAO} implementation calls it
+     * before storing the ship. The {@code remove*} methods keep a complete ship complete.
+     *
+     * @throws IllegalStateException if a required child collection is empty
+     */
+    public void validate() {
+        synchronized (CompositionOwnership.LOCK) {
+            if (seatCapacities.isEmpty()) {
+                throw new IllegalStateException("ship " + shipId + " must define at least one seat capacity");
+            }
+            if (vehicleCapacities.isEmpty()) {
+                throw new IllegalStateException("ship " + shipId + " must define at least one vehicle capacity");
+            }
+        }
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {

@@ -194,6 +194,25 @@ public class Route {
         }
     }
 
+    /**
+     * Checks the {@code 1..*} multiplicity of Fig. 8.1: a route must have at least one
+     * {@link RouteTariff}.
+     *
+     * <p>A route is built step by step (constructor, then {@code addRouteTariff}), so it
+     * may be incomplete while it is being assembled. This method is the single place that
+     * decides whether it is complete; every {@code RouteDAO} implementation calls it
+     * before storing the route. {@link #removeRouteTariff} keeps a complete route complete.
+     *
+     * @throws IllegalStateException if the route has no tariff
+     */
+    public void validate() {
+        synchronized (CompositionOwnership.LOCK) {
+            if (routeTariffs.isEmpty()) {
+                throw new IllegalStateException("route " + routeCode + " must define at least one tariff");
+            }
+        }
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
