@@ -1,8 +1,12 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.model.operations.OperationsAssociations;
+import gr.tuc.tuclines.model.operations.WeatherBulletin;
 import gr.tuc.tuclines.util.Require;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Port {
 
@@ -10,6 +14,7 @@ public class Port {
     private String name;
     private String location;
     private BigDecimal portFee;
+    private final List<WeatherBulletin> weatherBulletins = new ArrayList<>();
 
     public Port(String portCode, String name, String location, BigDecimal portFee) {
         this.portCode = Require.text(portCode, "portCode");
@@ -44,6 +49,53 @@ public class Port {
 
     public void setPortFee(BigDecimal portFee) {
         this.portFee = Require.present(portFee, "portFee");
+    }
+
+    public List<WeatherBulletin> getWeatherBulletins() {
+        synchronized (OperationsAssociations.LOCK) {
+            return List.copyOf(weatherBulletins);
+        }
+    }
+
+    /** Κρατά και τις δύο πλευρές της σχέσης Port 1 -- 0..* WeatherBulletin. */
+    public void addWeatherBulletin(WeatherBulletin bulletin) {
+        if (bulletin == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            bulletin.setPort(this);
+        }
+    }
+
+    public void removeWeatherBulletin(WeatherBulletin bulletin) {
+        if (bulletin == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            bulletin.setPort(null);
+        }
+    }
+
+    /** Εσωτερική μέθοδος για το {@link WeatherBulletin#setPort(Port)}. */
+    public void attachWeatherBulletin(WeatherBulletin bulletin) {
+        if (bulletin == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            if (!weatherBulletins.contains(bulletin)) {
+                weatherBulletins.add(bulletin);
+            }
+        }
+    }
+
+    /** Εσωτερική μέθοδος για το {@link WeatherBulletin#setPort(Port)}. */
+    public void forgetWeatherBulletin(WeatherBulletin bulletin) {
+        if (bulletin == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            weatherBulletins.remove(bulletin);
+        }
     }
 
     @Override
