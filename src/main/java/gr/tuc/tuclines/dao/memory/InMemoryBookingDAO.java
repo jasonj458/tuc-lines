@@ -13,23 +13,42 @@ final class InMemoryBookingDAO extends InMemoryDAO<Booking> implements BookingDA
             return;
         }
         super.delete(bookingCode);
-        detach(booking);
+        if (!containsInstance(booking)) {
+            detach(booking);
+        }
     }
 
     @Override
     public synchronized void save(String bookingCode, Booking booking) {
         Booking existing = findById(bookingCode).orElse(null);
         super.save(bookingCode, booking);
-        if (existing != null && existing != booking) {
+        if (existing != null && existing != booking && !containsInstance(existing)) {
             detach(existing);
         }
     }
 
+    private boolean containsInstance(Booking booking) {
+        for (Booking stored : findAll()) {
+            if (stored == booking) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static void detach(Booking booking) {
-        if (booking.getCustomer() != null) {
-            booking.getCustomer().removeBooking(booking);
-        } else if (booking.getAgency() != null) {
-            booking.getAgency().removeBooking(booking);
+        synchronized (gr.tuc.tuclines.model.users.UserAssociations.LOCK) {
+            gr.tuc.tuclines.model.users.Customer customer = booking.getCustomer();
+            if (customer != null) {
+                customer.detachBooking(booking);
+                booking.assignCustomer(null);
+                return;
+            }
+            gr.tuc.tuclines.model.users.Agency agency = booking.getAgency();
+            if (agency != null) {
+                agency.detachBooking(booking);
+                booking.assignAgency(null);
+            }
         }
     }
 }

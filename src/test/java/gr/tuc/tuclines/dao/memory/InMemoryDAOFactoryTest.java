@@ -187,6 +187,22 @@ class InMemoryDAOFactoryTest {
     }
 
     @Test
+    void deletingOneKeyDoesNotDetachBookingStillStoredUnderAnotherKey() {
+        Customer customer = new Customer("u1", null, null, null, null, null, null);
+        Booking booking = BookingFixtures.booking("B1");
+        customer.addBooking(booking);
+        factory.getBookingDAO().save("B1", booking);
+        factory.getBookingDAO().save("ALIAS", booking);
+
+        factory.getBookingDAO().delete("ALIAS");
+
+        assertSame(booking, factory.getBookingDAO().findById("B1").orElseThrow());
+        assertEquals(1, customer.getBookings().size());
+        assertSame(booking, customer.getBookings().get(0));
+        assertSame(customer, booking.getCustomer());
+    }
+
+    @Test
     void shipDaoRejectsShipWithoutRequiredCapacities() {
         Ship ship = NetworkFixtures.bareShip("S1");
 
