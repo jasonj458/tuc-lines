@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.AfterEach;
@@ -28,10 +29,10 @@ class SystemClockTest {
 
     @Test
     void realTimeByDefault() {
-        LocalDateTime before = LocalDateTime.now();
-        LocalDateTime now = clock.now();
         assertFalse(clock.isSimulated());
-        assertFalse(now.isBefore(before));
+        // Το πραγματικό «τώρα» απέχει λίγα δευτερόλεπτα το πολύ από την ώρα του υπολογιστή (ανοχή και προς τις δύο κατευθύνσεις).
+        long secondsApart = Math.abs(Duration.between(clock.now(), LocalDateTime.now()).getSeconds());
+        assertTrue(secondsApart < 5);
     }
 
     @Test
@@ -43,6 +44,14 @@ class SystemClockTest {
 
         clock.advanceHours(3);
         assertEquals(start.plusHours(3), clock.now());
+    }
+
+    @Test
+    void asClockFollowsSimulatedTime() {
+        LocalDateTime start = LocalDateTime.of(2026, 12, 23, 8, 0);
+        clock.setTime(start);
+        clock.advanceHours(2);
+        assertEquals(start.plusHours(2), LocalDateTime.now(clock.asClock()));
     }
 
     @Test

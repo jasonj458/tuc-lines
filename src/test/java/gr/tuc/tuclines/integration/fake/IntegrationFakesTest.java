@@ -23,6 +23,7 @@ import gr.tuc.tuclines.interfaces.SalesEventsReport;
 import gr.tuc.tuclines.interfaces.SalesItem;
 import gr.tuc.tuclines.interfaces.SeatAssignment;
 import gr.tuc.tuclines.model.operations.WeatherBulletin;
+import gr.tuc.tuclines.model.operations.WeatherBulletinKind;
 
 /**
  * Έλεγχοι των fake υλοποιήσεων του integration, χωρίς δίκτυο και χωρίς server.
@@ -156,8 +157,8 @@ class IntegrationFakesTest {
 
     @Test
     void weatherExcludesStartAndIncludesEnd() throws IntegrationException {
-        var old = new WeatherBulletin();
-        var current = new WeatherBulletin();
+        var old = FakeWeatherService.sample("OLD", WeatherBulletinKind.SAILING_BAN, null);
+        var current = FakeWeatherService.sample("NEW", WeatherBulletinKind.SAILING_BAN, null);
         var service = new FakeWeatherService(List.of(old, current), b -> b == old ? FROM : TO);
         assertEquals(List.of(current), service.fetchBulletins(FROM, TO));
         assertTrue(service.fetchBulletins(TO, TO.plusHours(1)).isEmpty());

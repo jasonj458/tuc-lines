@@ -1,9 +1,10 @@
 package gr.tuc.tuclines.interfaces;
 
+import gr.tuc.tuclines.util.Require;
+
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * Αποτέλεσμα επεξεργασίας ενός αιτήματος πρακτορείου, όπως το δέχεται το
@@ -35,11 +36,8 @@ public record AgencyRequestResult(
     }
 
     public AgencyRequestResult {
-        Objects.requireNonNull(requestId, "requestId");
-        if (requestId.isBlank()) {
-            throw new IllegalArgumentException("requestId must not be blank");
-        }
-        Objects.requireNonNull(status, "status");
+        Require.text(requestId, "requestId");
+        Require.present(status, "status");
         if (status == Status.REJECTED && (reason == null || reason.isBlank())) {
             throw new IllegalArgumentException("Το reason είναι υποχρεωτικό όταν status = REJECTED");
         }
