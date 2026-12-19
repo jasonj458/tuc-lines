@@ -41,6 +41,18 @@ class DiscountPolicyTest {
     }
 
     @Test
+    void policyFollowsTheDiscountTypeNotTheFilledFields() {
+        // ποσοστιαίος κανόνας που έχει και fixedAmount: ισχύει το ποσοστό
+        DiscountRule both = new DiscountRule("R3", DiscountType.CATEGORY, bd("20"), bd("5"));
+        assertTrue(DiscountPolicy.of(both) instanceof PercentageDiscount);
+    }
+
+    @Test
+    void percentageNeverExceedsTheFare() {
+        assertEquals(bd("0.005"), new PercentageDiscount(bd("100")).discountFor(bd("0.005")));   // 0,01 μετά τη στρογγυλοποίηση, περιορισμένο στον ναύλο
+    }
+
+    @Test
     void invalidValuesAreRejected() {
         assertThrows(IllegalArgumentException.class, () -> new PercentageDiscount(bd("101")));
         assertThrows(IllegalArgumentException.class, () -> new FixedAmountDiscount(bd("-1")));

@@ -13,7 +13,9 @@ import java.time.LocalDateTime;
  * - καθυστέρηση του δρομολογίου ≥ 90 λεπτά: 100% του ναύλου,
  * - αλλιώς, με βάση την αρχική ώρα αναχώρησης:
  *   περισσότερο από 7 ημέρες πριν: 90%, από 7 ημέρες έως 24 ώρες: 50%, λιγότερο από 24 ώρες: 0%.
- * Οι λιμενικοί φόροι επιστρέφονται πάντα 100%. Το τέλος υπηρεσίας δεν επιστρέφεται.
+ * Οι λιμενικοί φόροι επιστρέφονται πάντα 100%. Το τέλος υπηρεσίας δεν επιστρέφεται
+ * (ούτε σε καθυστέρηση, όπως στο Booking.puml: «τέλος 1,50 € όχι»). Πλήρη επιστροφή,
+ * και του τέλους, δίνει η FullRefundPolicy για ακύρωση δρομολογίου.
  */
 public class StandardRefundPolicy implements RefundPolicy {
 
@@ -25,7 +27,8 @@ public class StandardRefundPolicy implements RefundPolicy {
     public BigDecimal refund(Ticket ticket, Trip trip, LocalDateTime now) {
         BigDecimal paidFare = ticket.getFare().subtract(ticket.getDiscountAmount());
         BigDecimal fareRefund = paidFare.multiply(fareRate(trip, now)).setScale(2, RoundingMode.HALF_UP);
-        return fareRefund.add(ticket.getPortFee());
+        // Το σύνολο δεν ξεπερνά ποτέ την τελική τιμή του εισιτηρίου.
+        return fareRefund.add(ticket.getPortFee()).min(ticket.getFinalPrice());
     }
 
     /** Το ποσοστό του ναύλου που επιστρέφεται, από 0 έως 1. */

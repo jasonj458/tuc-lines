@@ -20,6 +20,7 @@ public class PercentageDiscount implements DiscountPolicy {
     @Override
     public BigDecimal discountFor(BigDecimal fare) {
         // Στρογγυλοποίηση στα λεπτά του ευρώ (2 δεκαδικά).
-        return fare.multiply(percentage).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+        BigDecimal discount = fare.multiply(percentage).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+        return discount.min(fare);      // η στρογγυλοποίηση δεν ξεπερνά ποτέ τον ναύλο
     }
 }
