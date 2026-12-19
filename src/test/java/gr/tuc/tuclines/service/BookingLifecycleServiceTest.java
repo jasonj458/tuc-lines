@@ -1,7 +1,9 @@
 package gr.tuc.tuclines.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.util.Collections;
@@ -390,5 +392,210 @@ class BookingLifecycleServiceTest {
 
         service.cancelBooking(pending.bookingCode(), List.of());     // νέα προσπάθεια, χωρίς κλείδωμα
         assertEquals(BookingStatus.CANCELLED, stored(pending.bookingCode()).getStatus());
+    }
+
+    @Test
+    void emptyTransactionIdOnSucceededReceiptLocksBookingUntilReconciled() throws BookingException {
+        assertInvalidReceiptIdLocksBooking("");
+    }
+
+    @Test
+    void whitespaceTransactionIdOnSucceededReceiptLocksBookingUntilReconciled() throws BookingException {
+        assertInvalidReceiptIdLocksBooking("   ");
+    }
+
+    private void assertInvalidReceiptIdLocksBooking(String invalidId) throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        payments.nextChargeTransactionId = invalidId;
+
+        BookingException failure = assertThrows(BookingException.class, () -> pay(pending));
+        assertEquals(Reason.PAYMENT_UNRESOLVED, failure.reason());
+        assertEquals(BookingStatus.PENDING, stored(pending.bookingCode()).getStatus());
+        assertTrue(stored(pending.bookingCode()).getPayments().isEmpty());
+        assertEquals(2, freeDeck());
+
+        // Δεύτερη προσπάθεια παραμένει μπλοκαρισμένη χωρίς νέα χρέωση.
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class, () -> pay(pending)).reason());
+        assertEquals(1, payments.charges);
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        BookingConfirmation confirmation = pay(pending);
+        assertEquals(BookingStatus.CONFIRMED, confirmation.status());
+        assertEquals(List.of(pending.bookingCode() + "-1"), confirmation.ticketNumbers());
+        assertEquals(2, payments.charges);
+    }
+
+    @Test
+    void pendingChargeReceiptLocksBookingUntilReconciled() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        payments.nextCharge = TransactionStatus.PENDING;
+
+        BookingException failure = assertThrows(BookingException.class, () -> pay(pending));
+        assertEquals(Reason.PAYMENT_UNRESOLVED, failure.reason());
+        assertEquals(BookingStatus.PENDING, stored(pending.bookingCode()).getStatus());
+        assertTrue(stored(pending.bookingCode()).getPayments().isEmpty());
+        assertEquals(0, payments.charges);
+
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class, () -> pay(pending)).reason());
+        assertEquals(0, payments.charges);
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        assertEquals(BookingStatus.CONFIRMED, pay(pending).status());
+        assertEquals(1, payments.charges);
+    }
+
+    @Test
+    void receiptPaidOneNanoBeforeHoldCreationLocksBookingUntilReconciled() throws BookingException {
+        assertReceiptBeforeHoldLocksBooking(ServiceFixtures.NOW.minusNanos(1));
+    }
+
+    @Test
+    void receiptPaidOneDayBeforeHoldCreationLocksBookingUntilReconciled() throws BookingException {
+        assertReceiptBeforeHoldLocksBooking(ServiceFixtures.NOW.minusDays(1));
+    }
+
+    private void assertReceiptBeforeHoldLocksBooking(java.time.LocalDateTime invalidPaidAt) throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        payments.nextChargePaidAt = invalidPaidAt;
+
+        BookingException failure = assertThrows(BookingException.class, () -> pay(pending));
+        assertEquals(Reason.PAYMENT_UNRESOLVED, failure.reason());
+        assertEquals(BookingStatus.PENDING, stored(pending.bookingCode()).getStatus());
+        assertTrue(stored(pending.bookingCode()).getPayments().isEmpty());
+        assertEquals(2, freeDeck());
+
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class, () -> pay(pending)).reason());
+        assertEquals(1, payments.charges);
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        assertEquals(BookingStatus.CONFIRMED, pay(pending).status());
+    }
+
+    @Test
+    void receiptPaidAfterHoldExpiryLocksBookingUntilReconciled() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        payments.nextChargePaidAt = pending.hold().expiresAt().plusNanos(1);
+
+        BookingException failure = assertThrows(BookingException.class, () -> pay(pending));
+        assertEquals(Reason.PAYMENT_UNRESOLVED, failure.reason());
+        assertEquals(BookingStatus.PENDING, stored(pending.bookingCode()).getStatus());
+        assertTrue(stored(pending.bookingCode()).getPayments().isEmpty());
+        assertEquals(2, freeDeck());
+
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class, () -> pay(pending)).reason());
+        assertEquals(1, payments.charges);
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        assertEquals(BookingStatus.CONFIRMED, pay(pending).status());
+    }
+
+    @Test
+    void receiptAtExactHoldBoundariesIssuesTickets() throws BookingException {
+        PendingBooking atCreation = book(deck("Μαρία"));
+        payments.nextChargeTransactionId = "TXN-START";
+        payments.nextChargePaidAt = atCreation.hold().createdAt();
+        assertEquals(BookingStatus.CONFIRMED, pay(atCreation).status());
+        var firstPayment = stored(atCreation.bookingCode()).getPayments().get(0);
+        assertEquals("TXN-START", firstPayment.getTransactionId());
+        assertEquals(atCreation.hold().createdAt(), firstPayment.getTimestamp());
+
+        PendingBooking atExpiry = book(deck("Νίκος"));
+        SystemClock.getInstance().setTime(atExpiry.hold().expiresAt());
+        payments.nextChargeTransactionId = "TXN-END";
+        payments.nextChargePaidAt = atExpiry.hold().expiresAt();
+        assertEquals(BookingStatus.CONFIRMED, pay(atExpiry).status());
+        var secondPayment = stored(atExpiry.bookingCode()).getPayments().get(0);
+        assertEquals("TXN-END", secondPayment.getTransactionId());
+        assertEquals(atExpiry.hold().expiresAt(), secondPayment.getTimestamp());
+    }
+
+    @Test
+    void failedReceiptWithBlankTransactionIdStillAllowsRetry() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        payments.nextCharge = TransactionStatus.FAILED;
+        payments.nextChargeTransactionId = "";
+
+        BookingException failure = assertThrows(BookingException.class, () -> pay(pending));
+        assertEquals(Reason.PAYMENT_FAILED, failure.reason());
+        Booking booking = stored(pending.bookingCode());
+        assertEquals(BookingStatus.PENDING, booking.getStatus());
+        assertEquals(1, booking.getPayments().size());
+        assertTrue(booking.getPayments().get(0).getTransactionId().startsWith("FAILED-"));
+
+        assertEquals(BookingStatus.CONFIRMED, pay(pending).status());
+        assertEquals(1, payments.charges);
+    }
+
+    @Test
+    void blankTransactionIdOnUpgradeChargeLocksBookingUntilReconciled() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+
+        PriceDifference upgrade = service.quoteCategoryChange(pending.bookingCode(), "BK1-1", SeatCategory.NUMBERED_SEAT);
+        payments.nextChargeTransactionId = "   ";
+        BookingException upgradeFailure = assertThrows(BookingException.class, () -> service.changeCategory(upgrade));
+        assertEquals(Reason.PAYMENT_UNRESOLVED, upgradeFailure.reason());
+        assertEquals(SeatCategory.DECK, ((PassengerTicket) stored(pending.bookingCode()).getTickets().get(0)).getSeatCategory());
+        assertEquals(2, freeDeck());
+
+        // Παραμένει κλειδωμένη χωρίς νέα χρέωση.
+        assertEquals(Reason.PAYMENT_UNRESOLVED,
+                assertThrows(BookingException.class, () -> service.changeCategory(upgrade)).reason());
+        assertEquals(2, payments.charges);
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        service.changeCategory(upgrade);
+        assertEquals(SeatCategory.NUMBERED_SEAT,
+                ((PassengerTicket) stored(pending.bookingCode()).getTickets().get(0)).getSeatCategory());
+    }
+
+    @Test
+    void upgradeReceiptPaidBeforeBookingCreationLocksBookingUntilReconciled() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+
+        PriceDifference upgrade = service.quoteCategoryChange(pending.bookingCode(), "BK1-1", SeatCategory.NUMBERED_SEAT);
+        payments.nextChargePaidAt = stored(pending.bookingCode()).getCreatedAt().minusNanos(1);
+        assertEquals(Reason.PAYMENT_UNRESOLVED,
+                assertThrows(BookingException.class, () -> service.changeCategory(upgrade)).reason());
+        assertEquals(SeatCategory.DECK, ((PassengerTicket) stored(pending.bookingCode()).getTickets().get(0)).getSeatCategory());
+        assertEquals(Reason.PAYMENT_UNRESOLVED,
+                assertThrows(BookingException.class, () -> service.changeCategory(upgrade)).reason());
+        assertEquals(2, payments.charges);
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        service.changeCategory(upgrade);
+        assertEquals(SeatCategory.NUMBERED_SEAT,
+                ((PassengerTicket) stored(pending.bookingCode()).getTickets().get(0)).getSeatCategory());
+    }
+
+    @Test
+    void blankTransactionIdOnRefundLocksBookingUntilReconciled() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+
+        payments.nextRefundTransactionId = "";
+        BookingException refundFailure = assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of()));
+        assertEquals(Reason.PAYMENT_UNRESOLVED, refundFailure.reason());
+        assertEquals(BookingStatus.CONFIRMED, stored(pending.bookingCode()).getStatus());
+        assertEquals(2, freeDeck());
+
+        // Παραμένει κλειδωμένη χωρίς νέα επιστροφή.
+        assertEquals(Reason.PAYMENT_UNRESOLVED,
+                assertThrows(BookingException.class, () -> service.cancelBooking(pending.bookingCode(), List.of())).reason());
+        assertEquals(1, payments.refunds);
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        service.cancelBooking(pending.bookingCode(), List.of());
+        assertEquals(BookingStatus.CANCELLED, stored(pending.bookingCode()).getStatus());
+        assertEquals(3, freeDeck());
     }
 }

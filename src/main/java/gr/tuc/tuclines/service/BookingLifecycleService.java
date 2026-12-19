@@ -78,12 +78,14 @@ public class BookingLifecycleService implements BookingService {
 
     /** Ό,τι χρειάζεται η υπηρεσία για μια κράτηση και δεν το κρατά η {@link Booking}. */
     private static final class Tracking {
-        final String holdId;                // η δέσμευση θέσεων στο απόθεμα
-        final BookingRequest request;       // το αρχικό αίτημα, για νέα τιμολόγηση σε αλλαγή κατηγορίας
-        PaymentMethodType method;           // ο τρόπος πληρωμής, για χρέωση διαφοράς
+        final Hold hold;                     // η δέσμευση θέσεων στο απόθεμα (id, createdAt, expiresAt)
+        final LocalDateTime priceValidUntil; // λήξη κλειδώματος τιμής (BR-22)
+        final BookingRequest request;        // το αρχικό αίτημα, για νέα τιμολόγηση σε αλλαγή κατηγορίας
+        PaymentMethodType method;            // ο τρόπος πληρωής, για χρέωση διαφοράς
 
-        Tracking(String holdId, BookingRequest request) {
-            this.holdId = holdId;
+        Tracking(Hold hold, LocalDateTime priceValidUntil, BookingRequest request) {
+            this.hold = hold;
+            this.priceValidUntil = priceValidUntil;
             this.request = request;
         }
     }
@@ -156,7 +158,7 @@ public class BookingLifecycleService implements BookingService {
         booking.recalculateTotal();
 
         bookings.save(code, booking);
-        tracking.put(code, new Tracking(hold.holdId(), request));
+        tracking.put(code, new Tracking(hold, quote.validUntil(), request));
         return new PendingBooking(code, request.customerUsername(), hold, quote);
     }
 
@@ -184,8 +186,8 @@ public class BookingLifecycleService implements BookingService {
         try {
             // Οι θέσεις οριστικοποιούνται μόνο αν πετύχει η χρέωση. Αν αποτύχει, η κράτηση
             // μένει PENDING με τις θέσεις της και ο πελάτης ξαναδοκιμάζει (UC-10).
-            inventory.settle(info.holdId, Optional.of(inventoryOf(booking)), () -> {
-                Payment charge = charge(booking, payment);
+            inventory.settle(info.hold.holdId(), Optional.of(inventoryOf(booking)), () -> {
+                Payment charge = charge(booking, payment, info);
                 if (!booking.confirmPayment(charge)) {
                     refund(booking, charge.getAmount(), "Αντιλογισμός πληρωμής ληγμένης κράτησης"); // BR-21
                     throw expired();
@@ -262,7 +264,7 @@ public class BookingLifecycleService implements BookingService {
                 };
                 Tracking tracked = tracking.get(code);
                 if (tracked != null) {
-                    inventory.settle(tracked.holdId, Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
+                    inventory.settle(tracked.hold.holdId(), Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
                 } else {
                     refundAll.run();            // χωρίς δέσμευση στο απόθεμα: μόνο η επιστροφή
                 }
@@ -314,7 +316,7 @@ public class BookingLifecycleService implements BookingService {
         List<Ticket> remaining = active(booking);
         remaining.removeAll(toCancel);
         BigDecimal refundAmount = refund;
-        inventory.settle(tracking.get(bookingCode).holdId, inventoryOf(remaining), () -> {
+        inventory.settle(tracking.get(bookingCode).hold.holdId(), inventoryOf(remaining), () -> {
             if (refundAmount.signum() > 0) {
                 refund(booking, refundAmount, "Ακύρωση εισιτηρίων");
             }
@@ -381,9 +383,9 @@ public class BookingLifecycleService implements BookingService {
         }
         InventoryRequest after = new InventoryRequest(seats, vehiclesOf(active(booking)));
         Tracking info = tracking.get(code);
-        inventory.settle(info.holdId, Optional.of(after), () -> {
+        inventory.settle(info.hold.holdId(), Optional.of(after), () -> {
             if (due.signum() > 0) {
-                booking.addPayment(charge(booking, new PaymentRequest(code, due, info.method)));
+                booking.addPayment(charge(booking, new PaymentRequest(code, due, info.method), null));
             } else if (due.signum() < 0) {
                 refund(booking, due.negate(), "Αλλαγή κατηγορίας θέσης");
             }
@@ -425,7 +427,7 @@ public class BookingLifecycleService implements BookingService {
      * Χρεώνει και επιστρέφει την επιτυχημένη {@link Payment}. Η απορριφθείσα πληρωμή καταγράφεται
      * στην κράτηση και πετά PAYMENT_FAILED. Άγνωστη έκβαση κλειδώνει την κράτηση (PAYMENT_UNRESOLVED).
      */
-    private Payment charge(Booking booking, PaymentRequest request) throws BookingException {
+    private Payment charge(Booking booking, PaymentRequest request, Tracking initialHold) throws BookingException {
         UUID attempt = UUID.randomUUID();
         PaymentReceipt receipt;
         try {
@@ -444,16 +446,29 @@ public class BookingLifecycleService implements BookingService {
             throw markUnresolved(booking, attempt, null);       // απόδειξη για άλλη συναλλαγή
         }
         if (receipt.status() == TransactionStatus.FAILED) {
-            recordFailed(booking, receipt.transactionId(), request.amount());
+            String transactionId = receipt.transactionId().isBlank() ? "FAILED-" + attempt : receipt.transactionId();
+            recordFailed(booking, transactionId, request.amount());
             throw new BookingException("Η πληρωμή απορρίφθηκε.", Reason.PAYMENT_FAILED);
         }
-        if (receipt.status() != TransactionStatus.SUCCEEDED) {
+        if (receipt.status() != TransactionStatus.SUCCEEDED
+                || receipt.transactionId().isBlank()
+                || !isValidPaymentTimestamp(booking, initialHold, receipt.paidAt())) {
             throw markUnresolved(booking, attempt, null);
         }
         Payment payment = new Payment(receipt.transactionId(), TransactionType.CHARGE, receipt.amount(),
                 receipt.paidAt());
         payment.setStatus(TransactionStatus.SUCCEEDED);
         return payment;
+    }
+
+    private static boolean isValidPaymentTimestamp(Booking booking, Tracking initialHold, LocalDateTime paidAt) {
+        if (initialHold != null) {
+            return !paidAt.isBefore(initialHold.hold.createdAt())
+                    && !paidAt.isAfter(initialHold.hold.expiresAt())
+                    && !paidAt.isAfter(initialHold.priceValidUntil)
+                    && !paidAt.isAfter(booking.getExpiresAt());
+        }
+        return !paidAt.isBefore(booking.getCreatedAt());
     }
 
     /** Επιστρέφει χρήματα και καταγράφει την επιστροφή στην κράτηση. */
@@ -477,7 +492,7 @@ public class BookingLifecycleService implements BookingService {
         if (receipt.status() == TransactionStatus.FAILED) {
             throw new BookingException("Η επιστροφή απορρίφθηκε.", Reason.PAYMENT_FAILED);
         }
-        if (receipt.status() != TransactionStatus.SUCCEEDED) {
+        if (receipt.status() != TransactionStatus.SUCCEEDED || receipt.transactionId().isBlank()) {
             throw markUnresolved(booking, attempt, null);
         }
         Payment payment = new Payment(receipt.transactionId(), TransactionType.REFUND, receipt.amount(),
@@ -523,7 +538,7 @@ public class BookingLifecycleService implements BookingService {
     /** Ελευθερώνει τις θέσεις μιας κράτησης που δεν πληρώθηκε. */
     private void releaseSeats(Booking booking) throws BookingException {
         try {
-            inventory.release(tracking.get(booking.getBookingCode()).holdId);
+            inventory.release(tracking.get(booking.getBookingCode()).hold.holdId());
         } catch (BookingException alreadyGone) {
             if (alreadyGone.reason() != Reason.HOLD_NOT_FOUND) {    // το απόθεμα την είχε ήδη λήξει
                 throw alreadyGone;

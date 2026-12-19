@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.service;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +28,11 @@ final class ScriptedPaymentService implements PaymentService {
     /** Αν true, ο πάροχος αρνείται οριστικά την επόμενη επιστροφή. */
     boolean rejectNextRefund;
 
+    /** Προαιρετικές τιμές μίας χρήσης για δοκιμές άκυρων ή οριακών αποδείξεων. */
+    String nextChargeTransactionId;
+    LocalDateTime nextChargePaidAt;
+    String nextRefundTransactionId;
+
     int charges;
     int refunds;
     BigDecimal lastCharge;      // ποσό της τελευταίας επιτυχημένης χρέωσης
@@ -46,19 +52,26 @@ final class ScriptedPaymentService implements PaymentService {
             charges++;
             lastCharge = request.amount();
         }
-        return new PaymentReceipt("TXN-" + attemptId, request.bookingCode(), request.amount(), request.method(),
-                status, SystemClock.getInstance().now());
+        String transactionId = nextChargeTransactionId != null ? nextChargeTransactionId : "TXN-" + attemptId;
+        nextChargeTransactionId = null;
+        LocalDateTime paidAt = nextChargePaidAt != null ? nextChargePaidAt : SystemClock.getInstance().now();
+        nextChargePaidAt = null;
+        return new PaymentReceipt(transactionId, request.bookingCode(), request.amount(), request.method(),
+                status, paidAt);
     }
 
     @Override
     public RefundReceipt refund(RefundRequest request, UUID attemptId) throws BookingException {
+        attempts.add(attemptId);
         if (rejectNextRefund) {
             rejectNextRefund = false;
             throw new BookingException("άρνηση", BookingException.Reason.PAYMENT_FAILED);
         }
         refunds++;
         lastRefund = request.amount();
-        return new RefundReceipt("RFD-" + attemptId, request.bookingCode(), request.amount(),
+        String transactionId = nextRefundTransactionId != null ? nextRefundTransactionId : "RFD-" + attemptId;
+        nextRefundTransactionId = null;
+        return new RefundReceipt(transactionId, request.bookingCode(), request.amount(),
                 TransactionStatus.SUCCEEDED, SystemClock.getInstance().now());
     }
 
