@@ -7,6 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.operations.Notification;
+import gr.tuc.tuclines.model.operations.NotificationStatus;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -42,12 +46,16 @@ class TripCopyTest {
         template.reschedule(template.getDepartureDateTime().plusHours(2), template.getArrivalDateTime().plusHours(2));
         template.setStatus(TripStatus.CANCELLED);
         template.setCancellationReason("storm");
+        template.setActualDepartureTime(LocalDateTime.of(2027, 7, 5, 23, 0));      // το πρότυπο έχει πραγματικές ώρες και ειδοποίηση
+        template.setActualArrivalTime(LocalDateTime.of(2027, 7, 6, 8, 0));
+        template.addNotification(new Notification("N1", ChannelType.EMAIL, "delay", NotificationStatus.SENT));
 
         Trip copy = template.copyFor(LocalDate.of(2027, 7, 6));
 
         assertEquals(TripStatus.SCHEDULED, copy.getStatus());
         assertNull(copy.getCancellationReason());
         assertNull(copy.getActualDepartureTime());
+        assertNull(copy.getActualArrivalTime());
         assertEquals(LocalDateTime.of(2027, 7, 6, 21, 0), copy.getDepartureDateTime());   // η αρχική ώρα, όχι η καθυστερημένη
         assertTrue(copy.getNotifications().isEmpty());
     }
