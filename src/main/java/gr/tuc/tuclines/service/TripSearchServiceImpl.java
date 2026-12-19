@@ -40,6 +40,9 @@ public class TripSearchServiceImpl implements TripSearchService {
                 .filter(route -> route.getDeparturePort().getPortCode().equals(originPort)
                         && route.getArrivalPort().getPortCode().equals(destinationPort))
                 .flatMap(route -> trips.findByRouteAndDate(route.getRouteCode(), departureDate).stream())
+                // Το ίδιο το δρομολόγιο πρέπει να ανήκει σε γραμμή με αυτά τα λιμάνια.
+                .filter(trip -> trip.getRoute().getDeparturePort().getPortCode().equals(originPort)
+                        && trip.getRoute().getArrivalPort().getPortCode().equals(destinationPort))
                 .filter(trip -> trip.getStatus() != TripStatus.CANCELLED)
                 .sorted(Comparator.comparing(Trip::getDepartureDateTime))
                 .map(Trip::getTripCode)

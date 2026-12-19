@@ -88,6 +88,18 @@ class SearchAndQueryServicesTest {
     }
 
     @Test
+    void anotherBookingWithTheSameCodeIsNotMine() throws Exception {
+        PendingBooking mine = bookFor("maria");
+        gr.tuc.tuclines.model.booking.Booking impostor = new gr.tuc.tuclines.model.booking.Booking(
+                mine.bookingCode(), daos.getTripDAO().findById("T1").orElseThrow(), ServiceFixtures.NOW,
+                ServiceFixtures.NOW.plusMinutes(5));
+        daos.getBookingDAO().save(mine.bookingCode(), impostor);     // ίδιος κωδικός, άλλο αντικείμενο
+
+        loggedIn = "maria";
+        assertTrue(query.myTickets(mine.bookingCode()).isEmpty());
+    }
+
+    @Test
     void noSessionOrUnknownUserSeesNothing() throws Exception {
         PendingBooking mine = bookFor("maria");
         loggedIn = null;

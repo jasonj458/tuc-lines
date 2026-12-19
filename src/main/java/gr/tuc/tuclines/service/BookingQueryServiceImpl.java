@@ -49,7 +49,8 @@ public class BookingQueryServiceImpl implements BookingQueryService {
             return List.of();
         }
         return bookings.findById(bookingCode)
-                .filter(booking -> myBookings().contains(booking))
+                // Ταυτότητα αντικειμένου (==), όχι equals: το equals της Booking συγκρίνει μόνο κωδικούς.
+                .filter(booking -> myBookings().stream().anyMatch(mine -> mine == booking))
                 .map(Booking::getTickets)
                 .orElse(List.of());
     }
