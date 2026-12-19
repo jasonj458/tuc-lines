@@ -78,7 +78,12 @@ final class ServiceFixtures {
     }
 
     static PassengerRequest passenger(String name, PassengerCategory category, SeatCategory seat) {
-        LocalDate born = category == PassengerCategory.CHILD ? LocalDate.of(2019, 1, 1) : LocalDate.of(1990, 1, 1);
+        LocalDate born = LocalDate.of(1990, 1, 1);
+        if (category == PassengerCategory.CHILD) {
+            born = LocalDate.of(2019, 1, 1);        // 8 ετών
+        } else if (category == PassengerCategory.INFANT) {
+            born = LocalDate.of(2025, 1, 1);        // 2 ετών
+        }
         return new PassengerRequest(name, born, category, seat, null, null);
     }
 }

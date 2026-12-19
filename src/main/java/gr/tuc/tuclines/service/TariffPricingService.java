@@ -3,6 +3,7 @@ package gr.tuc.tuclines.service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.Period;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -70,7 +71,12 @@ public class TariffPricingService implements PricingService {
         Trip trip = trips.findById(request.tripCode())
                 .orElseThrow(() -> invalid("Άγνωστο δρομολόγιο " + request.tripCode() + "."));
         Route route = trip.getRoute();
-        Season season = seasonOf(request.departureDate());
+        if (!route.getRouteCode().equals(request.routeCode())) {
+            throw invalid("Το δρομολόγιο " + trip.getTripCode() + " δεν ανήκει στη γραμμή " + request.routeCode() + ".");
+        }
+        // Η εποχή κρίνεται από την προγραμματισμένη αναχώρηση του δρομολογίου, όχι από το αίτημα.
+        LocalDate departureDate = trip.getOriginalDepartureDateTime().toLocalDate();
+        Season season = seasonOf(departureDate);
         BigDecimal portFee = money(route.getDeparturePort().getPortFee());
         DiscountRule promo = findPromo(request.promoCode());
 
@@ -78,6 +84,7 @@ public class TariffPricingService implements PricingService {
         List<BigDecimal> fares = new ArrayList<>();
         List<BigDecimal> discounts = new ArrayList<>();
         for (PassengerRequest passenger : request.passengers()) {
+            requireAgeFitsCategory(passenger, departureDate);
             RouteTariff tariff = tariff(route, TariffCategoryType.SEAT, passenger.seatCategory().name(), season);
             BigDecimal fare = money(tariff.getBasePrice());
             fares.add(fare);
@@ -145,6 +152,21 @@ public class TariffPricingService implements PricingService {
         return categoryOff.max(promoPolicy.discountFor(fare));
     }
 
+    /**
+     * BR-14: βρέφος έως 4 ετών, παιδί 5–11, με βάση την ηλικία την ημέρα αναχώρησης.
+     * Τα δικαιολογητικά των υπόλοιπων κατηγοριών ελέγχονται στο λιμάνι.
+     */
+    private static void requireAgeFitsCategory(PassengerRequest passenger, LocalDate departureDate)
+            throws BookingException {
+        int age = Period.between(passenger.dateOfBirth(), departureDate).getYears();
+        boolean wrongInfant = passenger.category() == PassengerCategory.INFANT && age > 4;
+        boolean wrongChild = passenger.category() == PassengerCategory.CHILD && (age < 5 || age > 11);
+        if (wrongInfant || wrongChild) {
+            throw new BookingException("Η ηλικία του " + passenger.fullName() + " δεν ταιριάζει στην κατηγορία "
+                    + passenger.category() + ".", BookingException.Reason.INVALID_DISCOUNT);
+        }
+    }
+
     /** Η πολιτική έκπτωσης (Strategy) για την κατηγορία του επιβάτη (BR-13 έως BR-16). */
     private DiscountPolicy categoryPolicy(PassengerRequest passenger, RouteTariff tariff) {
         switch (passenger.category()) {
@@ -159,6 +181,7 @@ public class TariffPricingService implements PricingService {
                         || passenger.seatCategory() == SeatCategory.NUMBERED_SEAT;
                 return new PercentageDiscount(new BigDecimal(simpleSeat ? "25" : "0"));   // BR-13
             case ISLAND_RESIDENT:
+                // Το residentDiscountPct είναι ποσοστιαίες μονάδες, όπως στο PercentageDiscount: 30 = 30%.
                 BigDecimal pct = tariff.getResidentDiscountPct();
                 return new PercentageDiscount(pct != null ? pct : DEFAULT_RESIDENT_PCT);  // BR-16
             default:
@@ -196,6 +219,9 @@ public class TariffPricingService implements PricingService {
         for (RouteTariff tariff : route.getRouteTariffs()) {
             if (tariff.getCategoryType() == type && tariff.getCategoryName().equals(categoryName)
                     && tariff.getSeason() == season) {
+                if (tariff.getBasePrice().signum() < 0) {
+                    throw invalid("Αρνητική τιμή στο τιμολόγιο " + categoryName + ".");
+                }
                 return tariff;
             }
         }

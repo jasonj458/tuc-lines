@@ -137,4 +137,20 @@ class TariffPricingServiceTest {
                 List.of(ServiceFixtures.adult("Α", SeatCategory.NUMBERED_SEAT)), List.of(), null));
         assertEquals(euros("53.50"), price);
     }
+
+    @Test
+    void requestMustMatchTheRouteOfTheTrip() {
+        BookingException e = assertThrows(BookingException.class, () -> pricing.quote(new PricingRequest("T1",
+                "R9", ServiceFixtures.DEPARTURE.toLocalDate(),
+                List.of(ServiceFixtures.adult("Α", SeatCategory.DECK)), List.of(), null)));
+        assertEquals(BookingException.Reason.INVALID_REQUEST, e.reason());
+    }
+
+    @Test
+    void ageMustFitInfantAndChild() {
+        PassengerRequest adultAsInfant = new PassengerRequest("Α", LocalDate.of(1990, 1, 1),
+                PassengerCategory.INFANT, SeatCategory.DECK, null, null);
+        BookingException e = assertThrows(BookingException.class, () -> quote(adultAsInfant));
+        assertEquals(BookingException.Reason.INVALID_DISCOUNT, e.reason());
+    }
 }

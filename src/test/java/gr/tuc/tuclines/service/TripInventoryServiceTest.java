@@ -122,4 +122,15 @@ class TripInventoryServiceTest {
                 () -> inventory.hold("T1", deck(1), LocalDateTime.MAX));
         assertEquals(BookingException.Reason.SALES_CLOSED, e.reason());
     }
+
+    @Test
+    void holdCannotBeIssuedAfterTheTripIsCancelled() throws BookingException {
+        Hold hold = inventory.hold("T1", deck(1), LocalDateTime.MAX);
+        daos.getTripDAO().findById("T1").orElseThrow().setStatus(TripStatus.CANCELLED);
+        boolean[] charged = {false};
+        BookingException e = assertThrows(BookingException.class,
+                () -> inventory.settle(hold.holdId(), Optional.of(deck(1)), () -> charged[0] = true));
+        assertEquals(BookingException.Reason.SALES_CLOSED, e.reason());
+        assertFalse(charged[0]);                    // καμία χρέωση
+    }
 }

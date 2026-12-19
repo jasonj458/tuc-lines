@@ -119,8 +119,13 @@ public class TripInventoryService implements InventoryService {
             allocations.remove(holdId);
             throw expired();
         }
+        Trip trip = findTrip(allocation.hold.tripCode());
+        if (!allocation.issued && !salesOpen(trip)) {
+            // Η έκδοση γίνεται μόνο όσο οι πωλήσεις είναι ανοιχτές· η ακύρωση επιτρέπεται πάντα.
+            throw new BookingException("Οι πωλήσεις του δρομολογίου έκλεισαν.", BookingException.Reason.SALES_CLOSED);
+        }
         if (remaining.isPresent()) {
-            requireRoom(findTrip(allocation.hold.tripCode()), holdId, remaining.get());
+            requireRoom(trip, holdId, remaining.get());
         }
 
         settlement.run();       // π.χ. χρέωση ή επιστροφή· αν πετάξει εξαίρεση, δεν αλλάζει τίποτα
