@@ -23,6 +23,7 @@ import gr.tuc.tuclines.interfaces.SalesEventsReport;
 import gr.tuc.tuclines.interfaces.SalesItem;
 import gr.tuc.tuclines.interfaces.SeatAssignment;
 import gr.tuc.tuclines.model.operations.WeatherBulletin;
+import gr.tuc.tuclines.model.operations.WeatherBulletinKind;
 
 /**
  * Έλεγχοι των fake υλοποιήσεων του integration, χωρίς δίκτυο και χωρίς server.
@@ -138,9 +139,9 @@ class IntegrationFakesTest {
 
     @Test
     void filtersByAgencyAndHalfOpenWindowIncludingEqualTimestamps() throws IntegrationException {
-        var a = new AgencyRequest();
-        var b = new AgencyRequest();
-        var c = new AgencyRequest();
+        var a = new AgencyRequest("Q1", null, null, null, null);
+        var b = new AgencyRequest("Q2", null, null, null, null);
+        var c = new AgencyRequest("Q3", null, null, null, null);
         var gateway = new FakeAgencyGateway(List.of(a, b, c),
                 r -> r == a ? FROM : TO, r -> r == b ? "A" : "B");
         assertEquals(List.of(b, c), gateway.fetchRequests(FROM, TO));
@@ -156,8 +157,8 @@ class IntegrationFakesTest {
 
     @Test
     void weatherExcludesStartAndIncludesEnd() throws IntegrationException {
-        var old = new WeatherBulletin();
-        var current = new WeatherBulletin();
+        var old = FakeWeatherService.sample("OLD", WeatherBulletinKind.SAILING_BAN, null);
+        var current = FakeWeatherService.sample("NEW", WeatherBulletinKind.SAILING_BAN, null);
         var service = new FakeWeatherService(List.of(old, current), b -> b == old ? FROM : TO);
         assertEquals(List.of(current), service.fetchBulletins(FROM, TO));
         assertTrue(service.fetchBulletins(TO, TO.plusHours(1)).isEmpty());

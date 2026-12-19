@@ -1,55 +1,74 @@
 package gr.tuc.tuclines.dao.memory;
 
 import java.time.LocalDate;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.model.network.Trip;
 
 /**
- * Αποθήκευση δρομολογίων. Μέχρι το F2.1 τα στοιχεία αναζήτησης δίνονται
- * από το fixture κατά το save, επειδή το Trip δεν έχει ακόμη πεδία.
+ * Αποθήκευση δρομολογίων. Το {@code tripCode} είναι μοναδικό σε όλο το σύστημα και είναι
+ * το κλειδί της αποθήκης: το {@link #save} δέχεται μόνο {@code id} ίσο με τον κωδικό του
+ * Trip και απορρίπτει άλλο Trip με κωδικό που υπάρχει ήδη (π.χ. από άλλη γραμμή).
+ * Από το F2.1 η αναζήτηση γίνεται απευθείας στα πεδία
+ * του {@link Trip}, ώστε να μην υπάρχει ξεχωριστός πίνακας μεταδεδομένων που
+ * μπορεί να μείνει εκτός συγχώνευσης με την οντότητα.
  */
 public final class InMemoryTripDAO extends InMemoryDAO<Trip> implements TripDAO {
 
-    private record Departure(String route, LocalDate date) {}
-    private final Map<String, Departure> departures = new LinkedHashMap<>();
-
-    /** Αποθηκεύει δρομολόγιο μαζί με τη γραμμή και την ημερομηνία αναχώρησης. */
-    public synchronized void save(String id, Trip trip, String routeCode, LocalDate date) {
-        Objects.requireNonNull(routeCode, "routeCode");
-        Objects.requireNonNull(date, "date");
-        if (routeCode.isBlank()) {
-            throw new IllegalArgumentException("Empty route code");
-        }
-        super.save(id, trip);
-        departures.put(id, new Departure(routeCode, date));
-    }
-
     /**
-     * Ενημέρωση μέσω {@link TripDAO}: κρατά τη γραμμή και την ημερομηνία που υπάρχουν ήδη.
-     * Νέο δρομολόγιο χωρίς στοιχεία αναχώρησης βρίσκεται μόνο μέσω ID και findAll.
+     * {@inheritDoc}
+     *
+     * @throws IllegalArgumentException αν το {@code id} διαφέρει από το {@code trip.getTripCode()}
+     * @throws IllegalStateException αν υπάρχει ήδη άλλο Trip με τον ίδιο κωδικό
      */
     @Override
     public synchronized void save(String id, Trip trip) {
+        Objects.requireNonNull(trip, "entity");
+        if (!trip.getTripCode().equals(id)) {
+            throw new IllegalArgumentException(
+                    "DAO key " + id + " does not match trip code " + trip.getTripCode() + ".");
+        }
+        Trip existing = findById(id).orElse(null);
+        if (existing != null && existing != trip) {
+            detach(trip);
+            throw new IllegalStateException("Trip " + id + " already exists in route "
+                    + routeCodeOf(existing) + "; trip codes are unique across all routes.");
+        }
+        trip.getRoute().attachTrip(trip);
         super.save(id, trip);
     }
 
     @Override
     public synchronized void delete(String id) {
+        Trip previous = findById(id).orElse(null);
         super.delete(id);
-        departures.remove(id);
+        detach(previous);
     }
 
     @Override
     public synchronized List<Trip> findByRouteAndDate(String routeCode, LocalDate departureDate) {
-        Departure key = new Departure(Objects.requireNonNull(routeCode), Objects.requireNonNull(departureDate));
-        return departures.entrySet().stream()
-                .filter(entry -> entry.getValue().equals(key))
-                .map(entry -> findById(entry.getKey()).orElseThrow())
+        Objects.requireNonNull(routeCode, "routeCode");
+        Objects.requireNonNull(departureDate, "departureDate");
+        return findAll().stream()
+                .filter(trip -> routeCode.equals(routeCodeOf(trip)))
+                .filter(trip -> departureDate.equals(departureDateOf(trip)))
                 .toList();
+    }
+
+    private static void detach(Trip trip) {
+        if (trip == null) {
+            return;
+        }
+        trip.getRoute().removeTrip(trip);
+    }
+
+    private static String routeCodeOf(Trip trip) {
+        return trip.getRoute().getRouteCode();
+    }
+
+    private static LocalDate departureDateOf(Trip trip) {
+        return trip.getDepartureDateTime().toLocalDate();
     }
 }

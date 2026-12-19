@@ -14,6 +14,10 @@
 
 Τα αρχεία με κατάληξη `.placeholder` δείχνουν πού θα μπουν τα παραδοτέα που εκκρεμούν.
 
+## Κοινό ρολόι
+
+Ο κώδικας δεν καλεί `LocalDateTime.now()` απευθείας. Το «τώρα» της εφαρμογής δίνει μόνο το `SystemClock.getInstance().now()` ([SystemClock](src/main/java/gr/tuc/tuclines/simulation/SystemClock.java), Singleton). Η προσομοίωση ορίζει τον χρόνο με `setTime(...)` και τον προχωρά με `advanceHours(...)`.
+
 ## Μεταγλώττιση και δοκιμές
 
 Χρειάζονται JDK 17 και Maven. Από τον κεντρικό φάκελο τρέξε `mvn compile` για μεταγλώττιση.
