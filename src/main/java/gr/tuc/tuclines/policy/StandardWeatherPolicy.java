@@ -2,6 +2,9 @@ package gr.tuc.tuclines.policy;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
@@ -15,9 +18,9 @@ import gr.tuc.tuclines.model.operations.WeatherBulletin;
  * <ul>
  *   <li>Απαγόρευση απόπλου στο λιμάνι αναχώρησης την ώρα που θα φύγει το πλοίο: καθυστέρηση ως τη
  *       λήξη της, αν η συνολική καθυστέρηση από την αρχική ώρα είναι έως 3 ώρες, αλλιώς ακύρωση (BR-052).
- *       Η λήξη είναι η πρώτη επιτρεπτή ώρα αναχώρησης.</li>
- *   <li>Αναθεώρηση της απαγόρευσης που καθυστέρησε το δρομολόγιο: νέος υπολογισμός από την αρχική
- *       ώρα, νωρίτερα ή αργότερα, ή επιστροφή στην αρχική ώρα αν δεν την καλύπτει πια (BR-054).</li>
+ *       Στη λήξη επιτρέπεται η αναχώρηση αν δεν ισχύει άλλο απαγορευτικό.</li>
+ *   <li>Αναθεώρηση απαγόρευσης για καθυστερημένο δρομολόγιο: επανυπολογισμός από την αρχική
+ *       ώρα με τα απαγορευτικά που εξακολουθούν να ισχύουν (BR-054).</li>
  *   <li>Πρόγνωση ανέμου στο λιμάνι αναχώρησης (ώρα αναχώρησης) ή άφιξης (ώρα άφιξης): μικρό πλοίο
  *       (Αράδαινα) από 7 μποφόρ ακυρώνεται, συμβατικό από 8 μποφόρ προειδοποιεί (BR-051).</li>
  * </ul>
@@ -35,32 +38,72 @@ public class StandardWeatherPolicy implements WeatherPolicy {
 
     @Override
     public WeatherDecision decide(Trip trip, WeatherBulletin bulletin, WeatherBulletin superseded) {
-        if (!isBeforeDeparture(trip.getStatus())) {
-            return WeatherDecision.none();          // ακυρωμένο ή ήδη αναχώρησε: η απόφαση δεν αλλάζει (BR-053)
-        }
-        return bulletin.isSailingBan() ? decideBan(trip, bulletin, superseded) : decideWind(trip, bulletin);
+        return decide(trip, bulletin, superseded, List.of());
     }
 
-    private WeatherDecision decideBan(Trip trip, WeatherBulletin ban, WeatherBulletin superseded) {
-        if (!ban.getPortCode().equals(departurePort(trip))) {
-            return WeatherDecision.none();          // η απαγόρευση απόπλου αφορά μόνο το λιμάνι αναχώρησης
+    @Override
+    public WeatherDecision decide(Trip trip, WeatherBulletin bulletin, WeatherBulletin superseded,
+            List<WeatherBulletin> otherBans) {
+        if (!isBeforeDeparture(trip.getStatus())) {
+            return WeatherDecision.none();          // ακυρωμένο ή ήδη αναχώρησε (BR-053)
         }
-        // Αναθεώρηση του δελτίου που καθυστέρησε αυτό το δρομολόγιο: μετράμε ξανά από την αρχική ώρα.
-        boolean revision = superseded != null && superseded.getAffectedTrips().contains(trip)
-                && trip.getStatus() == TripStatus.DELAYED;
-        LocalDateTime checked = revision ? trip.getOriginalDepartureDateTime() : trip.getDepartureDateTime();
-        boolean covers = !checked.isBefore(ban.getBanStart()) && checked.isBefore(ban.getBanEnd());
-        if (!covers) {
-            return revision ? WeatherDecision.restore("Η απαγόρευση απόπλου άρθηκε.") : WeatherDecision.none();
+        return bulletin.isSailingBan() ? decideBan(trip, bulletin, superseded, otherBans)
+                : decideWind(trip, bulletin);
+    }
+
+    private WeatherDecision decideBan(Trip trip, WeatherBulletin ban, WeatherBulletin superseded,
+            List<WeatherBulletin> otherBans) {
+        String port = departurePort(trip);
+        if (!ban.getPortCode().equals(port)) {
+            return WeatherDecision.none();
         }
-        if (ban.getBanEnd().equals(trip.getDepartureDateTime())) {
-            return WeatherDecision.none();          // έχει ήδη αυτή την ώρα αναχώρησης
+        var bans = new ArrayList<WeatherBulletin>();
+        for (WeatherBulletin other : otherBans) {
+            if (other.getPortCode().equals(port)) {
+                bans.add(other);
+            }
         }
-        Duration totalDelay = Duration.between(trip.getOriginalDepartureDateTime(), ban.getBanEnd());
-        if (totalDelay.compareTo(Trip.MAX_DELAY) <= 0) {
-            return WeatherDecision.delay(ban.getBanEnd(), "Απαγόρευση απόπλου");
+
+        LocalDateTime original = trip.getOriginalDepartureDateTime();
+        LocalDateTime current = trip.getDepartureDateTime();
+        LocalDateTime earliest = current;
+        if (trip.getStatus() == TripStatus.DELAYED && superseded != null
+                && superseded.isSailingBan() && superseded.getPortCode().equals(port)) {
+            // Αναθεώρηση μπορεί να φέρει την αναχώρηση νωρίτερα μόνο αν τα προηγούμενα
+            // απαγορευτικά εξηγούν την τρέχουσα καθυστέρηση.
+            bans.add(superseded);
+            if (firstAllowedDeparture(original, bans).equals(current)) {
+                earliest = original;
+            }
+            bans.remove(bans.size() - 1);
+        }
+
+        bans.add(ban);
+        LocalDateTime next = firstAllowedDeparture(earliest, bans);
+        if (next.equals(current)) {
+            return WeatherDecision.none();
+        }
+        if (next.equals(original)) {
+            return WeatherDecision.restore("Η απαγόρευση απόπλου άρθηκε.");
+        }
+        if (Duration.between(original, next).compareTo(Trip.MAX_DELAY) <= 0) {
+            return WeatherDecision.delay(next, "Απαγόρευση απόπλου");
         }
         return WeatherDecision.cancel("Απαγόρευση απόπλου πάνω από 3 ώρες");
+    }
+
+    private static LocalDateTime firstAllowedDeparture(LocalDateTime start, List<WeatherBulletin> bans) {
+        LocalDateTime departure = start;
+        for (WeatherBulletin ban : bans.stream().sorted(Comparator.comparing(WeatherBulletin::getBanStart)).toList()) {
+            if (ban.getBanStart().isAfter(departure)) {
+                break;
+            }
+            // Η λήξη επιτρέπεται. Απαγορευτικό που ξεκινά ακριβώς εκεί παρατείνει την καθυστέρηση.
+            if (ban.getBanEnd().isAfter(departure)) {
+                departure = ban.getBanEnd();
+            }
+        }
+        return departure;
     }
 
     private WeatherDecision decideWind(Trip trip, WeatherBulletin forecast) {

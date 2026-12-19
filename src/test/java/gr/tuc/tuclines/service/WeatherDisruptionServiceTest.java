@@ -205,6 +205,62 @@ class WeatherDisruptionServiceTest {
     }
 
     @Test
+    void liftingOneOverlappingBanKeepsTheOtherInForce() throws Exception {
+        confirmedBooking();
+        WeatherDisruptionService weather = service(false);
+        WeatherBulletin first = ban("CHQ", DEPARTURE.minusMinutes(30), DEPARTURE.plusHours(1), null);
+        WeatherBulletin second = ban("CHQ", DEPARTURE.minusMinutes(10), DEPARTURE.plusHours(2), null);
+        weather.applyBulletin(first);
+        weather.applyBulletin(second);
+        assertEquals(DEPARTURE.plusHours(2), trip.getDepartureDateTime());
+        int notices = inApp.sent().size();
+
+        assertTrue(weather.applyBulletin(ban("CHQ", DEPARTURE.minusHours(3),
+                DEPARTURE.minusHours(2), first.getBulletinId())).isEmpty());
+        assertEquals(DEPARTURE.plusHours(2), trip.getDepartureDateTime());
+        assertEquals(TripStatus.DELAYED, trip.getStatus());
+        assertEquals(notices, inApp.sent().size());
+
+        assertEquals(Map.of("T1", Action.RESTORE), weather.applyBulletin(ban("CHQ", DEPARTURE.minusHours(3),
+                DEPARTURE.minusHours(2), second.getBulletinId())));
+        assertEquals(DEPARTURE, trip.getDepartureDateTime());
+    }
+
+    @Test
+    void adjacentBanAlreadyKnownExtendsTheDelay() {
+        WeatherDisruptionService weather = service(false);
+        assertTrue(weather.applyBulletin(ban("CHQ", DEPARTURE.plusHours(1), DEPARTURE.plusHours(3), null)).isEmpty());
+
+        assertEquals(Map.of("T1", Action.DELAY), weather.applyBulletin(
+                ban("CHQ", DEPARTURE.minusMinutes(30), DEPARTURE.plusHours(1), null)));
+
+        assertEquals(DEPARTURE.plusHours(3), trip.getDepartureDateTime());
+        assertEquals(TripStatus.DELAYED, trip.getStatus());
+    }
+
+    @Test
+    void gapBetweenBansAllowsDepartureAtTheEndOfTheFirst() {
+        WeatherDisruptionService weather = service(false);
+        weather.applyBulletin(ban("CHQ", DEPARTURE.plusHours(2), DEPARTURE.plusHours(5), null));
+
+        weather.applyBulletin(ban("CHQ", DEPARTURE.minusMinutes(30), DEPARTURE.plusHours(1), null));
+
+        assertEquals(DEPARTURE.plusHours(1), trip.getDepartureDateTime());
+        assertEquals(TripStatus.DELAYED, trip.getStatus());
+    }
+
+    @Test
+    void combinedBansCancelWhenDepartureWouldBeOverThreeHoursLate() {
+        WeatherDisruptionService weather = service(false);
+        weather.applyBulletin(ban("CHQ", DEPARTURE.plusHours(1), DEPARTURE.plusHours(3).plusMinutes(1), null));
+
+        assertEquals(Map.of("T1", Action.CANCEL), weather.applyBulletin(
+                ban("CHQ", DEPARTURE.minusMinutes(30), DEPARTURE.plusHours(1), null)));
+
+        assertEquals(TripStatus.CANCELLED, trip.getStatus());
+    }
+
+    @Test
     void sameBanTwiceChangesNothing() {
         WeatherDisruptionService weather = service(false);
         WeatherBulletin ban = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(2), null);

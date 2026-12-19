@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.policy;
 
+import java.util.List;
+
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.operations.WeatherBulletin;
 
@@ -17,4 +19,13 @@ public interface WeatherPolicy {
      * @param superseded το δελτίο που αναθεωρεί το {@code bulletin}, αν έχει ήδη εφαρμοστεί· αλλιώς null
      */
     WeatherDecision decide(Trip trip, WeatherBulletin bulletin, WeatherBulletin superseded);
+
+    /**
+     * Απόφαση με τα υπόλοιπα απαγορευτικά που δεν έχουν αναθεωρηθεί.
+     * Η λίστα δεν περιλαμβάνει το νέο δελτίο ή αυτό που αντικαθιστά.
+     */
+    default WeatherDecision decide(Trip trip, WeatherBulletin bulletin, WeatherBulletin superseded,
+            List<WeatherBulletin> otherBans) {
+        return decide(trip, bulletin, superseded);
+    }
 }

@@ -67,9 +67,15 @@ public class WeatherDisruptionService {
         if (applied.containsKey(id) || supersededIds.contains(id)) {
             return decisions;
         }
-        WeatherBulletin superseded = bulletin.getSupersedes() == null ? null : applied.get(bulletin.getSupersedes());
+        String supersededId = bulletin.getSupersedes();
+        WeatherBulletin superseded = supersededId == null ? null : applied.get(supersededId);
+        List<WeatherBulletin> otherBans = applied.values().stream()
+                .filter(WeatherBulletin::isSailingBan)
+                .filter(ban -> !ban.getBulletinId().equals(supersededId))
+                .filter(ban -> !supersededIds.contains(ban.getBulletinId()))
+                .toList();
         for (Trip trip : trips.findAll()) {
-            WeatherDecision decision = policy.decide(trip, bulletin, superseded);
+            WeatherDecision decision = policy.decide(trip, bulletin, superseded, otherBans);
             if (decision.action() == WeatherDecision.Action.NONE) {
                 continue;
             }
