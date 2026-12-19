@@ -6,7 +6,7 @@ import java.util.Objects;
  * Μία θέση που δόθηκε σε αποτέλεσμα αιτήματος πρακτορείου ({@code assignments} του postResults).
  *
  * <p>Ο οδηγός δείχνει δύο μορφές: ανά επιβάτη ({@code passengerIndex}, {@code seat}) για το ISSUE
- * και ανά κατηγορία θέσεων ({@code accommodationIndex}, {@code unit}, {@code seat}) για το RESERVE.
+ * και ανά κατηγορία θέσεων ({@code accommodationIndex}, {@code unit}, {@code seat}) για το BOOK.
  * Τα πεδία που δεν αφορούν τη μορφή είναι {@code null}.</p>
  *
  * @param passengerIndex     η θέση του επιβάτη στο αίτημα ή {@code null}
