@@ -1,7 +1,11 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.interfaces.TripStatusListener;
+import gr.tuc.tuclines.interfaces.TripStatusSubject;
 import gr.tuc.tuclines.model.operations.Notification;
 import gr.tuc.tuclines.model.operations.OperationsAssociations;
+import gr.tuc.tuclines.model.operations.SystemConfig;
+import gr.tuc.tuclines.simulation.SystemClock;
 import gr.tuc.tuclines.util.Require;
 
 import java.time.Duration;
@@ -12,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-public class Trip {
+public class Trip implements TripStatusSubject {
 
     private final String tripCode;
     private final LocalDateTime originalDepartureDateTime;
@@ -25,6 +29,10 @@ public class Trip {
     private final Route route;
     private Ship ship;
     private final List<Notification> notifications = new ArrayList<>();
+    private final List<TripStatusListener> listeners = new ArrayList<>();      // Observer (L10)
+
+    /** BR-025: μια καθυστέρηση μεγαλύτερη από 3 ώρες δεν επιτρέπεται· το δρομολόγιο ακυρώνεται. */
+    public static final Duration MAX_DELAY = Duration.ofHours(3);
 
     /**
      * Package-private: τα δρομολόγια δημιουργούνται μόνο μέσω {@link Route#scheduleTrip},
@@ -167,6 +175,130 @@ public class Trip {
         Duration crossing = Duration.between(departureDateTime, arrivalDateTime);
         String code = tripCode + "-" + date.format(DateTimeFormatter.BASIC_ISO_DATE);
         return route.scheduleTrip(code, departure, departure.plus(crossing), ship);
+    }
+
+    // ---------------- Μεταβάσεις κατάστασης (F2.5, Trip.puml) ----------------
+    // Κάθε μετάβαση ελέγχει την τρέχουσα κατάσταση και πετά IllegalStateException αν δεν επιτρέπεται.
+    // Οι κανόνες καιρού (πότε καθυστερεί ή ακυρώνεται) ανήκουν στην υπηρεσία L9, που καλεί αυτές τις μεθόδους.
+    // Η setStatus μένει για τα δεδομένα εισαγωγής και τα tests· η εφαρμογή χρησιμοποιεί τις μεθόδους αυτές.
+
+    /** SCHEDULED → CHECK_IN_OPEN. */
+    public void openCheckIn() {
+        requireStatus("openCheckIn", TripStatus.SCHEDULED);
+        changeStatus(TripStatus.CHECK_IN_OPEN);
+    }
+
+    /** CHECK_IN_OPEN ή DELAYED → CHECK_IN_CLOSED. */
+    public void closeCheckIn() {
+        requireStatus("closeCheckIn", TripStatus.CHECK_IN_OPEN, TripStatus.DELAYED);
+        changeStatus(TripStatus.CHECK_IN_CLOSED);
+    }
+
+    /**
+     * Ανοίγει ή κλείνει το check-in ανάλογα με την ώρα του {@link SystemClock} (UC-29).
+     * Την καλεί η προσομοίωση σε κάθε βήμα του ρολογιού. Τα όρια μετρούν από την τρέχουσα αναχώρηση (BR-010).
+     */
+    public void refreshCheckIn(SystemConfig config) {
+        LocalDateTime now = SystemClock.getInstance().now();
+        if (status == TripStatus.SCHEDULED
+                && !now.isBefore(departureDateTime.minusHours(config.getCheckInOpenHoursBefore()))) {
+            openCheckIn();
+        }
+        if ((status == TripStatus.CHECK_IN_OPEN || status == TripStatus.DELAYED)
+                && !now.isBefore(departureDateTime.minusMinutes(config.getCheckInCloseMinutesBefore()))) {
+            closeCheckIn();
+        }
+    }
+
+    /**
+     * Πριν την αναχώρηση → DELAYED, με νέα αναχώρηση. Η άφιξη μετατίθεται το ίδιο, ώστε η διάρκεια να μένει.
+     *
+     * @param newDeparture η νέα ώρα αναχώρησης· 0 έως 3 ώρες μετά την αρχική (BR-025)
+     * @throws IllegalArgumentException αν η καθυστέρηση από την αρχική ώρα δεν είναι θετική ή ξεπερνά τις 3 ώρες
+     */
+    public void delay(LocalDateTime newDeparture) {
+        requireStatus("delay", TripStatus.SCHEDULED, TripStatus.CHECK_IN_OPEN, TripStatus.CHECK_IN_CLOSED,
+                TripStatus.DELAYED);
+        Objects.requireNonNull(newDeparture, "newDeparture");
+        Duration totalDelay = Duration.between(originalDepartureDateTime, newDeparture);
+        if (totalDelay.isNegative() || totalDelay.isZero() || totalDelay.compareTo(MAX_DELAY) > 0) {
+            throw new IllegalArgumentException("total delay must be in (0, 3h] but is " + totalDelay);
+        }
+        reschedule(newDeparture, newDeparture.plus(Duration.between(departureDateTime, arrivalDateTime)));
+        changeStatus(TripStatus.DELAYED);
+    }
+
+    /**
+     * DELAYED → επαναφορά στην αρχική ώρα και στην κατάσταση που αντιστοιχεί στην τρέχουσα ώρα
+     * (SCHEDULED, CHECK_IN_OPEN ή CHECK_IN_CLOSED), όταν λήξει η απαγόρευση.
+     */
+    public void restoreSchedule(SystemConfig config) {
+        requireStatus("restoreSchedule", TripStatus.DELAYED);
+        Duration crossing = Duration.between(departureDateTime, arrivalDateTime);
+        reschedule(originalDepartureDateTime, originalDepartureDateTime.plus(crossing));
+        LocalDateTime now = SystemClock.getInstance().now();
+        if (now.isBefore(departureDateTime.minusHours(config.getCheckInOpenHoursBefore()))) {
+            changeStatus(TripStatus.SCHEDULED);
+        } else if (now.isBefore(departureDateTime.minusMinutes(config.getCheckInCloseMinutesBefore()))) {
+            changeStatus(TripStatus.CHECK_IN_OPEN);
+        } else {
+            changeStatus(TripStatus.CHECK_IN_CLOSED);
+        }
+    }
+
+    /** Πριν την αναχώρηση → CANCELLED (τελική κατάσταση, δεν αναιρείται). */
+    public void cancel(String reason) {
+        requireStatus("cancel", TripStatus.SCHEDULED, TripStatus.CHECK_IN_OPEN, TripStatus.CHECK_IN_CLOSED,
+                TripStatus.DELAYED);
+        this.cancellationReason = Require.text(reason, "cancellationReason");
+        changeStatus(TripStatus.CANCELLED);
+    }
+
+    /** CHECK_IN_CLOSED → DEPARTED, με πραγματική ώρα αναχώρησης την τρέχουσα. */
+    public void depart() {
+        requireStatus("depart", TripStatus.CHECK_IN_CLOSED);
+        this.actualDepartureTime = SystemClock.getInstance().now();
+        changeStatus(TripStatus.DEPARTED);
+    }
+
+    /** DEPARTED → COMPLETED, με πραγματική ώρα άφιξης την τρέχουσα. */
+    public void arrive() {
+        requireStatus("arrive", TripStatus.DEPARTED);
+        this.actualArrivalTime = SystemClock.getInstance().now();
+        changeStatus(TripStatus.COMPLETED);
+    }
+
+    private void requireStatus(String transition, TripStatus... allowed) {
+        for (TripStatus candidate : allowed) {
+            if (status == candidate) {
+                return;
+            }
+        }
+        throw new IllegalStateException(transition + " is not allowed for trip " + tripCode + " in status " + status);
+    }
+
+    /** Αλλάζει την κατάσταση και ειδοποιεί τους ακροατές (Observer). */
+    private void changeStatus(TripStatus newStatus) {
+        TripStatus previous = this.status;
+        this.status = newStatus;
+        notifyTripStatusChanged(this, previous, newStatus);
+    }
+
+    @Override
+    public void attach(TripStatusListener listener) {
+        listeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+
+    @Override
+    public void detach(TripStatusListener listener) {
+        listeners.remove(listener);
+    }
+
+    @Override
+    public void notifyTripStatusChanged(Trip trip, TripStatus previousStatus, TripStatus newStatus) {
+        for (TripStatusListener listener : List.copyOf(listeners)) {
+            listener.onTripStatusChanged(trip, previousStatus, newStatus);
+        }
     }
 
     public List<Notification> getNotifications() {
