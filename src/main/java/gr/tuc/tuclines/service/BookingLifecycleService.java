@@ -76,9 +76,6 @@ import gr.tuc.tuclines.simulation.SystemClock;
  */
 public class BookingLifecycleService implements BookingService {
 
-    /** BR-04: η συνήθης κράτηση έχει έως 9 επιβάτες· οι ομαδικές γίνονται χωριστά. */
-    public static final int MAX_PASSENGERS = 9;
-
     /** Ό,τι χρειάζεται η υπηρεσία για μια κράτηση και δεν το κρατά η {@link Booking}. */
     private static final class Tracking {
         final String holdId;                // η δέσμευση θέσεων στο απόθεμα
@@ -116,15 +113,12 @@ public class BookingLifecycleService implements BookingService {
     }
 
     // ---------------- UC-01: δημιουργία (PENDING) ----------------
+    // Οι τυπικές και οι ομαδικές κρατήσεις ακολουθούν τον ίδιο έλεγχο χωρητικότητας.
 
     @Override
     public synchronized PendingBooking createBooking(BookingRequest request) throws BookingException {
         if (request == null) {
             throw invalid("Λείπει το αίτημα κράτησης.");
-        }
-        if (request.passengers().size() > MAX_PASSENGERS) {
-            throw new BookingException("Για 10 ή περισσότερους επιβάτες απαιτείται ομαδική κράτηση.",
-                    Reason.GROUP_LIMIT_EXCEEDED);
         }
         Trip trip = trips.findById(request.tripCode())
                 .orElseThrow(() -> invalid("Άγνωστο δρομολόγιο " + request.tripCode() + "."));

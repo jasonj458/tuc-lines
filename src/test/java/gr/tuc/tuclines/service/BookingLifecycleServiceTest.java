@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -181,13 +181,35 @@ class BookingLifecycleServiceTest {
     }
 
     @Test
-    void groupsOfTenNeedASpecialBooking() {
-        List<PassengerRequest> ten = new ArrayList<>();
-        for (int i = 0; i < 10; i++) {
-            ten.add(deck("Επιβάτης " + i));
-        }
-        BookingException e = assertThrows(BookingException.class, () -> book(ten.toArray(new PassengerRequest[0])));
-        assertEquals(Reason.GROUP_LIMIT_EXCEEDED, e.reason());
+    void groupOfTenCanHoldSeatsAndIssueTicketsThroughTheSameFlow() throws BookingException {
+        var ship = daos.getTripDAO().findById("T1").orElseThrow().getShip();
+        ship.getSeatCapacities().stream()
+                .filter(capacity -> capacity.getSeatCategory() == SeatCategory.DECK)
+                .findFirst().orElseThrow().setTotalSeats(10);
+
+        PendingBooking pending = book(Collections.nCopies(10, deck("Επιβάτης")).toArray(PassengerRequest[]::new));
+
+        assertEquals(BookingStatus.PENDING, stored(pending.bookingCode()).getStatus());
+        assertEquals(10, pending.quote().passengers().size());
+        assertEquals(0, freeDeck());
+
+        BookingConfirmation confirmation = pay(pending);
+        assertEquals(BookingStatus.CONFIRMED, confirmation.status());
+        assertEquals(10, confirmation.ticketNumbers().size());
+        assertEquals(1, payments.charges);
+        assertEquals(0, freeDeck());
+    }
+
+    @Test
+    void groupOfTenWithInsufficientCapacityLeavesNoBookingOrHold() throws BookingException {
+        var group = Collections.nCopies(10, deck("Επιβάτης")).toArray(PassengerRequest[]::new);
+
+        BookingException failure = assertThrows(BookingException.class, () -> book(group));
+
+        assertEquals(Reason.NO_AVAILABILITY, failure.reason());
+        assertEquals(3, freeDeck());
+        assertEquals(List.of(), daos.getBookingDAO().findAll());
+        assertEquals(List.of(), maria.getBookings());
     }
 
     @Test
