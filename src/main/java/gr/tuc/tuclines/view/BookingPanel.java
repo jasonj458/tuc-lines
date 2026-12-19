@@ -104,13 +104,13 @@ public final class BookingPanel extends JPanel {
     public BookingPanel() {
         super(new BorderLayout(0, 12));
         setName("bookingPanel");
-        setBackground(UiTheme.CANVAS);
+        setBackground(UiTheme.BACKGROUND);
         setBorder(BorderFactory.createEmptyBorder(14, 20, 18, 20));
         trip.setName("bookingTrip");
         trip.setFont(trip.getFont().deriveFont(Font.BOLD, 16f));
-        trip.setForeground(UiTheme.INK);
+        trip.setForeground(UiTheme.TEXT);
         status.setName("bookingStatus");
-        status.setForeground(UiTheme.MUTED);
+        status.setForeground(UiTheme.TEXT_SECONDARY);
         back.setName("returnToResults");
         reserve.setName("reserveBooking");
         pay.setName("confirmBooking");
@@ -146,14 +146,14 @@ public final class BookingPanel extends JPanel {
         topBar.add(trip, BorderLayout.CENTER);
 
         var stepsBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 4));
-        stepsBar.setBackground(UiTheme.SURFACE);
+        stepsBar.setBackground(UiTheme.PANEL_BG);
         stepsBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(UiTheme.BORDER, 1),
                 BorderFactory.createEmptyBorder(6, 12, 6, 12)));
         stepsBar.add(stepForm);
-        stepsBar.add(UiTheme.mutedLabel("→"));
+        stepsBar.add(UiTheme.hintLabel("→"));
         stepsBar.add(stepPayment);
-        stepsBar.add(UiTheme.mutedLabel("→"));
+        stepsBar.add(UiTheme.hintLabel("→"));
         stepsBar.add(stepIssued);
 
         var header = new JPanel(new BorderLayout(0, 10));
@@ -175,17 +175,17 @@ public final class BookingPanel extends JPanel {
         form.add(actions(reserve), BorderLayout.SOUTH);
         stages.add(form, FORM);
 
-        var payment = UiTheme.surfaceCard();
+        var payment = UiTheme.cardPanel();
         payment.setLayout(new BorderLayout(0, 12));
         payment.add(UiTheme.sectionLabel("Κλειδωμένη προσφορά"), BorderLayout.NORTH);
         var paymentScroll = UiTheme.styleScrollPane(new JScrollPane(paymentDetails));
         payment.add(paymentScroll, BorderLayout.CENTER);
-        var methodLabel = UiTheme.mutedLabel("Δοκιμαστικός τρόπος πληρωμής");
+        var methodLabel = UiTheme.hintLabel("Δοκιμαστικός τρόπος πληρωμής");
         methodLabel.setLabelFor(method);
         payment.add(actions(methodLabel, method, pay), BorderLayout.SOUTH);
         stages.add(payment, PAYMENT);
 
-        var issuedCard = UiTheme.surfaceCard();
+        var issuedCard = UiTheme.cardPanel();
         issuedCard.setLayout(new BorderLayout(0, 12));
         var issuedHeading = UiTheme.sectionLabel("Η κράτηση ολοκληρώθηκε");
         issuedHeading.setForeground(UiTheme.SUCCESS);
@@ -348,7 +348,7 @@ public final class BookingPanel extends JPanel {
         });
         rowButtons.add(add);
         rowButtons.add(remove);
-        var section = UiTheme.surfaceCard();
+        var section = UiTheme.cardPanel();
         section.setLayout(new BorderLayout(0, 8));
         section.add(UiTheme.sectionLabel(title), BorderLayout.NORTH);
         var scroll = UiTheme.styleScrollPane(new JScrollPane(table));
@@ -364,7 +364,7 @@ public final class BookingPanel extends JPanel {
     }
 
     private static void styleStepLabel(JLabel label, boolean active) {
-        label.setForeground(active ? UiTheme.PRIMARY : UiTheme.MUTED);
+        label.setForeground(active ? UiTheme.PRIMARY : UiTheme.TEXT_SECONDARY);
         label.setFont(label.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN, 12.5f));
     }
 

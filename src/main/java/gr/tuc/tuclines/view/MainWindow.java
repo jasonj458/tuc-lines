@@ -65,12 +65,12 @@ public final class MainWindow extends JFrame {
         backButton.addActionListener(event -> navigateTo(() -> showHome(searchButton)));
 
         var navigation = new JPanel(new BorderLayout());
-        navigation.setBackground(UiTheme.CANVAS);
+        navigation.setBackground(UiTheme.BACKGROUND);
         navigation.setBorder(BorderFactory.createEmptyBorder(12, 20, 0, 20));
         navigation.add(backButton, BorderLayout.WEST);
 
         var searchScreen = new JPanel(new BorderLayout());
-        searchScreen.setBackground(UiTheme.CANVAS);
+        searchScreen.setBackground(UiTheme.BACKGROUND);
         searchScreen.add(navigation, BorderLayout.NORTH);
         searchScreen.add(search, BorderLayout.CENTER);
 
@@ -99,7 +99,7 @@ public final class MainWindow extends JFrame {
         screens.add(myBookings, MY_BOOKINGS);
 
         var root = new JPanel(new BorderLayout());
-        root.setBackground(UiTheme.CANVAS);
+        root.setBackground(UiTheme.BACKGROUND);
         root.add(navBar, BorderLayout.NORTH);
         root.add(screens, BorderLayout.CENTER);
         root.setPreferredSize(new Dimension(1040, 680));
@@ -146,12 +146,12 @@ public final class MainWindow extends JFrame {
 
     private JPanel buildHomeScreen(JButton searchButton, JButton myBookingsButton) {
         var home = new JPanel(new BorderLayout(0, 24));
-        home.setBackground(UiTheme.CANVAS);
+        home.setBackground(UiTheme.BACKGROUND);
         home.setBorder(BorderFactory.createEmptyBorder(36, 48, 48, 48));
 
-        var hero = UiTheme.surfaceCard();
-        hero.setLayout(new BoxLayout(hero, BoxLayout.Y_AXIS));
-        hero.setBorder(BorderFactory.createCompoundBorder(
+        var banner = UiTheme.cardPanel();
+        banner.setLayout(new BoxLayout(banner, BoxLayout.Y_AXIS));
+        banner.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(UiTheme.BORDER, 1),
                 BorderFactory.createEmptyBorder(28, 32, 28, 32)));
 
@@ -159,24 +159,24 @@ public final class MainWindow extends JFrame {
         title.setForeground(UiTheme.PRIMARY);
         title.setFont(title.getFont().deriveFont(Font.BOLD, 30f));
 
-        var subtitle = new JLabel("Ακτοπλοϊκές κρατήσεις, αναζήτηση δρομολογίων και διαχείριση εισιτηρίων.");
-        subtitle.setForeground(UiTheme.MUTED);
+        var subtitle = new JLabel("Διαχείριση δρομολογίων, κρατήσεων και εισιτηρίων.");
+        subtitle.setForeground(UiTheme.TEXT_SECONDARY);
         subtitle.setFont(subtitle.getFont().deriveFont(Font.PLAIN, 14f));
         subtitle.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
 
-        hero.add(title);
-        hero.add(subtitle);
-        home.add(hero, BorderLayout.NORTH);
+        banner.add(title);
+        banner.add(subtitle);
+        home.add(banner, BorderLayout.NORTH);
 
         var cards = new JPanel(new GridLayout(1, 2, 20, 0));
         cards.setOpaque(false);
         cards.add(actionCard(
                 "Αναζήτηση & Νέα Κράτηση",
-                "Επίλεξε λιμάνια και ημερομηνία από το ημερολόγιο, έλεγξε διαθεσιμότητα και έκδωσε εισιτήρια.",
+                "Επιλογή λιμανιών, ημερομηνίας αναχώρησης και έκδοση εισιτηρίων.",
                 searchButton));
         cards.add(actionCard(
                 "Οι κρατήσεις μου",
-                "Δες τις επιβεβαιωμένες κρατήσεις σου, άλλαξε κατηγορία θέσης, διόρθωσε στοιχεία ή ακύρωσε εισιτήρια.",
+                "Προβολή κρατήσεων, αλλαγή κατηγορίας, διόρθωση ονόματος και ακύρωση.",
                 myBookingsButton));
 
         var centerWrap = new JPanel(new BorderLayout());
@@ -187,7 +187,7 @@ public final class MainWindow extends JFrame {
     }
 
     private static JPanel actionCard(String heading, String description, JButton action) {
-        var card = UiTheme.surfaceCard();
+        var card = UiTheme.cardPanel();
         card.setLayout(new BorderLayout(0, 16));
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(UiTheme.BORDER, 1),
@@ -200,7 +200,7 @@ public final class MainWindow extends JFrame {
         var title = UiTheme.sectionLabel(heading);
         title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
         var desc = new JLabel("<html><body style='width:340px'>" + description + "</body></html>");
-        desc.setForeground(UiTheme.MUTED);
+        desc.setForeground(UiTheme.TEXT_SECONDARY);
         desc.setFont(desc.getFont().deriveFont(Font.PLAIN, 13f));
         desc.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
 

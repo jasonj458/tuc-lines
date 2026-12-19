@@ -47,9 +47,7 @@ import gr.tuc.tuclines.service.TripSearchServiceImpl;
 import gr.tuc.tuclines.service.stub.StubPaymentService;
 import gr.tuc.tuclines.simulation.SystemClock;
 
-/**
- * Shared demo dataset and real services for search, booking, and my-bookings screens.
- */
+/** Δεδομένα επίδειξης και κοινές υπηρεσίες για τις οθόνες της εφαρμογής. */
 public final class DemoBookingsFixture {
 
     public static final String CUSTOMER_ID = "demo-customer";
@@ -269,7 +267,7 @@ public final class DemoBookingsFixture {
             lifecycle.confirmBooking(pending.bookingCode(), new PaymentRequest(
                     pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
         } catch (BookingException ignored) {
-            // Seed data starts in a valid state.
+            // Τα αρχικά δεδομένα επίδειξης είναι έγκυρα.
         }
     }
 }

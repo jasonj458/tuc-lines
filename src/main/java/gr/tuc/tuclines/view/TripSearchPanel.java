@@ -58,7 +58,7 @@ public final class TripSearchPanel extends JPanel {
     public TripSearchPanel(List<String> ports, LocalDate initialDate, Set<LocalDate> highlightedDates) {
         super(new BorderLayout(0, 14));
         setName("tripSearchPanel");
-        setBackground(UiTheme.CANVAS);
+        setBackground(UiTheme.BACKGROUND);
         setBorder(BorderFactory.createEmptyBorder(14, 20, 18, 20));
         origin = UiTheme.styleComboBox(new JComboBox<>(ports.toArray(String[]::new)));
         destination = UiTheme.styleComboBox(new JComboBox<>(ports.toArray(String[]::new)));
@@ -79,7 +79,7 @@ public final class TripSearchPanel extends JPanel {
         departureDate.setFieldName("departureDate");
         search.setName("searchTrips");
         status.setName("searchStatus");
-        status.setForeground(UiTheme.MUTED);
+        status.setForeground(UiTheme.TEXT_SECONDARY);
         tripUpdate.setName("tripUpdate");
         tripUpdate.setForeground(UiTheme.WARNING);
 
@@ -114,7 +114,7 @@ public final class TripSearchPanel extends JPanel {
         gbc.insets = new Insets(0, 0, 0, 0);
         fields.add(search, gbc);
 
-        var filterCard = UiTheme.surfaceCard();
+        var filterCard = UiTheme.cardPanel();
         filterCard.setLayout(new BorderLayout());
         filterCard.add(fields, BorderLayout.CENTER);
 
@@ -162,7 +162,7 @@ public final class TripSearchPanel extends JPanel {
     private static JPanel labelled(String text, JComponent field) {
         var group = new JPanel(new BorderLayout(0, 4));
         group.setOpaque(false);
-        var label = UiTheme.mutedLabel(text);
+        var label = UiTheme.hintLabel(text);
         label.setLabelFor(field);
         group.add(label, BorderLayout.NORTH);
         group.add(field, BorderLayout.CENTER);

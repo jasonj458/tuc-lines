@@ -39,24 +39,24 @@ import gr.tuc.tuclines.model.network.VehicleCategory;
 /** Κοινά οπτικά στοιχεία, τυπογραφία και ελληνικές μορφοποιήσεις για τις οθόνες Swing. */
 public final class UiTheme {
 
-    public static final Color CANVAS = new Color(0xF8, 0xFA, 0xFC);
-    public static final Color SURFACE = Color.WHITE;
-    public static final Color SURFACE_ALT = new Color(0xF1, 0xF5, 0xF9);
-    public static final Color INK = new Color(0x0F, 0x17, 0x2A);
-    public static final Color MUTED = new Color(0x47, 0x55, 0x69);
-    public static final Color BORDER = new Color(0xCB, 0xD5, 0xE1);
-    public static final Color GRID = new Color(0xE2, 0xE8, 0xF0);
-    public static final Color PRIMARY = new Color(0x0F, 0x4C, 0x81);
-    public static final Color PRIMARY_HOVER = new Color(0x0B, 0x3B, 0x66);
-    public static final Color SELECTION_BG = new Color(0xE0, 0xF2, 0xFE);
-    public static final Color SUCCESS = new Color(0x15, 0x80, 0x3D);
-    public static final Color WARNING = new Color(0xB4, 0x53, 0x09);
-    public static final Color DANGER = new Color(0xB9, 0x1C, 0x1C);
-    public static final Color DANGER_HOVER = new Color(0x99, 0x1B, 0x1B);
-    public static final Color NAV_BG = new Color(0x0F, 0x29, 0x42);
-    public static final Color NAV_ACTIVE = new Color(0x1D, 0x4E, 0x7A);
-    public static final Color NAV_TEXT = new Color(0xE2, 0xE8, 0xF0);
-    public static final Color ACCENT_LINE = new Color(0x38, 0xBD, 0xF8);
+    public static final Color BACKGROUND = new Color(246, 248, 250);
+    public static final Color PANEL_BG = Color.WHITE;
+    public static final Color HEADER_BG = new Color(240, 244, 248);
+    public static final Color TEXT = new Color(24, 34, 48);
+    public static final Color TEXT_SECONDARY = new Color(92, 105, 122);
+    public static final Color BORDER = new Color(205, 214, 224);
+    public static final Color GRID = new Color(228, 233, 240);
+    public static final Color PRIMARY = new Color(18, 76, 128);
+    public static final Color PRIMARY_HOVER = new Color(13, 59, 102);
+    public static final Color SELECTION_BG = new Color(224, 240, 252);
+    public static final Color SUCCESS = new Color(25, 125, 62);
+    public static final Color WARNING = new Color(176, 86, 12);
+    public static final Color DANGER = new Color(182, 32, 32);
+    public static final Color DANGER_HOVER = new Color(150, 26, 26);
+    public static final Color NAV_BG = new Color(18, 44, 70);
+    public static final Color NAV_ACTIVE = new Color(32, 78, 122);
+    public static final Color NAV_TEXT = new Color(226, 233, 240);
+    public static final Color NAV_ACCENT = new Color(86, 178, 232);
 
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu");
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm");
@@ -88,30 +88,30 @@ public final class UiTheme {
                 BorderFactory.createEmptyBorder(12, 16, 12, 16));
     }
 
-    public static JPanel surfaceCard() {
+    public static JPanel cardPanel() {
         var panel = new JPanel();
-        panel.setBackground(SURFACE);
+        panel.setBackground(PANEL_BG);
         panel.setBorder(cardBorder());
         return panel;
     }
 
     public static JLabel titleLabel(String text) {
         var label = new JLabel(text);
-        label.setForeground(INK);
+        label.setForeground(TEXT);
         label.setFont(label.getFont().deriveFont(Font.BOLD, 18f));
         return label;
     }
 
     public static JLabel sectionLabel(String text) {
         var label = new JLabel(text);
-        label.setForeground(INK);
+        label.setForeground(TEXT);
         label.setFont(label.getFont().deriveFont(Font.BOLD, 14f));
         return label;
     }
 
-    public static JLabel mutedLabel(String text) {
+    public static JLabel hintLabel(String text) {
         var label = new JLabel(text);
-        label.setForeground(MUTED);
+        label.setForeground(TEXT_SECONDARY);
         label.setFont(label.getFont().deriveFont(Font.PLAIN, 12f));
         return label;
     }
@@ -125,7 +125,7 @@ public final class UiTheme {
     }
 
     public static JButton secondaryButton(String text) {
-        return filledButton(text, SURFACE, SURFACE_ALT, INK, BORDER);
+        return filledButton(text, PANEL_BG, HEADER_BG, TEXT, BORDER);
     }
 
     public static JButton navButton(String text) {
@@ -161,7 +161,7 @@ public final class UiTheme {
         button.setForeground(active ? Color.WHITE : NAV_TEXT);
         button.setFont(button.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN, 13f));
         button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 3, 0, active ? ACCENT_LINE : NAV_BG),
+                BorderFactory.createMatteBorder(0, 0, 3, 0, active ? NAV_ACCENT : NAV_BG),
                 BorderFactory.createEmptyBorder(8, 14, 5, 14)));
     }
 
@@ -184,8 +184,8 @@ public final class UiTheme {
                 button.setForeground(fg);
                 button.setBorder(activeBorder);
             } else {
-                button.setBackground(SURFACE_ALT);
-                button.setForeground(MUTED);
+                button.setBackground(HEADER_BG);
+                button.setForeground(TEXT_SECONDARY);
                 button.setBorder(disabledBorder);
             }
         };
@@ -218,8 +218,8 @@ public final class UiTheme {
     }
 
     private static JTextField styleTextField(JTextField field, int vPad, int hPad, int height) {
-        field.setBackground(SURFACE);
-        field.setForeground(INK);
+        field.setBackground(PANEL_BG);
+        field.setForeground(TEXT);
         field.setCaretColor(PRIMARY);
         field.setFont(field.getFont().deriveFont(Font.PLAIN, 13f));
         Border normal = BorderFactory.createCompoundBorder(
@@ -246,23 +246,23 @@ public final class UiTheme {
     }
 
     public static <T> JComboBox<T> styleComboBox(JComboBox<T> combo) {
-        combo.setBackground(SURFACE);
-        combo.setForeground(INK);
+        combo.setBackground(PANEL_BG);
+        combo.setForeground(TEXT);
         combo.setFont(combo.getFont().deriveFont(Font.PLAIN, 13f));
         combo.setPreferredSize(new Dimension(combo.getPreferredSize().width, 34));
         return combo;
     }
 
     public static JTextArea styleTextArea(JTextArea area) {
-        area.setBackground(SURFACE);
-        area.setForeground(INK);
+        area.setBackground(PANEL_BG);
+        area.setForeground(TEXT);
         area.setFont(area.getFont().deriveFont(Font.PLAIN, 13.5f));
         area.setMargin(new java.awt.Insets(12, 14, 12, 14));
         return area;
     }
 
     public static JScrollPane styleScrollPane(JScrollPane scroll) {
-        scroll.getViewport().setBackground(SURFACE);
+        scroll.getViewport().setBackground(PANEL_BG);
         scroll.setBorder(BorderFactory.createLineBorder(BORDER, 1));
         return scroll;
     }
@@ -274,9 +274,9 @@ public final class UiTheme {
         table.setGridColor(GRID);
         table.setIntercellSpacing(new Dimension(0, 1));
         table.setSelectionBackground(SELECTION_BG);
-        table.setSelectionForeground(INK);
-        table.setBackground(SURFACE);
-        table.setForeground(INK);
+        table.setSelectionForeground(TEXT);
+        table.setBackground(PANEL_BG);
+        table.setForeground(TEXT);
         table.setFont(table.getFont().deriveFont(Font.PLAIN, 13f));
         table.setFillsViewportHeight(true);
 
@@ -289,8 +289,8 @@ public final class UiTheme {
             public Component getTableCellRendererComponent(JTable tbl, Object value,
                     boolean isSelected, boolean hasFocus, int row, int column) {
                 super.getTableCellRendererComponent(tbl, value, false, false, row, column);
-                setBackground(SURFACE_ALT);
-                setForeground(INK);
+                setBackground(HEADER_BG);
+                setForeground(TEXT);
                 setFont(tbl.getTableHeader().getFont());
                 setHorizontalAlignment(SwingConstants.LEFT);
                 setBorder(BorderFactory.createCompoundBorder(

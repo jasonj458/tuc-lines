@@ -30,9 +30,7 @@ import javax.swing.SwingConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
-/**
- * Editable date field paired with a popup monthly calendar picker.
- */
+/** Πεδίο ημερομηνίας με αναδυόμενο μηνιαίο ημερολόγιο. */
 public final class DatePickerField extends JPanel {
     public static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/uuuu")
             .withResolverStyle(ResolverStyle.STRICT);
@@ -51,7 +49,7 @@ public final class DatePickerField extends JPanel {
     private final JButton previousMonth = UiTheme.secondaryButton("<");
     private final JButton nextMonth = UiTheme.secondaryButton(">");
     private final JButton todayButton = UiTheme.secondaryButton("Σήμερα");
-    private final JLabel legendLabel = UiTheme.mutedLabel("Με χρώμα: διαθέσιμα δρομολόγια");
+    private final JLabel legendLabel = UiTheme.hintLabel("Με χρώμα: διαθέσιμα δρομολόγια");
     private final JPanel daysGrid = new JPanel(new GridLayout(0, 7, 3, 3));
     private final List<Runnable> dateChangeListeners = new ArrayList<>();
     private final Set<LocalDate> highlightedDates = new HashSet<>();
@@ -128,7 +126,7 @@ public final class DatePickerField extends JPanel {
                 BorderFactory.createEmptyBorder(10, 10, 10, 10)));
 
         var root = new JPanel(new BorderLayout(0, 8));
-        root.setBackground(UiTheme.SURFACE);
+        root.setBackground(UiTheme.PANEL_BG);
 
         previousMonth.setName("prevMonth");
         previousMonth.setBorder(BorderFactory.createCompoundBorder(
@@ -256,7 +254,7 @@ public final class DatePickerField extends JPanel {
         for (String dayHeader : WEEKDAY_HEADERS) {
             var label = new JLabel(dayHeader, SwingConstants.CENTER);
             label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
-            label.setForeground(UiTheme.MUTED);
+            label.setForeground(UiTheme.TEXT_SECONDARY);
             daysGrid.add(label);
         }
 
@@ -286,13 +284,13 @@ public final class DatePickerField extends JPanel {
                         BorderFactory.createEmptyBorder(3, 5, 3, 5)));
             } else if (isHighlighted) {
                 button.setBackground(UiTheme.SELECTION_BG);
-                button.setForeground(UiTheme.INK);
+                button.setForeground(UiTheme.TEXT);
                 button.setBorder(BorderFactory.createCompoundBorder(
                         BorderFactory.createLineBorder(UiTheme.BORDER, 1),
                         BorderFactory.createEmptyBorder(3, 5, 3, 5)));
             } else {
-                button.setBackground(UiTheme.SURFACE);
-                button.setForeground(UiTheme.INK);
+                button.setBackground(UiTheme.PANEL_BG);
+                button.setForeground(UiTheme.TEXT);
                 button.setBorder(BorderFactory.createCompoundBorder(
                         BorderFactory.createLineBorder(UiTheme.GRID, 1),
                         BorderFactory.createEmptyBorder(3, 5, 3, 5)));
