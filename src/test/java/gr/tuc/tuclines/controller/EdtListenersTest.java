@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.BookingFixtures;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.network.NetworkFixtures;
 import gr.tuc.tuclines.model.network.Trip;
@@ -56,7 +57,7 @@ class EdtListenersTest {
     @Test
     void bookingEventsReachEdtExactlyOnceInSubmissionOrder() throws Exception {
         var seen = new ArrayList<Event>();
-        Booking booking = new Booking();
+        Booking booking = BookingFixtures.booking("B1");
         var listener = new EdtBookingListener((b, a, c) ->
                 seen.add(new Event(b, a, c, SwingUtilities.isEventDispatchThread())));
         enqueueFromWorkerThenEdt(
@@ -73,7 +74,7 @@ class EdtListenersTest {
         var bookings = new EdtBookingListener((t, a, b) -> seen.add(t));
         Runnable send = () -> {
             trips.onTripStatusChanged(trip("T1"), TripStatus.SCHEDULED, TripStatus.DELAYED);
-            bookings.onBookingStatusChanged(new Booking(), BookingStatus.PENDING, BookingStatus.EXPIRED);
+            bookings.onBookingStatusChanged(BookingFixtures.booking("B1"), BookingStatus.PENDING, BookingStatus.EXPIRED);
         };
         enqueueFromWorkerThenEdt(send, () -> {
             trips.close();

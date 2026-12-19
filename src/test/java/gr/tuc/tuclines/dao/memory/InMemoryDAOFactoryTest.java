@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.BookingFixtures;
 import gr.tuc.tuclines.model.network.NetworkFixtures;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.network.Route;
@@ -144,7 +145,7 @@ class InMemoryDAOFactoryTest {
         factory.getShipDAO().save("S1", ship("S1"));
         factory.getRouteDAO().save("R1", route("R1"));
         factory.getTripDAO().save("T1", trip("T1"));
-        factory.getBookingDAO().save("B1", new Booking());
+        factory.getBookingDAO().save("B1", BookingFixtures.booking("B1"));
         factory.getUserDAO().save("u1", new Customer());
         factory.getAgencyDAO().save("A1", new Agency());
         factory.getAgencyRequestDAO().save("Q1", new AgencyRequest());

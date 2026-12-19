@@ -1,4 +1,51 @@
 package gr.tuc.tuclines.model.booking;
 
+import gr.tuc.tuclines.model.network.SeatCategory;
+
+import java.util.Objects;
+
+/** Εισιτήριο επιβάτη (Σχ. 8.3). */
 public class PassengerTicket extends Ticket {
+
+    private String fullName;                    // αλλάζει με διόρθωση ονόματος (UC-18)
+    private final String idDocument;
+    private final PassengerCategory passengerCategory;
+    private String discountDocumentNumber;      // [0..1]
+    private String specialNeeds;                // [0..1]
+    private SeatCategory seatCategory;          // αλλάζει με αλλαγή κατηγορίας (UC-17)
+    private String seatNumber;                  // [0..1]
+
+    // PassengerTicket 0..* -- 0..1 DiscountRule «applies»
+    private DiscountRule discountRule;
+
+    public PassengerTicket(String ticketNumber, String fullName, String idDocument,
+            PassengerCategory passengerCategory, SeatCategory seatCategory) {
+        super(ticketNumber);
+        this.fullName = Objects.requireNonNull(fullName, "fullName is required");
+        this.idDocument = Objects.requireNonNull(idDocument, "idDocument is required");
+        this.passengerCategory = Objects.requireNonNull(passengerCategory, "passengerCategory is required");
+        this.seatCategory = Objects.requireNonNull(seatCategory, "seatCategory is required");
+    }
+
+    public void setFullName(String fullName) {
+        this.fullName = Objects.requireNonNull(fullName, "fullName is required");
+    }
+
+    public void setSeatCategory(SeatCategory seatCategory) {
+        this.seatCategory = Objects.requireNonNull(seatCategory, "seatCategory is required");
+    }
+
+    public void setSeatNumber(String seatNumber) { this.seatNumber = seatNumber; }
+    public void setDiscountDocumentNumber(String number) { this.discountDocumentNumber = number; }
+    public void setSpecialNeeds(String specialNeeds) { this.specialNeeds = specialNeeds; }
+    public void setDiscountRule(DiscountRule discountRule) { this.discountRule = discountRule; }
+
+    public String getFullName() { return fullName; }
+    public String getIdDocument() { return idDocument; }
+    public PassengerCategory getPassengerCategory() { return passengerCategory; }
+    public String getDiscountDocumentNumber() { return discountDocumentNumber; }
+    public String getSpecialNeeds() { return specialNeeds; }
+    public SeatCategory getSeatCategory() { return seatCategory; }
+    public String getSeatNumber() { return seatNumber; }
+    public DiscountRule getDiscountRule() { return discountRule; }
 }
