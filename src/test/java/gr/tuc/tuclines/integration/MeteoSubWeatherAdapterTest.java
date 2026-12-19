@@ -114,10 +114,12 @@ class MeteoSubWeatherAdapterTest {
 
     @Test
     void wrongStructureIsRejected() {
-        // Λείπει ο πίνακας "bulletins" ή υπάρχει άγνωστο kind.
+        // Λείπει ο πίνακας "bulletins", άγνωστο kind, άνεμος εκτός 0-12 ή εκτός int.
         String noList = "{\"provider\": \"MeteoSub Pro\"}";
         String badKind = DEMO_JSON.replace("DEPARTURE_BAN", "STORM");
-        for (String body : List.of(noList, badKind)) {
+        String windTooHigh = DEMO_JSON.replace("\"wind_bft\": 7", "\"wind_bft\": 13");
+        String windOverflow = DEMO_JSON.replace("\"wind_bft\": 7", "\"wind_bft\": 4294967303");
+        for (String body : List.of(noList, badKind, windTooHigh, windOverflow)) {
             StubClient client = new StubClient(body, null);
             assertThrows(IntegrationException.class,
                     () -> new MeteoSubWeatherAdapter(client).fetchBulletins(FROM, TO));

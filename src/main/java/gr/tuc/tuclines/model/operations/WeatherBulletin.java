@@ -18,7 +18,7 @@ public class WeatherBulletin {
     private final WeatherBulletinKind kind;
     private final LocalDateTime validFrom;
     private final LocalDateTime validTo;
-    /** [0..1]: υπάρχει μόνο στην πρόγνωση ανέμου. */
+    /** [0..1]: 0-12 στην πρόγνωση ανέμου, {@code null} στην απαγόρευση. */
     private final Integer windBeaufort;
     /** [0..1]: το δελτίο που αντικαθιστά, ή {@code null}. */
     private final String supersedes;
@@ -33,6 +33,21 @@ public class WeatherBulletin {
         this.validTo = Require.present(validTo, "validTo");
         this.windBeaufort = windBeaufort;
         this.supersedes = supersedes;
+        if (validFrom.isAfter(validTo)) {
+            throw new IllegalArgumentException("validFrom μετά το validTo: " + validFrom + " / " + validTo);
+        }
+        checkWind(kind, windBeaufort);
+    }
+
+    /** Η πρόγνωση έχει πάντα ένταση 0-12 Beaufort, η απαγόρευση δεν έχει καμία. */
+    private static void checkWind(WeatherBulletinKind kind, Integer windBeaufort) {
+        if (kind == WeatherBulletinKind.SAILING_BAN && windBeaufort != null) {
+            throw new IllegalArgumentException("Η απαγόρευση απόπλου δεν έχει windBeaufort");
+        }
+        if (kind == WeatherBulletinKind.WIND_FORECAST
+                && (windBeaufort == null || windBeaufort < 0 || windBeaufort > 12)) {
+            throw new IllegalArgumentException("windBeaufort εκτός 0-12: " + windBeaufort);
+        }
     }
 
     public String getBulletinId() {

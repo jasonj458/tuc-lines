@@ -79,7 +79,8 @@ public class MeteoSubWeatherAdapter implements WeatherService {
                 kind((String) b.get("kind")),
                 time(b, "valid_from"),
                 time(b, "valid_to"),
-                wind == null ? null : wind.intValue(),
+                // toIntExact: ένας τεράστιος αριθμός πετά εξαίρεση αντί να «τυλιχτεί» σε λάθος τιμή.
+                wind == null ? null : Math.toIntExact(wind),
                 (String) b.get("supersedes"));
     }
 
