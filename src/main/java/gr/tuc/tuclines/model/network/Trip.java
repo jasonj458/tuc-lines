@@ -30,7 +30,7 @@ public class Trip implements TripStatusSubject {
     private final Route route;
     private Ship ship;
     private final List<Notification> notifications = new ArrayList<>();
-    private final List<TripStatusListener> listeners = new CopyOnWriteArrayList<>();      // Observer (L10)
+    private final CopyOnWriteArrayList<TripStatusListener> listeners = new CopyOnWriteArrayList<>();      // Observer (L10)
 
     /** BR-025: μεγαλύτερη καθυστέρηση από 3 ώρες δεν γίνεται δεκτή εδώ· την ακύρωση αποφασίζει η πολιτική καιρού (L9). */
     public static final Duration MAX_DELAY = Duration.ofHours(3);
@@ -291,7 +291,7 @@ public class Trip implements TripStatusSubject {
 
     @Override
     public void attach(TripStatusListener listener) {
-        listeners.add(Objects.requireNonNull(listener, "listener"));
+        listeners.addIfAbsent(Objects.requireNonNull(listener, "listener"));     // ίδιος ακροατής μία φορά
     }
 
     @Override

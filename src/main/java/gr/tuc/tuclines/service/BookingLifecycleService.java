@@ -230,6 +230,57 @@ public class BookingLifecycleService implements BookingService {
         return expired;
     }
 
+    // ---------------- UC-32: ακύρωση δρομολογίου ----------------
+
+    /**
+     * Πλήρης επιστροφή σε κάθε επιβεβαιωμένη κράτηση ενός ακυρωμένου δρομολογίου (BR-20).
+     * Την καλεί όποιος ακυρώνει το δρομολόγιο (πολιτική καιρού ή διαχειριστής), αμέσως μετά το
+     * {@code trip.cancel(...)}. Μια κράτηση που αποτυγχάνει δεν σταματά τις υπόλοιπες.
+     *
+     * @return οι κωδικοί των κρατήσεων που δεν επιστράφηκαν (για νέα προσπάθεια ή έλεγχο)
+     */
+    public synchronized List<String> refundCancelledTrip(Trip trip) {
+        if (trip.getStatus() != TripStatus.CANCELLED) {
+            throw new IllegalStateException("trip " + trip.getTripCode() + " is not cancelled");
+        }
+        List<String> failed = new ArrayList<>();
+        // Από το DAO και όχι μόνο από όσες έφτιαξε αυτή η υπηρεσία (π.χ. και κρατήσεις των demo δεδομένων).
+        for (Booking booking : bookings.findAll()) {
+            if (booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED) {
+                continue;
+            }
+            String code = booking.getBookingCode();
+            try {
+                if (unresolved.containsKey(code)) {
+                    throw unresolvedError();
+                }
+                BigDecimal amount = BigDecimal.ZERO;
+                for (Ticket ticket : booking.getTickets()) {
+                    if (ticket.getStatus() != TicketStatus.CANCELLED) {     // ACTIVE και NO_SHOW
+                        amount = amount.add(ticket.getFinalPrice());       // 100%, μαζί με τα τέλη
+                    }
+                }
+                BigDecimal refundAmount = amount;
+                InventoryService.Settlement refundAll = () -> {
+                    if (refundAmount.signum() > 0) {
+                        refund(booking, refundAmount, "Ακύρωση δρομολογίου");
+                    }
+                };
+                Tracking tracked = tracking.get(code);
+                if (tracked != null) {
+                    inventory.settle(tracked.holdId, Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
+                } else {
+                    refundAll.run();            // χωρίς δέσμευση στο απόθεμα: μόνο η επιστροφή
+                }
+                booking.tripCancelled();
+                bookings.save(code, booking);
+            } catch (BookingException failure) {
+                failed.add(code);
+            }
+        }
+        return failed;
+    }
+
     // ---------------- UC-08: ακύρωση ----------------
 
     @Override
