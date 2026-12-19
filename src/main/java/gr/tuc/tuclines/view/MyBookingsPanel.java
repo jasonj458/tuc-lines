@@ -57,37 +57,38 @@ public final class MyBookingsPanel extends JPanel {
     private final JLabel statusLabel = new JLabel(" ");
 
     // --- Λίστα κρατήσεων (7.6) ---
-    private final JButton backHomeButton = new JButton("Αρχική");
-    private final JButton refreshButton = new JButton("Ανανέωση");
+    private final JButton backHomeButton = UiTheme.secondaryButton("Αρχική");
+    private final JButton refreshButton = UiTheme.secondaryButton("Ανανέωση");
     private final JButton viewBookingButton = UiTheme.primaryButton("Προβολή κράτησης");
     private final DefaultTableModel bookingsModel = nonEditableModel(
             "Κωδικός", "Διαδρομή", "Αναχώρηση", "Κατάσταση", "Σύνολο");
     private final JTable bookingsTable = new JTable(bookingsModel);
 
     // --- Στοιχεία κράτησης & επιλογή εισιτηρίου (7.6 / 7.7) ---
-    private final JButton backToListButton = new JButton("Οι κρατήσεις μου");
+    private final JButton backToListButton = UiTheme.secondaryButton("Οι κρατήσεις μου");
     private final JLabel detailSummaryLabel = new JLabel(" ");
     private final DefaultTableModel ticketsModel = nonEditableModel(
             "Εισιτήριο", "Τύπος", "Στοιχεία", "Κατάσταση", "Τιμή");
     private final JTable ticketsTable = new JTable(ticketsModel);
     private final JButton openChangeCategoryButton = UiTheme.primaryButton("Αλλαγή κατηγορίας");
-    private final JButton openRenameButton = new JButton("Διόρθωση ονόματος");
+    private final JButton openRenameButton = UiTheme.secondaryButton("Διόρθωση ονόματος");
     private final JButton openCancelButton = UiTheme.dangerButton("Ακύρωση");
 
     // --- Αλλαγή κατηγορίας θέσης & διαφορά τιμής (7.8 / 7.9) ---
     private final JLabel categoryTicketLabel = new JLabel(" ");
-    private final JComboBox<SeatCategory> newSeatCategoryCombo = new JComboBox<>(SeatCategory.values());
+    private final JComboBox<SeatCategory> newSeatCategoryCombo = UiTheme.styleComboBox(
+            new JComboBox<>(SeatCategory.values()));
     private final JButton quoteCategoryButton = UiTheme.primaryButton("Υπολογισμός διαφοράς");
     private final JPanel categoryQuotePanel = UiTheme.surfaceCard();
     private final JLabel categoryQuoteLabel = new JLabel(" ");
     private final JButton confirmCategoryButton = UiTheme.primaryButton("Επιβεβαίωση αλλαγής");
-    private final JButton cancelCategoryButton = new JButton("Επιστροφή");
+    private final JButton cancelCategoryButton = UiTheme.secondaryButton("Επιστροφή");
 
     // --- Διόρθωση ονόματος επιβάτη (7.10) ---
     private final JLabel currentNameLabel = new JLabel(" ");
-    private final JTextField newNameField = new JTextField(24);
+    private final JTextField newNameField = UiTheme.styleTextField(new JTextField(24));
     private final JButton confirmRenameButton = UiTheme.primaryButton("Επιβεβαίωση διόρθωσης");
-    private final JButton cancelRenameButton = new JButton("Επιστροφή");
+    private final JButton cancelRenameButton = UiTheme.secondaryButton("Επιστροφή");
 
     // --- Ακύρωση κράτησης / εισιτηρίων (7.11) ---
     private final JLabel cancelBookingHeaderLabel = new JLabel(" ");
@@ -107,7 +108,7 @@ public final class MyBookingsPanel extends JPanel {
     };
     private final JTable cancelTicketsTable = new JTable(cancelTicketsModel);
     private final JButton confirmCancelButton = UiTheme.dangerButton("Επιβεβαίωση ακύρωσης");
-    private final JButton cancelCancelButton = new JButton("Επιστροφή");
+    private final JButton cancelCancelButton = UiTheme.secondaryButton("Επιστροφή");
 
     // --- Αποτέλεσμα ακύρωσης (7.11) ---
     private final JLabel cancelResultLabel = new JLabel(" ");
@@ -194,15 +195,20 @@ public final class MyBookingsPanel extends JPanel {
     private void configureTables() {
         UiTheme.styleTable(bookingsTable);
         bookingsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        bookingsTable.getColumnModel().getColumn(0).setPreferredWidth(95);
+        bookingsTable.getColumnModel().getColumn(1).setPreferredWidth(210);
+        bookingsTable.getColumnModel().getColumn(2).setPreferredWidth(165);
+        bookingsTable.getColumnModel().getColumn(3).setPreferredWidth(155);
+        bookingsTable.getColumnModel().getColumn(4).setPreferredWidth(110);
         UiTheme.rightAlignColumn(bookingsTable, 4);
 
         UiTheme.styleTable(ticketsTable);
         ticketsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        ticketsTable.getColumnModel().getColumn(0).setPreferredWidth(90);
-        ticketsTable.getColumnModel().getColumn(1).setPreferredWidth(90);
-        ticketsTable.getColumnModel().getColumn(2).setPreferredWidth(340);
-        ticketsTable.getColumnModel().getColumn(3).setPreferredWidth(100);
-        ticketsTable.getColumnModel().getColumn(4).setPreferredWidth(90);
+        ticketsTable.getColumnModel().getColumn(0).setPreferredWidth(105);
+        ticketsTable.getColumnModel().getColumn(1).setPreferredWidth(105);
+        ticketsTable.getColumnModel().getColumn(2).setPreferredWidth(320);
+        ticketsTable.getColumnModel().getColumn(3).setPreferredWidth(115);
+        ticketsTable.getColumnModel().getColumn(4).setPreferredWidth(105);
         UiTheme.rightAlignColumn(ticketsTable, 4);
 
         UiTheme.styleTable(cancelTicketsTable);
@@ -332,8 +338,7 @@ public final class MyBookingsPanel extends JPanel {
         card.setLayout(new BorderLayout(0, 10));
         card.add(UiTheme.mutedLabel("Επίλεξε μια κράτηση για προβολή εισιτηρίων, τροποποιήσεις ή ακύρωση."),
                 BorderLayout.NORTH);
-        var scroll = new JScrollPane(bookingsTable);
-        scroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        var scroll = UiTheme.styleScrollPane(new JScrollPane(bookingsTable));
         card.add(scroll, BorderLayout.CENTER);
 
         var footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
@@ -365,8 +370,7 @@ public final class MyBookingsPanel extends JPanel {
         var ticketsCard = UiTheme.surfaceCard();
         ticketsCard.setLayout(new BorderLayout(0, 10));
         ticketsCard.add(UiTheme.sectionLabel("Εισιτήρια κράτησης"), BorderLayout.NORTH);
-        var scroll = new JScrollPane(ticketsTable);
-        scroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        var scroll = UiTheme.styleScrollPane(new JScrollPane(ticketsTable));
         ticketsCard.add(scroll, BorderLayout.CENTER);
 
         var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
@@ -530,8 +534,7 @@ public final class MyBookingsPanel extends JPanel {
         cancelSelectedRadio.setOpaque(false);
         topOptions.add(cancelSelectedRadio, gbc);
 
-        var scroll = new JScrollPane(cancelTicketsTable);
-        scroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        var scroll = UiTheme.styleScrollPane(new JScrollPane(cancelTicketsTable));
 
         var footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         footer.setOpaque(false);

@@ -2,6 +2,8 @@ package gr.tuc.tuclines.view;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.Insets;
@@ -14,11 +16,12 @@ import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import javax.swing.BorderFactory;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
@@ -34,34 +37,59 @@ public final class DatePickerField extends JPanel {
     public static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("dd/MM/uuuu")
             .withResolverStyle(ResolverStyle.STRICT);
 
-    private static final DateTimeFormatter MONTH_YEAR_FORMAT = DateTimeFormatter.ofPattern(
-            "LLLL uuuu", Locale.forLanguageTag("el"));
+    private static final String[] MONTH_NAMES = {
+        "Ιανουάριος", "Φεβρουάριος", "Μάρτιος", "Απρίλιος", "Μάιος", "Ιούνιος",
+        "Ιούλιος", "Αύγουστος", "Σεπτέμβριος", "Οκτώβριος", "Νοέμβριος", "Δεκέμβριος"
+    };
     private static final String[] WEEKDAY_HEADERS = {"Δε", "Τρ", "Τε", "Πε", "Πα", "Σα", "Κυ"};
 
     private final JTextField field;
-    private final JButton trigger = new JButton("Ημερολόγιο");
+    private final JButton trigger;
     private final JPopupMenu popup = new JPopupMenu();
-    private final JLabel monthLabel = new JLabel("", SwingConstants.CENTER);
-    private final JButton previousMonth = new JButton("<");
-    private final JButton nextMonth = new JButton(">");
-    private final JButton todayButton = new JButton("Σήμερα");
+    private final JComboBox<String> monthCombo = UiTheme.styleComboBox(new JComboBox<>(MONTH_NAMES));
+    private final JComboBox<Integer> yearCombo = UiTheme.styleComboBox(new JComboBox<>());
+    private final JButton previousMonth = UiTheme.secondaryButton("<");
+    private final JButton nextMonth = UiTheme.secondaryButton(">");
+    private final JButton todayButton = UiTheme.secondaryButton("Σήμερα");
+    private final JLabel legendLabel = UiTheme.mutedLabel("Με χρώμα: διαθέσιμα δρομολόγια");
     private final JPanel daysGrid = new JPanel(new GridLayout(0, 7, 3, 3));
     private final List<Runnable> dateChangeListeners = new ArrayList<>();
     private final Set<LocalDate> highlightedDates = new HashSet<>();
 
+    private int minYear = 1920;
+    private int maxYear = LocalDate.now().getYear() + 5;
     private YearMonth visibleMonth;
     private boolean updatingText;
+    private boolean syncingHeader;
 
     public DatePickerField(LocalDate initialDate) {
-        super(new BorderLayout(6, 0));
-        Objects.requireNonNull(initialDate, "initialDate");
+        this(initialDate, false);
+    }
+
+    public DatePickerField(LocalDate initialDate, boolean compact) {
+        super(new BorderLayout(compact ? 4 : 6, 0));
         setOpaque(false);
 
-        field = new JTextField(DATE_FORMAT.format(initialDate), 10);
-        visibleMonth = YearMonth.from(initialDate);
+        String initialText = initialDate == null ? "" : DATE_FORMAT.format(initialDate);
+        field = new JTextField(initialText, compact ? 8 : 10);
+        if (compact) {
+            UiTheme.styleCompactTextField(field);
+        } else {
+            UiTheme.styleTextField(field);
+        }
 
+        visibleMonth = YearMonth.from(initialDate != null ? initialDate : LocalDate.now());
+
+        trigger = UiTheme.secondaryButton(compact ? "…" : "Ημερολόγιο");
         trigger.setName("openDatePicker");
+        trigger.setToolTipText("Άνοιγμα ημερολογίου");
         trigger.setFocusable(false);
+        if (compact) {
+            trigger.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(UiTheme.BORDER, 1),
+                    BorderFactory.createEmptyBorder(3, 8, 3, 8)));
+            trigger.setPreferredSize(new Dimension(30, 28));
+        }
         trigger.addActionListener(event -> togglePopup());
 
         field.getDocument().addDocumentListener(new DocumentListener() {
@@ -96,46 +124,77 @@ public final class DatePickerField extends JPanel {
     private void buildPopup() {
         popup.setName("datePickerPopup");
         popup.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UiTheme.BORDER),
-                BorderFactory.createEmptyBorder(8, 8, 8, 8)));
+                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
+                BorderFactory.createEmptyBorder(10, 10, 10, 10)));
 
         var root = new JPanel(new BorderLayout(0, 8));
         root.setBackground(UiTheme.SURFACE);
 
         previousMonth.setName("prevMonth");
-        previousMonth.setMargin(new Insets(2, 8, 2, 8));
+        previousMonth.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
+                BorderFactory.createEmptyBorder(4, 9, 4, 9)));
         previousMonth.addActionListener(event -> {
             visibleMonth = visibleMonth.minusMonths(1);
             renderMonth();
         });
 
         nextMonth.setName("nextMonth");
-        nextMonth.setMargin(new Insets(2, 8, 2, 8));
+        nextMonth.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
+                BorderFactory.createEmptyBorder(4, 9, 4, 9)));
         nextMonth.addActionListener(event -> {
             visibleMonth = visibleMonth.plusMonths(1);
             renderMonth();
         });
 
-        monthLabel.setFont(monthLabel.getFont().deriveFont(Font.BOLD, 13f));
-        monthLabel.setForeground(UiTheme.INK);
+        monthCombo.setName("calendarMonth");
+        monthCombo.setPreferredSize(new Dimension(118, 28));
+        monthCombo.addActionListener(event -> {
+            if (!syncingHeader) {
+                int month = monthCombo.getSelectedIndex() + 1;
+                if (month >= 1 && month <= 12) {
+                    visibleMonth = YearMonth.of(visibleMonth.getYear(), month);
+                    renderMonth();
+                }
+            }
+        });
+
+        yearCombo.setName("calendarYear");
+        yearCombo.setPreferredSize(new Dimension(74, 28));
+        populateYearCombo();
+        yearCombo.addActionListener(event -> {
+            if (!syncingHeader && yearCombo.getSelectedItem() instanceof Integer year) {
+                visibleMonth = YearMonth.of(year, visibleMonth.getMonthValue());
+                renderMonth();
+            }
+        });
+
+        var selectors = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 0));
+        selectors.setOpaque(false);
+        selectors.add(monthCombo);
+        selectors.add(yearCombo);
 
         var header = new JPanel(new BorderLayout(6, 0));
         header.setOpaque(false);
         header.add(previousMonth, BorderLayout.WEST);
-        header.add(monthLabel, BorderLayout.CENTER);
+        header.add(selectors, BorderLayout.CENTER);
         header.add(nextMonth, BorderLayout.EAST);
 
         daysGrid.setOpaque(false);
 
         todayButton.setName("todayDateButton");
+        todayButton.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
+                BorderFactory.createEmptyBorder(4, 10, 4, 10)));
         todayButton.addActionListener(event -> selectDate(LocalDate.now()));
 
-        var footer = new JPanel(new BorderLayout());
+        legendLabel.setFont(legendLabel.getFont().deriveFont(Font.PLAIN, 11f));
+        legendLabel.setVisible(false);
+
+        var footer = new JPanel(new BorderLayout(8, 0));
         footer.setOpaque(false);
-        var legend = new JLabel("Με χρώμα: διαθέσιμα δρομολόγια");
-        legend.setFont(legend.getFont().deriveFont(Font.PLAIN, 11f));
-        legend.setForeground(UiTheme.MUTED);
-        footer.add(legend, BorderLayout.WEST);
+        footer.add(legendLabel, BorderLayout.WEST);
         footer.add(todayButton, BorderLayout.EAST);
 
         root.add(header, BorderLayout.NORTH);
@@ -146,19 +205,52 @@ public final class DatePickerField extends JPanel {
         renderMonth();
     }
 
+    private void populateYearCombo() {
+        syncingHeader = true;
+        try {
+            var model = new DefaultComboBoxModel<Integer>();
+            int effectiveMin = Math.min(minYear, visibleMonth != null ? visibleMonth.getYear() : minYear);
+            int effectiveMax = Math.max(maxYear, visibleMonth != null ? visibleMonth.getYear() : maxYear);
+            for (int y = effectiveMax; y >= effectiveMin; y--) {
+                model.addElement(y);
+            }
+            yearCombo.setModel(model);
+        } finally {
+            syncingHeader = false;
+        }
+    }
+
     private void togglePopup() {
         if (popup.isVisible()) {
             popup.setVisible(false);
             return;
         }
+        openPopup();
+    }
+
+    public void openPopup() {
         LocalDate parsed = tryParseDate();
         visibleMonth = parsed != null ? YearMonth.from(parsed) : YearMonth.now();
         renderMonth();
-        popup.show(this, 0, getHeight());
+        if (isShowing()) {
+            popup.show(this, 0, getHeight());
+        }
     }
 
     private void renderMonth() {
-        monthLabel.setText(capitalize(MONTH_YEAR_FORMAT.format(visibleMonth.atDay(1))));
+        syncingHeader = true;
+        try {
+            int year = visibleMonth.getYear();
+            if (((DefaultComboBoxModel<Integer>) yearCombo.getModel()).getIndexOf(year) < 0) {
+                populateYearCombo();
+            }
+            monthCombo.setSelectedIndex(visibleMonth.getMonthValue() - 1);
+            yearCombo.setSelectedItem(year);
+        } finally {
+            syncingHeader = false;
+        }
+
+        legendLabel.setVisible(!highlightedDates.isEmpty());
         daysGrid.removeAll();
 
         for (String dayHeader : WEEKDAY_HEADERS) {
@@ -170,8 +262,7 @@ public final class DatePickerField extends JPanel {
 
         int leadingBlanks = visibleMonth.atDay(1).getDayOfWeek().getValue() - 1;
         for (int i = 0; i < leadingBlanks; i++) {
-            var spacer = new JLabel("");
-            daysGrid.add(spacer);
+            daysGrid.add(new JLabel(""));
         }
 
         LocalDate selected = tryParseDate();
@@ -235,13 +326,6 @@ public final class DatePickerField extends JPanel {
         }
     }
 
-    private static String capitalize(String value) {
-        if (value == null || value.isEmpty()) {
-            return "";
-        }
-        return Character.toUpperCase(value.charAt(0)) + value.substring(1);
-    }
-
     JPopupMenu popup() {
         return popup;
     }
@@ -250,26 +334,47 @@ public final class DatePickerField extends JPanel {
         field.setName(name);
     }
 
+    public void setYearRange(int minYear, int maxYear) {
+        if (minYear > maxYear) {
+            throw new IllegalArgumentException("minYear must be <= maxYear");
+        }
+        this.minYear = minYear;
+        this.maxYear = maxYear;
+        populateYearCombo();
+        renderMonth();
+    }
+
     public String getText() {
         return field.getText();
     }
 
-    public void setDate(LocalDate date) {
-        Objects.requireNonNull(date, "date");
-        visibleMonth = YearMonth.from(date);
-        String formatted = DATE_FORMAT.format(date);
-        if (!formatted.equals(field.getText())) {
+    public void setText(String text) {
+        String normalized = text == null ? "" : text;
+        if (!normalized.equals(field.getText())) {
             updatingText = true;
             try {
-                field.setText(formatted);
+                field.setText(normalized);
             } finally {
                 updatingText = false;
             }
             notifyDateChange();
         }
+        LocalDate parsed = tryParseDate();
+        if (parsed != null) {
+            visibleMonth = YearMonth.from(parsed);
+        }
         if (popup.isVisible()) {
             renderMonth();
         }
+    }
+
+    public void setDate(LocalDate date) {
+        if (date == null) {
+            setText("");
+            return;
+        }
+        visibleMonth = YearMonth.from(date);
+        setText(DATE_FORMAT.format(date));
     }
 
     public LocalDate parseDate() {

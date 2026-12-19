@@ -15,7 +15,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JButton;
-import javax.swing.JLabel;
+import javax.swing.JComboBox;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 
@@ -75,8 +75,17 @@ class DatePickerFieldTest {
             ((JButton) named(picker.popup(), "prevMonth")).doClick(0);
             return null;
         });
-        boolean hasDecember = edt(() -> findLabelContaining(picker.popup(), "2026"));
-        assertTrue(hasDecember);
+        Integer prevYear = edt(() -> (Integer) ((JComboBox<?>) named(picker.popup(), "calendarYear")).getSelectedItem());
+        assertEquals(2026, prevYear);
+
+        edt(() -> {
+            ((JComboBox<?>) named(picker.popup(), "calendarYear")).setSelectedItem(1995);
+            ((JComboBox<?>) named(picker.popup(), "calendarMonth")).setSelectedIndex(4);
+            ((JButton) named(picker.popup(), "calDay-14")).doClick(0);
+            return null;
+        });
+        assertEquals(LocalDate.of(1995, 5, 14), edt(picker::parseDate));
+        assertEquals("14/05/1995", edt(picker::getText));
 
         edt(() -> {
             ((JButton) named(picker.popup(), "todayDateButton")).doClick(0);
@@ -104,17 +113,5 @@ class DatePickerFieldTest {
             }
         }
         return null;
-    }
-
-    private static boolean findLabelContaining(Container parent, String text) {
-        for (Component component : parent.getComponents()) {
-            if (component instanceof JLabel label && label.getText() != null && label.getText().contains(text)) {
-                return true;
-            }
-            if (component instanceof Container child && findLabelContaining(child, text)) {
-                return true;
-            }
-        }
-        return false;
     }
 }

@@ -3,6 +3,7 @@ package gr.tuc.tuclines.view;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
+import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.Insets;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javax.swing.AbstractCellEditor;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.DefaultListCellRenderer;
@@ -30,9 +32,14 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableCellEditor;
 
 import gr.tuc.tuclines.interfaces.BookingConfirmation;
 import gr.tuc.tuclines.interfaces.PassengerRequest;
@@ -72,10 +79,15 @@ public final class BookingPanel extends JPanel {
     private final JPanel stages = new JPanel(layout);
     private final JLabel trip = new JLabel();
     private final JLabel status = new JLabel(" ");
-    private final JButton back = new JButton("Αποτελέσματα αναζήτησης");
+    private final JLabel stepForm = new JLabel("1. Στοιχεία επιβατών");
+    private final JLabel stepPayment = new JLabel("2. Κλειδωμένη τιμή & πληρωμή");
+    private final JLabel stepIssued = new JLabel("3. Έκδοση εισιτηρίων");
+    private final JButton back = UiTheme.secondaryButton("Αποτελέσματα αναζήτησης");
     private final JButton reserve = UiTheme.primaryButton("Δέσμευση θέσεων");
     private final JButton pay = UiTheme.primaryButton("Πληρωμή και έκδοση");
-    private final JComboBox<String> method = new JComboBox<>(new String[] {"Κάρτα", "IRIS"});
+    private final JButton newSearchAfterIssue = UiTheme.secondaryButton("Νέα αναζήτηση");
+    private final JButton viewMyBookingsAfterIssue = UiTheme.primaryButton("Οι κρατήσεις μου");
+    private final JComboBox<String> method = UiTheme.styleComboBox(new JComboBox<>(new String[] {"Κάρτα", "IRIS"}));
     private final JTextArea paymentDetails = summaryArea();
     private final JTextArea issuedDetails = summaryArea();
     private final DefaultTableModel passengers = new DefaultTableModel(
@@ -85,6 +97,8 @@ public final class BookingPanel extends JPanel {
     private final JTable passengerTable = new JTable(passengers);
     private final JTable vehicleTable = new JTable(vehicles);
     private final List<JButton> rowButtons = new ArrayList<>();
+    private Runnable backAction = () -> { };
+    private Runnable openMyBookingsAction = () -> { };
     private boolean paymentAvailable;
 
     public BookingPanel() {
@@ -100,6 +114,8 @@ public final class BookingPanel extends JPanel {
         back.setName("returnToResults");
         reserve.setName("reserveBooking");
         pay.setName("confirmBooking");
+        newSearchAfterIssue.setName("newSearchAfterIssue");
+        viewMyBookingsAfterIssue.setName("viewMyBookingsAfterIssue");
         method.setName("paymentMethod");
         paymentDetails.setName("lockedQuote");
         issuedDetails.setName("issuedTickets");
@@ -107,14 +123,43 @@ public final class BookingPanel extends JPanel {
         vehicleTable.setName("bookingVehicles");
         UiTheme.styleTable(passengerTable);
         UiTheme.styleTable(vehicleTable);
+
+        passengerTable.getColumnModel().getColumn(0).setCellEditor(textCellEditor());
+        passengerTable.getColumnModel().getColumn(1).setCellEditor(new DatePickerCellEditor(passengerTable));
         choices(passengerTable, 2, PassengerCategory.values());
         choices(passengerTable, 3, SeatCategory.values());
-        choices(vehicleTable, 0, VehicleCategory.values());
+        passengerTable.getColumnModel().getColumn(0).setPreferredWidth(220);
+        passengerTable.getColumnModel().getColumn(1).setPreferredWidth(180);
+        passengerTable.getColumnModel().getColumn(2).setPreferredWidth(150);
+        passengerTable.getColumnModel().getColumn(3).setPreferredWidth(160);
 
-        var header = new JPanel(new BorderLayout(12, 0));
+        choices(vehicleTable, 0, VehicleCategory.values());
+        vehicleTable.getColumnModel().getColumn(1).setCellEditor(textCellEditor());
+        vehicleTable.getColumnModel().getColumn(2).setCellEditor(textCellEditor());
+        vehicleTable.getColumnModel().getColumn(0).setPreferredWidth(160);
+        vehicleTable.getColumnModel().getColumn(1).setPreferredWidth(160);
+        vehicleTable.getColumnModel().getColumn(2).setPreferredWidth(200);
+
+        var topBar = new JPanel(new BorderLayout(12, 0));
+        topBar.setOpaque(false);
+        topBar.add(back, BorderLayout.WEST);
+        topBar.add(trip, BorderLayout.CENTER);
+
+        var stepsBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 4));
+        stepsBar.setBackground(UiTheme.SURFACE);
+        stepsBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
+                BorderFactory.createEmptyBorder(6, 12, 6, 12)));
+        stepsBar.add(stepForm);
+        stepsBar.add(UiTheme.mutedLabel("→"));
+        stepsBar.add(stepPayment);
+        stepsBar.add(UiTheme.mutedLabel("→"));
+        stepsBar.add(stepIssued);
+
+        var header = new JPanel(new BorderLayout(0, 10));
         header.setOpaque(false);
-        header.add(back, BorderLayout.WEST);
-        header.add(trip, BorderLayout.CENTER);
+        header.add(topBar, BorderLayout.NORTH);
+        header.add(stepsBar, BorderLayout.SOUTH);
         add(header, BorderLayout.NORTH);
 
         stages.setOpaque(false);
@@ -130,21 +175,30 @@ public final class BookingPanel extends JPanel {
         form.add(actions(reserve), BorderLayout.SOUTH);
         stages.add(form, FORM);
 
-        var payment = new JPanel(new BorderLayout(0, 10));
-        payment.setOpaque(false);
-        var paymentScroll = new JScrollPane(paymentDetails);
-        paymentScroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        var payment = UiTheme.surfaceCard();
+        payment.setLayout(new BorderLayout(0, 12));
+        payment.add(UiTheme.sectionLabel("Κλειδωμένη προσφορά"), BorderLayout.NORTH);
+        var paymentScroll = UiTheme.styleScrollPane(new JScrollPane(paymentDetails));
         payment.add(paymentScroll, BorderLayout.CENTER);
         var methodLabel = UiTheme.mutedLabel("Δοκιμαστικός τρόπος πληρωμής");
         methodLabel.setLabelFor(method);
         payment.add(actions(methodLabel, method, pay), BorderLayout.SOUTH);
         stages.add(payment, PAYMENT);
 
-        var issuedScroll = new JScrollPane(issuedDetails);
-        issuedScroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
-        stages.add(issuedScroll, ISSUED);
+        var issuedCard = UiTheme.surfaceCard();
+        issuedCard.setLayout(new BorderLayout(0, 12));
+        var issuedHeading = UiTheme.sectionLabel("Η κράτηση ολοκληρώθηκε");
+        issuedHeading.setForeground(UiTheme.SUCCESS);
+        issuedCard.add(issuedHeading, BorderLayout.NORTH);
+        issuedCard.add(UiTheme.styleScrollPane(new JScrollPane(issuedDetails)), BorderLayout.CENTER);
+        newSearchAfterIssue.addActionListener(event -> backAction.run());
+        viewMyBookingsAfterIssue.addActionListener(event -> openMyBookingsAction.run());
+        issuedCard.add(actions(newSearchAfterIssue, viewMyBookingsAfterIssue), BorderLayout.SOUTH);
+        stages.add(issuedCard, ISSUED);
+
         add(stages, BorderLayout.CENTER);
         add(status, BorderLayout.SOUTH);
+        setActiveStep(FORM);
     }
 
     public void onReserve(BiConsumer<List<PassengerRequest>, List<VehicleRequest>> action) {
@@ -189,7 +243,12 @@ public final class BookingPanel extends JPanel {
     }
 
     public void onBack(Runnable action) {
+        this.backAction = action;
         back.addActionListener(event -> action.run());
+    }
+
+    public void onOpenMyBookings(Runnable action) {
+        this.openMyBookingsAction = action;
     }
 
     public void open(TripSearchPanel.Selection selection) {
@@ -206,6 +265,7 @@ public final class BookingPanel extends JPanel {
 
     public void showForm(String message) {
         paymentAvailable = false;
+        setActiveStep(FORM);
         layout.show(stages, FORM);
         showMessage(message);
     }
@@ -226,6 +286,7 @@ public final class BookingPanel extends JPanel {
         paymentDetails.setText(details.toString());
         paymentDetails.setCaretPosition(0);
         paymentAvailable = true;
+        setActiveStep(PAYMENT);
         layout.show(stages, PAYMENT);
         showMessage(" ");
     }
@@ -236,6 +297,7 @@ public final class BookingPanel extends JPanel {
                 + "\nΧρεώθηκε: " + currency(confirmation.totalAmount())
                 + "\n\nΑριθμοί εισιτηρίων\n" + String.join("\n", confirmation.ticketNumbers()));
         issuedDetails.setCaretPosition(0);
+        setActiveStep(ISSUED);
         layout.show(stages, ISSUED);
         showMessage(" ");
     }
@@ -274,10 +336,10 @@ public final class BookingPanel extends JPanel {
             Supplier<Object[]> newRow, int minimumRows, String name) {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-        var add = new JButton("Προσθήκη");
+        var add = UiTheme.secondaryButton("Προσθήκη");
         add.setName("add" + name);
         add.addActionListener(event -> model.addRow(newRow.get()));
-        var remove = new JButton("Αφαίρεση τελευταίου");
+        var remove = UiTheme.secondaryButton("Αφαίρεση τελευταίου");
         remove.setName("remove" + name);
         remove.addActionListener(event -> {
             if (finishEditing(table) && model.getRowCount() > minimumRows) {
@@ -289,12 +351,65 @@ public final class BookingPanel extends JPanel {
         var section = UiTheme.surfaceCard();
         section.setLayout(new BorderLayout(0, 8));
         section.add(UiTheme.sectionLabel(title), BorderLayout.NORTH);
-        var scroll = new JScrollPane(table);
-        scroll.getViewport().setBackground(UiTheme.SURFACE);
-        scroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        var scroll = UiTheme.styleScrollPane(new JScrollPane(table));
         section.add(scroll, BorderLayout.CENTER);
         section.add(actions(add, remove), BorderLayout.SOUTH);
         return section;
+    }
+
+    private void setActiveStep(String activeStage) {
+        styleStepLabel(stepForm, FORM.equals(activeStage));
+        styleStepLabel(stepPayment, PAYMENT.equals(activeStage));
+        styleStepLabel(stepIssued, ISSUED.equals(activeStage));
+    }
+
+    private static void styleStepLabel(JLabel label, boolean active) {
+        label.setForeground(active ? UiTheme.PRIMARY : UiTheme.MUTED);
+        label.setFont(label.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN, 12.5f));
+    }
+
+    private static DefaultCellEditor textCellEditor() {
+        var editor = new DefaultCellEditor(UiTheme.styleCompactTextField(new JTextField()));
+        editor.setClickCountToStart(1);
+        return editor;
+    }
+
+    private static final class DatePickerCellEditor extends AbstractCellEditor implements TableCellEditor {
+        private final DatePickerField picker = new DatePickerField(LocalDate.of(1990, 1, 1), true);
+
+        DatePickerCellEditor(JTable owner) {
+            picker.setYearRange(1920, LocalDate.now().getYear());
+            picker.popup().addPopupMenuListener(new PopupMenuListener() {
+                @Override
+                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                }
+
+                @Override
+                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (owner.isEditing()) {
+                            stopCellEditing();
+                        }
+                    });
+                }
+
+                @Override
+                public void popupMenuCanceled(PopupMenuEvent e) {
+                }
+            });
+        }
+
+        @Override
+        public Object getCellEditorValue() {
+            return picker.getText();
+        }
+
+        @Override
+        public Component getTableCellEditorComponent(JTable table, Object value,
+                boolean isSelected, int row, int column) {
+            picker.setText(value == null ? "" : value.toString());
+            return picker;
+        }
     }
 
     private static JPanel actions(Component... components) {
@@ -335,11 +450,10 @@ public final class BookingPanel extends JPanel {
     }
 
     private static JTextArea summaryArea() {
-        var area = new JTextArea();
+        var area = UiTheme.styleTextArea(new JTextArea());
         area.setEditable(false);
         area.setLineWrap(true);
         area.setWrapStyleWord(true);
-        area.setMargin(new Insets(8, 8, 8, 8));
         return area;
     }
 

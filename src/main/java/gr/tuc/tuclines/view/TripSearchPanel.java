@@ -34,6 +34,7 @@ public final class TripSearchPanel extends JPanel {
 
     private final JComboBox<String> origin;
     private final JComboBox<String> destination;
+    private final JButton swapPorts = UiTheme.secondaryButton("⇄");
     private final DatePickerField departureDate;
     private final JButton search = UiTheme.primaryButton("Αναζήτηση");
     private final JButton book = UiTheme.primaryButton("Νέα κράτηση");
@@ -59,13 +60,22 @@ public final class TripSearchPanel extends JPanel {
         setName("tripSearchPanel");
         setBackground(UiTheme.CANVAS);
         setBorder(BorderFactory.createEmptyBorder(14, 20, 18, 20));
-        origin = new JComboBox<>(ports.toArray(String[]::new));
-        destination = new JComboBox<>(ports.toArray(String[]::new));
+        origin = UiTheme.styleComboBox(new JComboBox<>(ports.toArray(String[]::new)));
+        destination = UiTheme.styleComboBox(new JComboBox<>(ports.toArray(String[]::new)));
         destination.setSelectedIndex(ports.size() > 1 ? 1 : -1);
         departureDate = new DatePickerField(initialDate);
         departureDate.setHighlightedDates(highlightedDates);
         origin.setName("originPort");
         destination.setName("destinationPort");
+        swapPorts.setName("swapPorts");
+        swapPorts.setToolTipText("Εναλλαγή λιμανιών");
+        swapPorts.addActionListener(event -> {
+            Object from = origin.getSelectedItem();
+            Object to = destination.getSelectedItem();
+            origin.setSelectedItem(to);
+            destination.setSelectedItem(from);
+            clearSearch();
+        });
         departureDate.setFieldName("departureDate");
         search.setName("searchTrips");
         status.setName("searchStatus");
@@ -82,23 +92,30 @@ public final class TripSearchPanel extends JPanel {
 
         gbc.gridx = 0;
         gbc.weightx = 1.0;
-        gbc.insets = new Insets(0, 0, 0, 12);
+        gbc.insets = new Insets(0, 0, 0, 8);
         fields.add(labelled("Από", origin), gbc);
 
         gbc.gridx = 1;
-        gbc.weightx = 1.0;
-        fields.add(labelled("Προς", destination), gbc);
+        gbc.weightx = 0.0;
+        gbc.insets = new Insets(0, 0, 0, 8);
+        fields.add(swapPorts, gbc);
 
         gbc.gridx = 2;
+        gbc.weightx = 1.0;
+        gbc.insets = new Insets(0, 0, 0, 12);
+        fields.add(labelled("Προς", destination), gbc);
+
+        gbc.gridx = 3;
         gbc.weightx = 1.3;
         fields.add(labelled("Ημερομηνία (ΗΗ/ΜΜ/ΕΕΕΕ)", departureDate), gbc);
 
-        gbc.gridx = 3;
+        gbc.gridx = 4;
         gbc.weightx = 0.0;
         gbc.insets = new Insets(0, 0, 0, 0);
         fields.add(search, gbc);
 
         var filterCard = UiTheme.surfaceCard();
+        filterCard.setLayout(new BorderLayout());
         filterCard.add(fields, BorderLayout.CENTER);
 
         var heading = UiTheme.titleLabel("Αναζήτηση δρομολογίων");
@@ -114,6 +131,10 @@ public final class TripSearchPanel extends JPanel {
         UiTheme.styleTable(table);
         UiTheme.rightAlignColumn(table, 2);
         UiTheme.rightAlignColumn(table, 3);
+        table.getColumnModel().getColumn(0).setPreferredWidth(170);
+        table.getColumnModel().getColumn(1).setPreferredWidth(110);
+        table.getColumnModel().getColumn(2).setPreferredWidth(190);
+        table.getColumnModel().getColumn(3).setPreferredWidth(140);
         book.setName("bookSelectedTrip");
         book.setEnabled(false);
         table.getSelectionModel().addListSelectionListener(event -> {
@@ -124,9 +145,7 @@ public final class TripSearchPanel extends JPanel {
         destination.addItemListener(event -> clearSearch());
         departureDate.addDateChangeListener(this::clearSearch);
 
-        var scroll = new JScrollPane(table);
-        scroll.getViewport().setBackground(UiTheme.SURFACE);
-        scroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        var scroll = UiTheme.styleScrollPane(new JScrollPane(table));
         add(scroll, BorderLayout.CENTER);
 
         var messages = new JPanel(new GridLayout(2, 1));
@@ -225,6 +244,7 @@ public final class TripSearchPanel extends JPanel {
     private void setSearching(boolean searching) {
         origin.setEnabled(!searching);
         destination.setEnabled(!searching);
+        swapPorts.setEnabled(!searching);
         departureDate.setEnabled(!searching);
         search.setEnabled(!searching);
     }

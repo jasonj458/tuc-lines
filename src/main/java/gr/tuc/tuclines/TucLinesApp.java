@@ -49,6 +49,8 @@ public final class TucLinesApp {
                 window.showSearch();
                 search.search(selection.origin(), selection.destination(), selection.departureDate());
             }));
+            bookingPanel.onOpenMyBookings(window::showMyBookings);
+            window.onLeaveBooking(next -> booking.back(ignored -> next.run()));
             window.setVisible(true);
         });
     }
