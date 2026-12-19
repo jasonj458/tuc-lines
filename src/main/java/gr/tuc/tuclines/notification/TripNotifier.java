@@ -104,7 +104,7 @@ public class TripNotifier implements TripStatusListener {
     }
 
     /** Το μήνυμα για κάθε αλλαγή που ενδιαφέρει τον επιβάτη· null για τις υπόλοιπες (π.χ. άνοιγμα check-in). */
-    static String messageFor(Trip trip, TripStatus previousStatus, TripStatus newStatus) {
+    public static String messageFor(Trip trip, TripStatus previousStatus, TripStatus newStatus) {
         String code = trip.getTripCode();
         switch (newStatus) {
             case DELAYED:

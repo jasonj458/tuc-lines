@@ -1,0 +1,16 @@
+package gr.tuc.tuclines.policy;
+
+import gr.tuc.tuclines.model.network.Trip;
+import gr.tuc.tuclines.model.operations.WeatherBulletin;
+
+/**
+ * Πολιτική καιρού (Strategy): αποφασίζει τι γίνεται με ένα δρομολόγιο όταν έρθει δελτίο.
+ *
+ * <p>Η εκφώνηση ζητά οι πολιτικές να αλλάζουν «χωρίς τροποποίηση του υπόλοιπου συστήματος»:
+ * η υπηρεσία καιρού ξέρει μόνο αυτό το interface, οπότε νέα πολιτική = νέα κλάση.</p>
+ */
+public interface WeatherPolicy {
+
+    /** Η απόφαση για το δρομολόγιο· {@link WeatherDecision#none()} αν το δελτίο δεν το αφορά. */
+    WeatherDecision decide(Trip trip, WeatherBulletin bulletin);
+}
