@@ -12,7 +12,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.BookingFixtures;
 import gr.tuc.tuclines.model.booking.BookingStatus;
+import gr.tuc.tuclines.model.network.NetworkFixtures;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 
@@ -20,6 +22,10 @@ import gr.tuc.tuclines.model.network.TripStatus;
 class EdtListenersTest {
 
     private record Event(Object source, Object before, Object after, boolean onEdt) {}
+
+    private static Trip trip(String code) {
+        return NetworkFixtures.trip(NetworkFixtures.bareRoute("R1"), code);
+    }
 
     private static void enqueueFromWorkerThenEdt(Runnable first, Runnable second) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
@@ -38,7 +44,7 @@ class EdtListenersTest {
     @Test
     void tripEventsReachEdtExactlyOnceInSubmissionOrder() throws Exception {
         var seen = new ArrayList<Event>();
-        Trip trip = new Trip();
+        Trip trip = trip("T1");
         var listener = new EdtTripStatusListener((t, a, b) ->
                 seen.add(new Event(t, a, b, SwingUtilities.isEventDispatchThread())));
         enqueueFromWorkerThenEdt(
@@ -51,7 +57,7 @@ class EdtListenersTest {
     @Test
     void bookingEventsReachEdtExactlyOnceInSubmissionOrder() throws Exception {
         var seen = new ArrayList<Event>();
-        Booking booking = new Booking();
+        Booking booking = BookingFixtures.booking("B1");
         var listener = new EdtBookingListener((b, a, c) ->
                 seen.add(new Event(b, a, c, SwingUtilities.isEventDispatchThread())));
         enqueueFromWorkerThenEdt(
@@ -67,8 +73,8 @@ class EdtListenersTest {
         var trips = new EdtTripStatusListener((t, a, b) -> seen.add(t));
         var bookings = new EdtBookingListener((t, a, b) -> seen.add(t));
         Runnable send = () -> {
-            trips.onTripStatusChanged(new Trip(), TripStatus.SCHEDULED, TripStatus.DELAYED);
-            bookings.onBookingStatusChanged(new Booking(), BookingStatus.PENDING, BookingStatus.EXPIRED);
+            trips.onTripStatusChanged(trip("T1"), TripStatus.SCHEDULED, TripStatus.DELAYED);
+            bookings.onBookingStatusChanged(BookingFixtures.booking("B1"), BookingStatus.PENDING, BookingStatus.EXPIRED);
         };
         enqueueFromWorkerThenEdt(send, () -> {
             trips.close();

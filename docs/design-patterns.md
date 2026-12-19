@@ -13,7 +13,7 @@
 | Μοτίβο | Πρόβλημα που λύνει στο TUC Lines | Πακέτο | Εργαστήριο |
 | --- | --- | --- | --- |
 | MVC | — | `model`, `view`, `controller` | 3–4 |
-| Singleton | — | `simulation`, `service` | 5 |
+| Singleton | GUI, λήξεις κρατήσεων και προσομοίωση βλέπουν το ίδιο «τώρα» μέσω του `SystemClock` | `simulation`, `service` | 5 |
 | Factory | — | `service`, `notification` | 5 |
 | DAO | — | `dao`, `dao/json` | 6 |
 | Abstract Factory | — | `dao`, `dao/json` | 6 |

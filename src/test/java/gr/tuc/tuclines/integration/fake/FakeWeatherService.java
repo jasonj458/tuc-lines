@@ -9,13 +9,13 @@ import gr.tuc.tuclines.integration.FetchWindow;
 import gr.tuc.tuclines.interfaces.IntegrationException;
 import gr.tuc.tuclines.interfaces.WeatherService;
 import gr.tuc.tuclines.model.operations.WeatherBulletin;
+import gr.tuc.tuclines.model.operations.WeatherBulletinKind;
 
 /**
  * Fake {@link WeatherService} για tests χωρίς server.
  *
- * <p>Μέχρι να συμπληρωθούν τα πεδία του {@link WeatherBulletin} (F2.4), τα
- * προεπιλεγμένα δελτία είναι δύο σταθερές κενές οντότητες. Μπορεί να αποτύχει
- * σκόπιμα μέσω {@link #failWith(IntegrationException)}.</p>
+ * <p>Τα προεπιλεγμένα δελτία είναι μία απαγόρευση απόπλου και μία πρόγνωση ανέμου.
+ * Μπορεί να αποτύχει σκόπιμα μέσω {@link #failWith(IntegrationException)}.</p>
  */
 public final class FakeWeatherService implements WeatherService {
 
@@ -62,6 +62,14 @@ public final class FakeWeatherService implements WeatherService {
     }
 
     private static List<WeatherBulletin> defaultBulletins() {
-        return List.of(new WeatherBulletin(), new WeatherBulletin());
+        return List.of(sample("W-1", WeatherBulletinKind.SAILING_BAN, null),
+                sample("W-2", WeatherBulletinKind.WIND_FORECAST, 6));
+    }
+
+    /** Δείγμα δελτίου για το λιμάνι CHQ, εκδομένο 5/7/2027 00:30. */
+    public static WeatherBulletin sample(String id, WeatherBulletinKind kind, Integer windBeaufort) {
+        LocalDateTime issued = LocalDateTime.of(2027, 7, 5, 0, 30);
+        return new WeatherBulletin(id, "CHQ", issued, kind, issued.plusHours(1), issued.plusHours(5),
+                windBeaufort, null);
     }
 }

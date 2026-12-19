@@ -1,0 +1,914 @@
+package gr.tuc.tuclines.service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+import gr.tuc.tuclines.interfaces.BookingConfirmation;
+import gr.tuc.tuclines.interfaces.BookingDAO;
+import gr.tuc.tuclines.interfaces.BookingException;
+import gr.tuc.tuclines.interfaces.BookingException.Reason;
+import gr.tuc.tuclines.interfaces.BookingRequest;
+import gr.tuc.tuclines.interfaces.BookingService;
+import gr.tuc.tuclines.interfaces.BookingSummary;
+import gr.tuc.tuclines.interfaces.CancellationQuote;
+import gr.tuc.tuclines.interfaces.DAOFactory;
+import gr.tuc.tuclines.interfaces.Hold;
+import gr.tuc.tuclines.interfaces.InventoryRequest;
+import gr.tuc.tuclines.interfaces.InventoryService;
+import gr.tuc.tuclines.interfaces.PassengerRequest;
+import gr.tuc.tuclines.interfaces.PaymentReceipt;
+import gr.tuc.tuclines.interfaces.PaymentRequest;
+import gr.tuc.tuclines.interfaces.PaymentService;
+import gr.tuc.tuclines.interfaces.PendingBooking;
+import gr.tuc.tuclines.interfaces.PriceDifference;
+import gr.tuc.tuclines.interfaces.PriceQuote;
+import gr.tuc.tuclines.interfaces.PricingRequest;
+import gr.tuc.tuclines.interfaces.PricingService;
+import gr.tuc.tuclines.interfaces.RefundReceipt;
+import gr.tuc.tuclines.interfaces.RefundRequest;
+import gr.tuc.tuclines.interfaces.SeatRequest;
+import gr.tuc.tuclines.interfaces.TripDAO;
+import gr.tuc.tuclines.interfaces.UserDAO;
+import gr.tuc.tuclines.interfaces.VehicleRequest;
+import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.BookingStatus;
+import gr.tuc.tuclines.model.booking.PassengerTicket;
+import gr.tuc.tuclines.model.booking.Payment;
+import gr.tuc.tuclines.model.booking.Ticket;
+import gr.tuc.tuclines.model.booking.TicketStatus;
+import gr.tuc.tuclines.model.booking.TransactionStatus;
+import gr.tuc.tuclines.model.booking.TransactionType;
+import gr.tuc.tuclines.model.booking.VehicleTicket;
+import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.Trip;
+import gr.tuc.tuclines.model.network.TripStatus;
+import gr.tuc.tuclines.model.users.Customer;
+import gr.tuc.tuclines.model.users.PaymentMethodType;
+import gr.tuc.tuclines.model.users.User;
+import gr.tuc.tuclines.policy.RefundPolicy;
+import gr.tuc.tuclines.service.builder.CustomerBookingBuilder;
+import gr.tuc.tuclines.service.builder.PassengerData;
+import gr.tuc.tuclines.service.builder.VehicleData;
+import gr.tuc.tuclines.simulation.SystemClock;
+
+/**
+ * Κύκλος ζωής κράτησης πελάτη (L3–L6): δημιουργία, πληρωμή/έκδοση, λήξη, ακύρωση, τροποποίηση.
+ *
+ * <p>Συνδέει τα κομμάτια χωρίς να τα αντιγράφει:</p>
+ * <ul>
+ *   <li>{@link PricingService} δίνει την τιμή και {@link InventoryService} δεσμεύει τις θέσεις.</li>
+ *   <li>{@link CustomerBookingBuilder} (Builder) φτιάχνει τη σύνθετη {@link Booking} με τα εισιτήριά της.</li>
+ *   <li>Οι μεταβάσεις κατάστασης γίνονται μόνο από τη {@link Booking} (state machine F2.6).</li>
+ *   <li>{@link RefundPolicy} (Strategy) υπολογίζει την επιστροφή στις ακυρώσεις.</li>
+ *   <li>{@link BookingDAO} αποθηκεύει τις κρατήσεις και η ώρα έρχεται από το {@link SystemClock}.</li>
+ * </ul>
+ *
+ * <p>Κανόνας συνέπειας: κάθε αλλαγή θέσεων γίνεται με {@code inventory.settle(...)}, που αλλάζει
+ * τις θέσεις μόνο αν πετύχει η χρέωση ή η επιστροφή. Έτσι η κράτηση και το απόθεμα δεν διαφωνούν.</p>
+ */
+public class BookingLifecycleService implements BookingService {
+
+    /** Ό,τι χρειάζεται η υπηρεσία για μια κράτηση και δεν το κρατά η {@link Booking}. */
+    private static final class Tracking {
+        final Hold hold;                     // η δέσμευση θέσεων στο απόθεμα (id, createdAt, expiresAt)
+        final LocalDateTime priceValidUntil; // λήξη κλειδώματος τιμής (BR-22)
+        final BookingRequest request;        // το αρχικό αίτημα, για νέα τιμολόγηση σε αλλαγή κατηγορίας
+        PaymentMethodType method;            // ο τρόπος πληρωής, για χρέωση διαφοράς
+
+        Tracking(Hold hold, LocalDateTime priceValidUntil, BookingRequest request) {
+            this.hold = hold;
+            this.priceValidUntil = priceValidUntil;
+            this.request = request;
+        }
+    }
+
+    private final TripDAO trips;
+    private final BookingDAO bookings;
+    private final UserDAO users;
+    private final InventoryService inventory;
+    private final PricingService pricing;
+    private final PaymentService payments;
+    private final RefundPolicy refundPolicy;
+
+    private final Map<String, Tracking> tracking = new HashMap<>();
+    // Αβέβαιη συναλλαγή: η κράτηση κλειδώνει μέχρι να ελεγχθεί στον πάροχο (reconcilePayment).
+    private final Map<String, UUID> unresolved = new HashMap<>();
+    private int nextBookingNumber = 1;
+
+    public BookingLifecycleService(DAOFactory daos, InventoryService inventory, PricingService pricing,
+            PaymentService payments, RefundPolicy refundPolicy) {
+        this.trips = daos.getTripDAO();
+        this.bookings = daos.getBookingDAO();
+        this.users = daos.getUserDAO();
+        this.inventory = Objects.requireNonNull(inventory, "inventory");
+        this.pricing = Objects.requireNonNull(pricing, "pricing");
+        this.payments = Objects.requireNonNull(payments, "payments");
+        this.refundPolicy = Objects.requireNonNull(refundPolicy, "refundPolicy");
+    }
+
+    // ---------------- UC-01: δημιουργία (PENDING) ----------------
+    // Οι τυπικές και οι ομαδικές κρατήσεις ακολουθούν τον ίδιο έλεγχο χωρητικότητας.
+
+    @Override
+    public synchronized PendingBooking createBooking(BookingRequest request) throws BookingException {
+        if (request == null) {
+            throw invalid("Λείπει το αίτημα κράτησης.");
+        }
+        Trip trip = trips.findById(request.tripCode())
+                .orElseThrow(() -> invalid("Άγνωστο δρομολόγιο " + request.tripCode() + "."));
+        Customer customer = findCustomer(request.customerUsername());
+
+        // 1. Τιμή (κλειδώνει για 5 λεπτά, BR-22) και έλεγχος αντιστοιχίας πριν από κάθε δέσμευση.
+        PriceQuote quote = pricing.quote(new PricingRequest(request.tripCode(), request.routeCode(),
+                request.departureDate(), request.passengers(), request.vehicles(), request.promoCode()));
+        validateQuote(request.passengers(), request.vehicles(), quote);
+
+        // 2. Η κράτηση με τα εισιτήριά της (Builder) και οι τιμές της προσφοράς πριν το hold.
+        String code = newBookingCode();
+        Booking booking = build(code, trip, customer, request);
+        try {
+            applyQuotePrices(booking, quote);
+        } catch (RuntimeException | Error failure) {
+            customer.removeBooking(booking);
+            throw failure;
+        }
+
+        // 3. Δέσμευση θέσεων· αν αποτύχει, η κράτηση αποσυνδέεται από τον πελάτη.
+        Hold hold;
+        try {
+            // Ίδια προθεσμία για κράτηση και δέσμευση: λήγουν την ίδια στιγμή.
+            hold = inventory.hold(request.tripCode(), inventoryOf(request), booking.getExpiresAt());
+        } catch (BookingException | RuntimeException | Error noRoom) {
+            customer.removeBooking(booking);
+            throw noRoom;
+        }
+
+        // 4. Αποθήκευση· αν αποτύχει μετά το hold, αποδεσμεύονται οι θέσεις και αποσυνδέεται ο πελάτης.
+        try {
+            bookings.save(code, booking);
+        } catch (RuntimeException | Error failure) {
+            releaseOnRollback(hold, failure);
+            customer.removeBooking(booking);
+            throw failure;
+        }
+        tracking.put(code, new Tracking(hold, quote.validUntil(), request));
+        return new PendingBooking(code, request.customerUsername(), hold, quote);
+    }
+
+    // ---------------- UC-10: πληρωμή και έκδοση (CONFIRMED) ----------------
+
+    @Override
+    public synchronized BookingConfirmation confirmBooking(String bookingCode, PaymentRequest payment)
+            throws BookingException {
+        Booking booking = find(bookingCode);
+        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+            throw new BookingException("Τα εισιτήρια έχουν ήδη εκδοθεί.", Reason.ALREADY_ISSUED);
+        }
+        if (expireIfOverdue(booking) || booking.getStatus() == BookingStatus.EXPIRED) {
+            throw expired();
+        }
+        if (booking.getStatus() != BookingStatus.PENDING) {
+            throw new BookingException("Η κράτηση δεν περιμένει πληρωμή.", Reason.NOT_MODIFIABLE);
+        }
+        if (payment == null || !bookingCode.equals(payment.bookingCode())
+                || payment.amount().compareTo(booking.getTotalAmount()) != 0) {
+            throw invalid("Η πληρωμή δεν αντιστοιχεί στο ποσό της κράτησης.");
+        }
+
+        Tracking info = tracking.get(bookingCode);
+        try {
+            // Οι θέσεις οριστικοποιούνται μόνο αν πετύχει η χρέωση. Αν αποτύχει, η κράτηση
+            // μένει PENDING με τις θέσεις της και ο πελάτης ξαναδοκιμάζει (UC-10).
+            inventory.settle(info.hold.holdId(), Optional.of(inventoryOf(booking)), () -> {
+                Payment charge = charge(booking, payment, info);
+                if (!booking.confirmPayment(charge)) {
+                    refund(booking, charge.getAmount(), "Αντιλογισμός πληρωμής ληγμένης κράτησης"); // BR-21
+                    throw expired();
+                }
+            });
+        } catch (BookingException failure) {
+            if (failure.reason() == Reason.HOLD_EXPIRED) {
+                booking.expireIfOverdue();
+            }
+            if (booking.getStatus() == BookingStatus.EXPIRED) {
+                try {
+                    releaseSeats(booking);
+                } catch (BookingException | RuntimeException releaseFailure) {
+                    failure.addSuppressed(releaseFailure);
+                }
+            }
+            throw failure;
+        }
+        info.method = payment.method();
+        bookings.save(bookingCode, booking);
+        return new BookingConfirmation(bookingCode, booking.getStatus(), ticketNumbers(booking.getTickets()),
+                booking.getTotalAmount(), now());
+    }
+
+    // ---------------- UC-27: λήξη απλήρωτων κρατήσεων ----------------
+
+    /**
+     * Κάνει EXPIRED κάθε PENDING κράτηση που πέρασε τη λήξη της και ελευθερώνει τις θέσεις της.
+     * Την καλεί η προσομοίωση ή ένας timer του GUI σε κάθε βήμα του ρολογιού.
+     *
+     * @return οι κωδικοί των κρατήσεων που έληξαν τώρα
+     */
+    public synchronized List<String> expireOverdueBookings() throws BookingException {
+        List<String> expired = new ArrayList<>();
+        for (String code : new ArrayList<>(tracking.keySet())) {
+            Booking booking = bookings.findById(code).orElse(null);
+            // Με αβέβαιη πληρωμή η κράτηση δεν λήγει: ίσως ο πελάτης χρεώθηκε ήδη.
+            if (booking != null && !unresolved.containsKey(code) && expireIfOverdue(booking)) {
+                expired.add(code);
+            }
+        }
+        return expired;
+    }
+
+    // ---------------- UC-32: ακύρωση δρομολογίου ----------------
+
+    /**
+     * Πλήρης επιστροφή σε κάθε επιβεβαιωμένη κράτηση ενός ακυρωμένου δρομολογίου (BR-20).
+     * Την καλεί όποιος ακυρώνει το δρομολόγιο (πολιτική καιρού ή διαχειριστής), αμέσως μετά το
+     * {@code trip.cancel(...)}. Μια κράτηση που αποτυγχάνει δεν σταματά τις υπόλοιπες.
+     *
+     * @return οι κωδικοί των κρατήσεων που δεν επιστράφηκαν (για νέα προσπάθεια ή έλεγχο)
+     */
+    public synchronized List<String> refundCancelledTrip(Trip trip) {
+        if (trip.getStatus() != TripStatus.CANCELLED) {
+            throw new IllegalStateException("trip " + trip.getTripCode() + " is not cancelled");
+        }
+        List<String> failed = new ArrayList<>();
+        // Από το DAO και όχι μόνο από όσες έφτιαξε αυτή η υπηρεσία (π.χ. και κρατήσεις των demo δεδομένων).
+        for (Booking booking : bookings.findAll()) {
+            if (booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED) {
+                continue;
+            }
+            String code = booking.getBookingCode();
+            try {
+                if (unresolved.containsKey(code)) {
+                    throw unresolvedError();
+                }
+                BigDecimal amount = BigDecimal.ZERO;
+                for (Ticket ticket : booking.getTickets()) {
+                    if (ticket.getStatus() != TicketStatus.CANCELLED) {     // ACTIVE και NO_SHOW
+                        amount = amount.add(ticket.getFinalPrice());       // 100%, μαζί με τα τέλη
+                    }
+                }
+                BigDecimal refundAmount = amount;
+                InventoryService.Settlement refundAll = () -> {
+                    if (refundAmount.signum() > 0) {
+                        refund(booking, refundAmount, "Ακύρωση δρομολογίου");
+                    }
+                };
+                Tracking tracked = tracking.get(code);
+                if (tracked != null) {
+                    inventory.settle(tracked.hold.holdId(), Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
+                } else {
+                    refundAll.run();            // χωρίς δέσμευση στο απόθεμα: μόνο η επιστροφή
+                }
+                booking.tripCancelled();
+                bookings.save(code, booking);
+            } catch (BookingException failure) {
+                failed.add(code);
+            }
+        }
+        return failed;
+    }
+
+    // ---------------- UC-08: ακύρωση ----------------
+
+    @Override
+    public synchronized CancellationQuote cancelBooking(String bookingCode, List<String> ticketNumbers)
+            throws BookingException {
+        if (ticketNumbers == null) {
+            throw invalid("Λείπει η λίστα εισιτηρίων.");
+        }
+        Booking booking = findIssued(bookingCode, Reason.NOT_CANCELLABLE);
+
+        // Κενή λίστα = όλα τα ενεργά εισιτήρια.
+        List<Ticket> toCancel = ticketNumbers.isEmpty() ? active(booking) : new ArrayList<>();
+        for (String number : ticketNumbers) {
+            Ticket ticket = activeTicket(booking, number);
+            if (toCancel.contains(ticket)) {
+                throw invalid("Το εισιτήριο " + number + " δόθηκε δύο φορές.");
+            }
+            toCancel.add(ticket);
+        }
+        // BR-05: όχημα δεν ταξιδεύει χωρίς τον οδηγό του.
+        for (Ticket ticket : active(booking)) {
+            if (ticket instanceof VehicleTicket vehicle && toCancel.contains(vehicle.getDriver())
+                    && !toCancel.contains(vehicle)) {
+                throw new BookingException("Ακυρώστε και το όχημα " + vehicle.getLicensePlate()
+                        + " του οδηγού.", Reason.NOT_CANCELLABLE);
+            }
+        }
+
+        // Strategy: η πολιτική αποφασίζει πόσα επιστρέφονται για κάθε εισιτήριο.
+        BigDecimal paid = BigDecimal.ZERO;
+        BigDecimal refund = BigDecimal.ZERO;
+        for (Ticket ticket : toCancel) {
+            paid = paid.add(ticket.getFinalPrice());
+            refund = refund.add(refundPolicy.refund(ticket, booking.getTrip(), now()));
+        }
+
+        List<Ticket> remaining = active(booking);
+        remaining.removeAll(toCancel);
+        BigDecimal refundAmount = refund;
+        inventory.settle(tracking.get(bookingCode).hold.holdId(), inventoryOf(remaining), () -> {
+            if (refundAmount.signum() > 0) {
+                refund(booking, refundAmount, "Ακύρωση εισιτηρίων");
+            }
+        });
+        booking.cancelTickets(toCancel);        // όταν δεν μένει ενεργό εισιτήριο, γίνεται CANCELLED
+        bookings.save(bookingCode, booking);
+        return new CancellationQuote(bookingCode, refundAmount, paid.subtract(refundAmount),
+                "Επιστροφή ναύλου ανάλογα με τον χρόνο ως την αναχώρηση· λιμενικά τέλη πάντα.");
+    }
+
+    // ---------------- UC-18: διόρθωση ονόματος ----------------
+
+    @Override
+    public synchronized BookingSummary renamePassenger(String bookingCode, String ticketNumber, String newFullName)
+            throws BookingException {
+        if (newFullName == null || newFullName.isBlank()) {
+            throw invalid("Λείπει το νέο ονοματεπώνυμο.");
+        }
+        Booking booking = findIssued(bookingCode, Reason.NOT_MODIFIABLE);
+        PassengerTicket ticket = passengerTicket(booking, ticketNumber);
+        String name = newFullName.strip();
+        if (charactersChanged(ticket.getFullName(), name) > 2) {
+            throw new BookingException("Δωρεάν διορθώνονται έως 2 χαρακτήρες του ονόματος.",
+                    Reason.NOT_MODIFIABLE);
+        }
+        ticket.setFullName(name);
+        bookings.save(bookingCode, booking);
+        return summary(booking);
+    }
+
+    // ---------------- UC-17: αλλαγή κατηγορίας θέσης ----------------
+
+    @Override
+    public synchronized PriceDifference quoteCategoryChange(String bookingCode, String ticketNumber,
+            SeatCategory newCategory) throws BookingException {
+        Booking booking = findIssued(bookingCode, Reason.NOT_MODIFIABLE);
+        PassengerTicket ticket = passengerTicket(booking, ticketNumber);
+        BigDecimal due = amountDue(newPrices(booking, ticket, newCategory));
+        return new PriceDifference(bookingCode, ticketNumber, newCategory, due);
+    }
+
+    @Override
+    public synchronized BookingSummary changeCategory(PriceDifference acceptedQuote) throws BookingException {
+        if (acceptedQuote == null) {
+            throw invalid("Λείπει η διαφορά τιμής που δέχτηκε ο πελάτης.");
+        }
+        String code = acceptedQuote.bookingCode();
+        Booking booking = findIssued(code, Reason.NOT_MODIFIABLE);
+        PassengerTicket ticket = passengerTicket(booking, acceptedQuote.ticketNumber());
+        SeatCategory newCategory = acceptedQuote.requestedCategory();
+        Map<PassengerTicket, PriceQuote.PassengerPrice> prices = newPrices(booking, ticket, newCategory);
+        BigDecimal due = amountDue(prices);
+        if (due.compareTo(acceptedQuote.amountDue()) != 0) {
+            throw new BookingException("Η διαφορά τιμής άλλαξε· χρειάζεται νέα επιβεβαίωση.", Reason.PRICE_CHANGED);
+        }
+        if (newCategory == ticket.getSeatCategory()) {
+            return summary(booking);
+        }
+
+        // Οι θέσεις μετά την αλλαγή: ίδια εισιτήρια, αλλά το συγκεκριμένο σε νέα κατηγορία.
+        List<SeatRequest> seats = new ArrayList<>();
+        for (PassengerTicket p : prices.keySet()) {
+            seats.add(new SeatRequest(p == ticket ? newCategory : p.getSeatCategory(), 1));
+        }
+        InventoryRequest after = new InventoryRequest(seats, vehiclesOf(active(booking)));
+        Tracking info = tracking.get(code);
+        inventory.settle(info.hold.holdId(), Optional.of(after), () -> {
+            if (due.signum() > 0) {
+                booking.addPayment(charge(booking, new PaymentRequest(code, due, info.method), null));
+            } else if (due.signum() < 0) {
+                refund(booking, due.negate(), "Αλλαγή κατηγορίας θέσης");
+            }
+        });
+        // Νέες τιμές σε όλους τους ενεργούς επιβάτες (ένα κουπόνι μπορεί να μοιραστεί αλλιώς).
+        ticket.setSeatCategory(newCategory);
+        prices.forEach((p, price) -> p.setPrice(price.fare(), price.discount(), price.portFee(), price.serviceFee()));
+        booking.recalculateTotal();
+        bookings.save(code, booking);
+        return summary(booking);
+    }
+
+    /** Πόσα πρέπει να πληρώσει (θετικό) ή να πάρει πίσω (αρνητικό) ο πελάτης με τις νέες τιμές. */
+    private static BigDecimal amountDue(Map<PassengerTicket, PriceQuote.PassengerPrice> prices) {
+        BigDecimal due = BigDecimal.ZERO;
+        for (Map.Entry<PassengerTicket, PriceQuote.PassengerPrice> entry : prices.entrySet()) {
+            due = due.add(entry.getValue().finalPrice()).subtract(entry.getKey().getFinalPrice());
+        }
+        return due;
+    }
+
+    // ---------------- Αβέβαιες συναλλαγές ----------------
+
+    @Override
+    public synchronized void reconcilePayment(String bookingCode) throws BookingException {
+        UUID attempt = unresolved.get(bookingCode);
+        if (attempt == null) {
+            return;
+        }
+        if (!payments.hasNoPaymentEffect(attempt)) {
+            throw unresolvedError();
+        }
+        unresolved.remove(bookingCode);
+    }
+
+    // ---------------- Πληρωμές ----------------
+
+    /**
+     * Χρεώνει και επιστρέφει την επιτυχημένη {@link Payment}. Η απορριφθείσα πληρωμή καταγράφεται
+     * στην κράτηση και πετά PAYMENT_FAILED. Άγνωστη έκβαση κλειδώνει την κράτηση (PAYMENT_UNRESOLVED).
+     */
+    private Payment charge(Booking booking, PaymentRequest request, Tracking initialHold) throws BookingException {
+        UUID attempt = UUID.randomUUID();
+        PaymentReceipt receipt;
+        try {
+            receipt = payments.charge(request, attempt);
+        } catch (BookingException failure) {
+            if (failure.reason() == Reason.PAYMENT_FAILED) {
+                recordFailed(booking, "FAILED-" + attempt, request.amount());
+                throw failure;
+            }
+            throw markUnresolved(booking, attempt, failure);
+        } catch (RuntimeException failure) {
+            throw markUnresolved(booking, attempt, failure);
+        }
+        if (receipt == null || !request.bookingCode().equals(receipt.bookingCode())
+                || request.amount().compareTo(receipt.amount()) != 0 || request.method() != receipt.method()) {
+            throw markUnresolved(booking, attempt, null);       // απόδειξη για άλλη συναλλαγή
+        }
+        if (receipt.status() == TransactionStatus.FAILED) {
+            String transactionId = receipt.transactionId().isBlank() ? "FAILED-" + attempt : receipt.transactionId();
+            recordFailed(booking, transactionId, request.amount());
+            throw new BookingException("Η πληρωμή απορρίφθηκε.", Reason.PAYMENT_FAILED);
+        }
+        if (receipt.status() != TransactionStatus.SUCCEEDED
+                || receipt.transactionId().isBlank()
+                || !isValidPaymentTimestamp(booking, initialHold, receipt.paidAt())) {
+            throw markUnresolved(booking, attempt, null);
+        }
+        Payment payment = new Payment(receipt.transactionId(), TransactionType.CHARGE, receipt.amount(),
+                receipt.paidAt());
+        payment.setStatus(TransactionStatus.SUCCEEDED);
+        return payment;
+    }
+
+    private static boolean isValidPaymentTimestamp(Booking booking, Tracking initialHold, LocalDateTime paidAt) {
+        if (initialHold != null) {
+            return !paidAt.isBefore(initialHold.hold.createdAt())
+                    && !paidAt.isAfter(initialHold.hold.expiresAt())
+                    && !paidAt.isAfter(initialHold.priceValidUntil)
+                    && !paidAt.isAfter(booking.getExpiresAt());
+        }
+        return !paidAt.isBefore(booking.getCreatedAt());
+    }
+
+    /** Επιστρέφει χρήματα και καταγράφει την επιστροφή στην κράτηση. */
+    private void refund(Booking booking, BigDecimal amount, String reason) throws BookingException {
+        UUID attempt = UUID.randomUUID();
+        RefundReceipt receipt;
+        try {
+            receipt = payments.refund(new RefundRequest(booking.getBookingCode(), amount, reason), attempt);
+        } catch (BookingException failure) {
+            if (failure.reason() == Reason.PAYMENT_FAILED) {
+                throw failure;          // οριστική άρνηση: τίποτα δεν άλλαξε, ο πελάτης ξαναδοκιμάζει
+            }
+            throw markUnresolved(booking, attempt, failure);
+        } catch (RuntimeException failure) {
+            throw markUnresolved(booking, attempt, failure);
+        }
+        if (receipt == null || !booking.getBookingCode().equals(receipt.bookingCode())
+                || amount.compareTo(receipt.amount()) != 0) {
+            throw markUnresolved(booking, attempt, null);
+        }
+        if (receipt.status() == TransactionStatus.FAILED) {
+            throw new BookingException("Η επιστροφή απορρίφθηκε.", Reason.PAYMENT_FAILED);
+        }
+        if (receipt.status() != TransactionStatus.SUCCEEDED || receipt.transactionId().isBlank()) {
+            throw markUnresolved(booking, attempt, null);
+        }
+        Payment payment = new Payment(receipt.transactionId(), TransactionType.REFUND, receipt.amount(),
+                receipt.refundedAt());
+        payment.setStatus(TransactionStatus.SUCCEEDED);
+        payment.setReason(reason);
+        booking.addPayment(payment);
+    }
+
+    private void recordFailed(Booking booking, String transactionId, BigDecimal amount) {
+        Payment failed = new Payment(transactionId, TransactionType.CHARGE, amount, now());
+        failed.setStatus(TransactionStatus.FAILED);
+        if (booking.getStatus() == BookingStatus.PENDING) {
+            booking.paymentFailed(failed);      // μένει PENDING (Booking.puml)
+        } else {
+            booking.addPayment(failed);
+        }
+        bookings.save(booking.getBookingCode(), booking);
+    }
+
+    private BookingException markUnresolved(Booking booking, UUID attempt, Throwable cause) {
+        unresolved.put(booking.getBookingCode(), attempt);
+        return new BookingException("Η συναλλαγή πρέπει να ελεγχθεί πριν από νέα ενέργεια.",
+                Reason.PAYMENT_UNRESOLVED, cause);
+    }
+
+    private static BookingException unresolvedError() {
+        return new BookingException("Η συναλλαγή πρέπει να ελεγχθεί πριν από νέα ενέργεια.",
+                Reason.PAYMENT_UNRESOLVED);
+    }
+
+    // ---------------- Βοηθητικές ----------------
+
+    /** Αν η PENDING κράτηση έληξε, γίνεται EXPIRED και οι θέσεις της ελευθερώνονται. */
+    private boolean expireIfOverdue(Booking booking) throws BookingException {
+        if (!booking.expireIfOverdue()) {
+            return false;
+        }
+        releaseSeats(booking);
+        return true;
+    }
+
+    /** Ελευθερώνει τις θέσεις μιας κράτησης που δεν πληρώθηκε. */
+    private void releaseSeats(Booking booking) throws BookingException {
+        try {
+            inventory.release(tracking.get(booking.getBookingCode()).hold.holdId());
+        } catch (BookingException alreadyGone) {
+            if (alreadyGone.reason() != Reason.HOLD_NOT_FOUND) {    // το απόθεμα την είχε ήδη λήξει
+                throw alreadyGone;
+            }
+        }
+        bookings.save(booking.getBookingCode(), booking);
+    }
+
+    private Booking build(String code, Trip trip, Customer customer, BookingRequest request)
+            throws BookingException {
+        // Το συμβόλαιο δεν έχει έγγραφο ταυτότητας· ο οδηγός ορίζεται με τη θέση του επιβάτη στη λίστα.
+        CustomerBookingBuilder builder = new CustomerBookingBuilder();
+        builder.forCustomer(customer).withBookingCode(code).forTrip(trip);
+        for (int i = 0; i < request.passengers().size(); i++) {
+            PassengerRequest p = request.passengers().get(i);
+            builder.addPassenger(new PassengerData(p.fullName(), "P" + i, p.category(), p.seatCategory(),
+                    p.discountDocumentNumber(), p.specialNeeds()));
+        }
+        for (VehicleRequest v : request.vehicles()) {
+            builder.addVehicle(new VehicleData(v.licensePlate(), v.category(), "P" + v.driverPassengerIndex()));
+        }
+        try {
+            return builder.build();
+        } catch (IllegalStateException | IllegalArgumentException wrong) {
+            throw new BookingException("Μη έγκυρη κράτηση: " + wrong.getMessage(), Reason.INVALID_REQUEST, wrong);
+        }
+    }
+
+    /**
+     * Νέες τιμές των ενεργών επιβατών, με το {@code changed} στη ζητούμενη κατηγορία.
+     * Τιμολογούνται όλοι μαζί, ώστε ένα σταθερό κουπόνι να μοιραστεί σωστά (BR-19)
+     * και να μη δοθεί ολόκληρο σε έναν επιβάτη (ούτε να ξαναδοθεί το μερίδιο όσων ακυρώθηκαν).
+     */
+    private Map<PassengerTicket, PriceQuote.PassengerPrice> newPrices(Booking booking, PassengerTicket changed,
+            SeatCategory category) throws BookingException {
+        if (category == null) {
+            throw invalid("Λείπει η νέα κατηγορία θέσης.");
+        }
+        BookingRequest original = tracking.get(booking.getBookingCode()).request;
+        List<PassengerTicket> tickets = new ArrayList<>();
+        List<PassengerRequest> currentPassengers = new ArrayList<>();
+        List<PassengerRequest> passengers = new ArrayList<>();
+        boolean hasCancelledPassenger = false;
+        int index = 0;                      // θέση του επιβάτη στο αρχικό αίτημα
+        for (Ticket t : booking.getTickets()) {
+            if (t instanceof PassengerTicket p) {
+                PassengerRequest before = original.passengers().get(index++);
+                if (p.getStatus() == TicketStatus.ACTIVE) {
+                    SeatCategory seat = p == changed ? category : p.getSeatCategory();
+                    tickets.add(p);
+                    currentPassengers.add(new PassengerRequest(p.getFullName(), before.dateOfBirth(), before.category(),
+                            p.getSeatCategory(), before.discountDocumentNumber(), before.specialNeeds()));
+                    passengers.add(new PassengerRequest(p.getFullName(), before.dateOfBirth(), before.category(),
+                            seat, before.discountDocumentNumber(), before.specialNeeds()));
+                } else if (p.getStatus() == TicketStatus.CANCELLED) {
+                    hasCancelledPassenger = true;
+                }
+            }
+        }
+        if (hasCancelledPassenger && original.promoCode() != null && !original.promoCode().isBlank()) {
+            PriceQuote currentWithPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                    original.departureDate(), currentPassengers, List.of(), original.promoCode()));
+            validateQuote(currentPassengers, List.of(), currentWithPromo);
+            BigDecimal currentDiscountSum = BigDecimal.ZERO;
+            for (PassengerTicket activeTicket : tickets) {
+                currentDiscountSum = currentDiscountSum.add(activeTicket.getDiscountAmount());
+            }
+            if (currentWithPromo.discountTotal().compareTo(currentDiscountSum) > 0) {
+                PriceQuote currentNoPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                        original.departureDate(), currentPassengers, List.of(), null));
+                validateQuote(currentPassengers, List.of(), currentNoPromo);
+                BigDecimal remainingCoupon = currentDiscountSum.subtract(currentNoPromo.discountTotal())
+                        .max(BigDecimal.ZERO);
+
+                PriceQuote newNoPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                        original.departureDate(), passengers, List.of(), null));
+                validateQuote(passengers, List.of(), newNoPromo);
+                return distributeRemainingCoupon(tickets, newNoPromo.passengers(), remainingCoupon);
+            }
+        }
+        PriceQuote quote = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                original.departureDate(), passengers, List.of(), original.promoCode()));
+        validateQuote(passengers, List.of(), quote);
+        Map<PassengerTicket, PriceQuote.PassengerPrice> prices = new LinkedHashMap<>();
+        for (int i = 0; i < tickets.size(); i++) {
+            prices.put(tickets.get(i), quote.passengers().get(i));
+        }
+        return prices;
+    }
+
+    private static Map<PassengerTicket, PriceQuote.PassengerPrice> distributeRemainingCoupon(
+            List<PassengerTicket> tickets, List<PriceQuote.PassengerPrice> baseLines, BigDecimal remainingCoupon) {
+        int count = tickets.size();
+        BigDecimal[] net = new BigDecimal[count];
+        BigDecimal netTotal = BigDecimal.ZERO;
+        for (int i = 0; i < count; i++) {
+            PriceQuote.PassengerPrice line = baseLines.get(i);
+            net[i] = line.fare().subtract(line.discount()).max(BigDecimal.ZERO);
+            netTotal = netTotal.add(net[i]);
+        }
+
+        BigDecimal[] extraDiscount = new BigDecimal[count];
+        for (int i = 0; i < count; i++) {
+            extraDiscount[i] = BigDecimal.ZERO;
+        }
+        if (netTotal.signum() > 0 && remainingCoupon.signum() > 0) {
+            BigDecimal coupon = remainingCoupon.setScale(2, RoundingMode.HALF_UP).min(netTotal);
+            BigDecimal[] remainingNet = new BigDecimal[count];
+            BigDecimal left = coupon;
+            for (int i = 0; i < count; i++) {
+                BigDecimal base = coupon.multiply(net[i]).divide(netTotal, 2, RoundingMode.DOWN);
+                BigDecimal applied = base.min(net[i]);
+                extraDiscount[i] = applied;
+                remainingNet[i] = net[i].subtract(applied);
+                left = left.subtract(applied);
+            }
+            while (left.signum() > 0) {
+                boolean progressed = false;
+                for (int i = count - 1; i >= 0 && left.signum() > 0; i--) {
+                    if (remainingNet[i].signum() > 0) {
+                        BigDecimal step = left.min(remainingNet[i]);
+                        extraDiscount[i] = extraDiscount[i].add(step);
+                        remainingNet[i] = remainingNet[i].subtract(step);
+                        left = left.subtract(step);
+                        progressed = true;
+                    }
+                }
+                if (!progressed) {
+                    break;
+                }
+            }
+        }
+
+        Map<PassengerTicket, PriceQuote.PassengerPrice> prices = new LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            PriceQuote.PassengerPrice line = baseLines.get(i);
+            BigDecimal totalDiscount = line.discount().add(extraDiscount[i]);
+            BigDecimal finalPrice = line.fare().subtract(totalDiscount).add(line.portFee()).add(line.serviceFee());
+            prices.put(tickets.get(i), new PriceQuote.PassengerPrice(line.fullName(), line.seatCategory(),
+                    line.fare(), totalDiscount, line.portFee(), line.serviceFee(), finalPrice));
+        }
+        return prices;
+    }
+
+    private static void applyQuotePrices(Booking booking, PriceQuote quote) {
+        List<Ticket> tickets = booking.getTickets();
+        int passengers = quote.passengers().size();
+        for (int i = 0; i < passengers; i++) {
+            PriceQuote.PassengerPrice line = quote.passengers().get(i);
+            tickets.get(i).setPrice(line.fare(), line.discount(), line.portFee(), line.serviceFee());
+        }
+        for (int i = 0; i < quote.vehicles().size(); i++) {
+            BigDecimal fare = quote.vehicles().get(i).fare();
+            tickets.get(passengers + i).setPrice(fare, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        }
+        booking.recalculateTotal();
+    }
+
+    private void releaseOnRollback(Hold hold, Throwable primary) {
+        try {
+            inventory.release(hold.holdId());
+        } catch (BookingException | RuntimeException releaseFailure) {
+            primary.addSuppressed(releaseFailure);
+        }
+    }
+
+    private static void validateQuote(List<PassengerRequest> passengers, List<VehicleRequest> vehicles,
+            PriceQuote quote) throws BookingException {
+        if (quote == null
+                || quote.passengers().size() != passengers.size()
+                || quote.vehicles().size() != vehicles.size()) {
+            throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+        }
+        BigDecimal expectedTotal = BigDecimal.ZERO;
+        for (int i = 0; i < passengers.size(); i++) {
+            PassengerRequest req = passengers.get(i);
+            PriceQuote.PassengerPrice line = quote.passengers().get(i);
+            if (!req.fullName().equals(line.fullName()) || req.seatCategory() != line.seatCategory()
+                    || line.fare().signum() < 0 || line.discount().signum() < 0
+                    || line.portFee().signum() < 0 || line.serviceFee().signum() < 0
+                    || line.discount().compareTo(line.fare()) > 0) {
+                throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+            }
+            BigDecimal computedFinal = line.fare().subtract(line.discount())
+                    .add(line.portFee()).add(line.serviceFee());
+            if (line.finalPrice().compareTo(computedFinal) != 0) {
+                throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+            }
+            expectedTotal = expectedTotal.add(line.finalPrice());
+        }
+        for (int i = 0; i < vehicles.size(); i++) {
+            VehicleRequest req = vehicles.get(i);
+            PriceQuote.VehiclePrice line = quote.vehicles().get(i);
+            if (req.category() != line.category() || !req.licensePlate().equals(line.licensePlate())
+                    || line.fare().signum() < 0) {
+                throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+            }
+            expectedTotal = expectedTotal.add(line.fare());
+        }
+        if (quote.totalAmount().compareTo(expectedTotal) != 0) {
+            throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+        }
+    }
+
+    /** Επιβεβαιωμένη κράτηση πριν το κλείσιμο του check-in, αλλιώς σφάλμα με τον δοσμένο λόγο. */
+    private Booking findIssued(String bookingCode, Reason notAllowed) throws BookingException {
+        Booking booking = find(bookingCode);
+        TripStatus trip = booking.getTrip().getStatus();
+        // Σε ακυρωμένο δρομολόγιο η επιστροφή 100% γίνεται από τη ροή ακύρωσης δρομολογίου (BR-20).
+        boolean closed = trip == TripStatus.CHECK_IN_CLOSED || trip == TripStatus.DEPARTED
+                || trip == TripStatus.COMPLETED || trip == TripStatus.CANCELLED;
+        if (booking.getStatus() != BookingStatus.CONFIRMED || closed) {
+            throw new BookingException("Η ενέργεια επιτρέπεται μόνο σε επιβεβαιωμένη κράτηση ανοιχτού δρομολογίου πριν το check-in.",
+                    notAllowed);
+        }
+        return booking;
+    }
+
+    private Booking find(String bookingCode) throws BookingException {
+        if (bookingCode == null || bookingCode.isBlank()) {
+            throw invalid("Λείπει ο κωδικός κράτησης.");
+        }
+        if (unresolved.containsKey(bookingCode)) {
+            throw unresolvedError();
+        }
+        Booking booking = bookings.findById(bookingCode).orElse(null);
+        if (booking == null || !tracking.containsKey(bookingCode)) {
+            throw new BookingException("Άγνωστη κράτηση " + bookingCode + ".", Reason.BOOKING_NOT_FOUND);
+        }
+        return booking;
+    }
+
+    private Customer findCustomer(String username) throws BookingException {
+        User user = users.findById(username).orElse(null);
+        if (!(user instanceof Customer)) {
+            throw invalid("Άγνωστος πελάτης " + username + ".");
+        }
+        return (Customer) user;
+    }
+
+    private static Ticket activeTicket(Booking booking, String number) throws BookingException {
+        for (Ticket ticket : booking.getTickets()) {
+            if (ticket.getTicketNumber().equals(number) && ticket.getStatus() == TicketStatus.ACTIVE) {
+                return ticket;
+            }
+        }
+        throw new BookingException("Άγνωστο ή ανενεργό εισιτήριο " + number + ".", Reason.TICKET_NOT_FOUND);
+    }
+
+    private static PassengerTicket passengerTicket(Booking booking, String number) throws BookingException {
+        if (activeTicket(booking, number) instanceof PassengerTicket passenger) {
+            return passenger;
+        }
+        throw new BookingException("Το εισιτήριο " + number + " δεν είναι επιβάτη.", Reason.TICKET_NOT_FOUND);
+    }
+
+    private static List<Ticket> active(Booking booking) {
+        List<Ticket> active = new ArrayList<>();
+        for (Ticket ticket : booking.getTickets()) {
+            if (ticket.getStatus() == TicketStatus.ACTIVE) {
+                active.add(ticket);
+            }
+        }
+        return active;
+    }
+
+    /** Οι θέσεις που πιάνει το αίτημα: πλήθος επιβατών ανά κατηγορία και τα οχήματα. */
+    private static InventoryRequest inventoryOf(BookingRequest request) {
+        Map<SeatCategory, Integer> counts = new LinkedHashMap<>();
+        for (PassengerRequest p : request.passengers()) {
+            counts.merge(p.seatCategory(), 1, Integer::sum);
+        }
+        List<SeatRequest> seats = new ArrayList<>();
+        counts.forEach((category, count) -> seats.add(new SeatRequest(category, count)));
+        return new InventoryRequest(seats, request.vehicles());
+    }
+
+    private static InventoryRequest inventoryOf(Booking booking) {
+        return inventoryOf(active(booking)).orElseThrow();
+    }
+
+    /** Οι θέσεις των δοσμένων εισιτηρίων· κενό αν δεν μένει κανένα (πλήρης ακύρωση). */
+    private static Optional<InventoryRequest> inventoryOf(List<Ticket> tickets) {
+        if (tickets.isEmpty()) {
+            return Optional.empty();
+        }
+        List<SeatRequest> seats = new ArrayList<>();
+        for (Ticket t : tickets) {
+            if (t instanceof PassengerTicket p) {
+                seats.add(new SeatRequest(p.getSeatCategory(), 1));
+            }
+        }
+        return Optional.of(new InventoryRequest(seats, vehiclesOf(tickets)));
+    }
+
+    private static List<VehicleRequest> vehiclesOf(List<Ticket> tickets) {
+        List<VehicleRequest> vehicles = new ArrayList<>();
+        for (Ticket t : tickets) {
+            if (t instanceof VehicleTicket v) {
+                // Το απόθεμα μετρά μόνο κατηγορία οχήματος· ο οδηγός ελέγχθηκε ήδη στην κράτηση.
+                vehicles.add(new VehicleRequest(v.getVehicleCategory(), v.getLicensePlate(), 0));
+            }
+        }
+        return vehicles;
+    }
+
+    private static List<String> ticketNumbers(List<Ticket> tickets) {
+        List<String> numbers = new ArrayList<>();
+        for (Ticket ticket : tickets) {
+            numbers.add(ticket.getTicketNumber());
+        }
+        return numbers;
+    }
+
+    /** Πόσοι χαρακτήρες άλλαξαν (απόσταση Levenshtein: προσθήκη, διαγραφή ή αλλαγή γράμματος). */
+    static int charactersChanged(String from, String to) {
+        int[] previous = new int[to.length() + 1];
+        for (int j = 0; j <= to.length(); j++) {
+            previous[j] = j;
+        }
+        for (int i = 1; i <= from.length(); i++) {
+            int[] current = new int[to.length() + 1];
+            current[0] = i;
+            for (int j = 1; j <= to.length(); j++) {
+                int change = from.charAt(i - 1) == to.charAt(j - 1) ? 0 : 1;
+                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1), previous[j - 1] + change);
+            }
+            previous = current;
+        }
+        return previous[to.length()];
+    }
+
+    private BookingSummary summary(Booking booking) {
+        // Μετρούν μόνο τα ενεργά εισιτήρια: τα ακυρωμένα δεν ανήκουν πια στο σύνολο.
+        int passengers = 0;
+        BigDecimal total = BigDecimal.ZERO;
+        for (Ticket ticket : active(booking)) {
+            total = total.add(ticket.getFinalPrice());
+            if (ticket instanceof PassengerTicket) {
+                passengers++;
+            }
+        }
+        return new BookingSummary(booking.getBookingCode(), booking.getStatus(), passengers, total, now());
+    }
+
+    private String newBookingCode() {
+        String code;
+        do {
+            code = "BK" + nextBookingNumber++;
+        } while (bookings.findById(code).isPresent());
+        return code;
+    }
+
+    private static LocalDateTime now() {
+        return SystemClock.getInstance().now();
+    }
+
+    private static BookingException expired() {
+        return new BookingException("Η κράτηση έληξε· οι θέσεις αποδεσμεύτηκαν.", Reason.HOLD_EXPIRED);
+    }
+
+    private static BookingException invalid(String message) {
+        return new BookingException(message, Reason.INVALID_REQUEST);
+    }
+}

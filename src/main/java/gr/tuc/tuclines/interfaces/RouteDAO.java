@@ -16,7 +16,12 @@ public interface RouteDAO {
     /** Επιστρέφει όλες τις γραμμές με τη σειρά εισαγωγής. */
     List<Route> findAll();
 
-    /** Αποθηκεύει ή αντικαθιστά τη γραμμή με κλειδί {@code routeCode}. */
+    /**
+     * Αποθηκεύει ή αντικαθιστά τη γραμμή με κλειδί {@code routeCode}.
+     * Κάθε υλοποίηση καλεί πρώτα {@link Route#validate()} (πολλαπλότητα {@code 1..*}).
+     *
+     * @throws IllegalStateException αν η γραμμή δεν έχει κανένα τιμολόγιο
+     */
     void save(String routeCode, Route route);
 
     /** Διαγράφει τη γραμμή με κωδικό {@code routeCode}, αν υπάρχει. */
