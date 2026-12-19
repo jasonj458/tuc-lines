@@ -230,6 +230,48 @@ public class BookingLifecycleService implements BookingService {
         return expired;
     }
 
+    // ---------------- UC-32: ακύρωση δρομολογίου ----------------
+
+    /**
+     * Πλήρης επιστροφή σε κάθε επιβεβαιωμένη κράτηση ενός ακυρωμένου δρομολογίου (BR-20).
+     * Την καλεί όποιος ακυρώνει το δρομολόγιο (πολιτική καιρού ή διαχειριστής), αμέσως μετά το
+     * {@code trip.cancel(...)}. Μια κράτηση που αποτυγχάνει δεν σταματά τις υπόλοιπες.
+     *
+     * @return οι κωδικοί των κρατήσεων που δεν επιστράφηκαν (για νέα προσπάθεια ή έλεγχο)
+     */
+    public synchronized List<String> refundCancelledTrip(Trip trip) {
+        if (trip.getStatus() != TripStatus.CANCELLED) {
+            throw new IllegalStateException("trip " + trip.getTripCode() + " is not cancelled");
+        }
+        List<String> failed = new ArrayList<>();
+        for (String code : new ArrayList<>(tracking.keySet())) {
+            Booking booking = bookings.findById(code).orElse(null);
+            if (booking == null || booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED) {
+                continue;
+            }
+            try {
+                if (unresolved.containsKey(code)) {
+                    throw unresolvedError();
+                }
+                BigDecimal amount = BigDecimal.ZERO;
+                for (Ticket ticket : active(booking)) {
+                    amount = amount.add(ticket.getFinalPrice());       // 100%, μαζί με τα τέλη
+                }
+                BigDecimal refundAmount = amount;
+                inventory.settle(tracking.get(code).holdId, Optional.empty(), () -> {
+                    if (refundAmount.signum() > 0) {
+                        refund(booking, refundAmount, "Ακύρωση δρομολογίου");
+                    }
+                });
+                booking.tripCancelled();
+                bookings.save(code, booking);
+            } catch (BookingException failure) {
+                failed.add(code);
+            }
+        }
+        return failed;
+    }
+
     // ---------------- UC-08: ακύρωση ----------------
 
     @Override
