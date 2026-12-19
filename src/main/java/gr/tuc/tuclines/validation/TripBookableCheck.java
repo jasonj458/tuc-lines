@@ -5,12 +5,16 @@ import gr.tuc.tuclines.model.users.AgencyRequestType;
 import java.util.Optional;
 import java.util.Set;
 
-/** 2ος κρίκος: το δρομολόγιο ισχύει. Δεν αφορά την εξόφληση (SETTLEMENT), που δεν έχει δρομολόγιο. */
+/**
+ * 3ος κρίκος: το δρομολόγιο δέχεται νέες πωλήσεις (RESERVE, ISSUE). Δεν αφορά την ακύρωση, που
+ * επιτρέπεται και για δρομολόγιο που έχει αναχωρήσει (επιστροφή χρημάτων), ούτε την εξόφληση.
+ * Το αν επιτρέπεται η ακύρωση ακόμα (πριν κλείσει το check-in) το ελέγχει η Booking.cancel().
+ */
 public class TripBookableCheck extends RequestCheck {
 
     @Override
     protected Set<AgencyRequestType> appliesTo() {
-        return Set.of(AgencyRequestType.RESERVE, AgencyRequestType.ISSUE, AgencyRequestType.CANCEL);
+        return Set.of(AgencyRequestType.RESERVE, AgencyRequestType.ISSUE);
     }
 
     @Override
