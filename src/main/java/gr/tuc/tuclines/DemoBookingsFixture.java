@@ -5,16 +5,23 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.BookingQueryService;
 import gr.tuc.tuclines.interfaces.BookingRequest;
 import gr.tuc.tuclines.interfaces.BookingService;
+import gr.tuc.tuclines.interfaces.InventoryService;
 import gr.tuc.tuclines.interfaces.PassengerRequest;
 import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.PendingBooking;
+import gr.tuc.tuclines.interfaces.TripSearchService;
 import gr.tuc.tuclines.interfaces.VehicleRequest;
 import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.network.Port;
@@ -36,51 +43,126 @@ import gr.tuc.tuclines.service.BookingLifecycleService;
 import gr.tuc.tuclines.service.BookingQueryServiceImpl;
 import gr.tuc.tuclines.service.TariffPricingService;
 import gr.tuc.tuclines.service.TripInventoryService;
+import gr.tuc.tuclines.service.TripSearchServiceImpl;
 import gr.tuc.tuclines.service.stub.StubPaymentService;
 import gr.tuc.tuclines.simulation.SystemClock;
 
-/** Αρχικά δεδομένα επίδειξης για προβολή, τροποποίηση και ακύρωση κρατήσεων (#37). */
-final class DemoBookingsFixture {
+/**
+ * Shared demo dataset and real services for search, booking, and my-bookings screens.
+ */
+public final class DemoBookingsFixture {
 
-    private static final String CUSTOMER_ID = "demo-customer";
+    public static final String CUSTOMER_ID = "demo-customer";
 
-    final BookingQueryService queryService;
-    final BookingService bookingService;
+    private static final Map<String, String> PORT_CODES_BY_NAME = Map.of(
+            "Χανιά", "CHQ",
+            "Πειραιάς", "PIR",
+            "Ηράκλειο", "HER",
+            "Σαντορίνη", "JTR",
+            "Μήλος", "MLO"
+    );
 
-    private DemoBookingsFixture(BookingQueryService queryService, BookingService bookingService) {
-        this.queryService = queryService;
+    public final TripSearchService tripSearchService;
+    public final InventoryService inventoryService;
+    public final BookingService bookingService;
+    public final BookingQueryService queryService;
+    public final Function<String, String> routeCodeLookup;
+    public final List<String> portNames;
+    public final LocalDate defaultSearchDate;
+    public final Set<LocalDate> scheduledDates;
+
+    private DemoBookingsFixture(
+            TripSearchService tripSearchService,
+            InventoryService inventoryService,
+            BookingService bookingService,
+            BookingQueryService queryService,
+            Function<String, String> routeCodeLookup,
+            List<String> portNames,
+            LocalDate defaultSearchDate,
+            Set<LocalDate> scheduledDates) {
+        this.tripSearchService = tripSearchService;
+        this.inventoryService = inventoryService;
         this.bookingService = bookingService;
+        this.queryService = queryService;
+        this.routeCodeLookup = routeCodeLookup;
+        this.portNames = portNames;
+        this.defaultSearchDate = defaultSearchDate;
+        this.scheduledDates = scheduledDates;
     }
 
-    static DemoBookingsFixture create() {
+    public static DemoBookingsFixture create() {
         var daos = new InMemoryDAOFactory();
         var chania = new Port("CHQ", "Σούδα", "Χανιά", new BigDecimal("2.00"));
         var piraeus = new Port("PIR", "Πειραιάς", "Πειραιάς", new BigDecimal("2.50"));
         var heraklion = new Port("HER", "Ηράκλειο", "Ηράκλειο", new BigDecimal("2.00"));
         var santorini = new Port("JTR", "Αθηνιός", "Σαντορίνη", new BigDecimal("2.00"));
+        var milos = new Port("MLO", "Αδάμαντας", "Μήλος", new BigDecimal("1.80"));
+        List<Port> ports = List.of(chania, piraeus, heraklion, santorini, milos);
 
-        var ship = new Ship("S1", "Κύδων Παλάς", Duration.ofHours(1));
-        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 120));
-        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.NUMBERED_SEAT, 60));
-        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.CABIN_2_BED, 20));
-        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.CABIN_4_BED, 12));
-        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.CAR, 40));
-        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.MOTORCYCLE, 20));
-        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.TRUCK, 10));
+        var ship1 = createShip("S1", "Κύδων Παλάς", 120, 60, 20, 12, 40, 20, 10);
+        var ship2 = createShip("S2", "Φαιστός Παλάς", 100, 50, 16, 10, 35, 18, 8);
 
-        LocalDateTime dep1 = SystemClock.getInstance().now().plusDays(10)
-                .withHour(21).withMinute(0).withSecond(0).withNano(0);
-        LocalDateTime dep2 = dep1.plusDays(3).withHour(9).withMinute(0);
+        LocalDate baseDate = SystemClock.getInstance().now().toLocalDate().plusDays(1);
+        LocalDate dep1Date = baseDate.plusDays(9);
+        LocalDate dep2Date = dep1Date.plusDays(3);
 
-        var r1 = createRoute("CHQ-PIR", chania, piraeus, ship, dep1.toLocalDate());
-        var r2 = createRoute("HER-JTR", heraklion, santorini, ship, dep2.toLocalDate());
-        daos.getRouteDAO().save(r1.getRouteCode(), r1);
-        daos.getRouteDAO().save(r2.getRouteCode(), r2);
+        Map<String, Route> routesByCode = new HashMap<>();
+        for (int i = 0; i < ports.size(); i++) {
+            for (int j = 0; j < ports.size(); j++) {
+                if (i == j) {
+                    continue;
+                }
+                Port from = ports.get(i);
+                Port to = ports.get(j);
+                String code = from.getPortCode() + "-" + to.getPortCode();
+                LocalTime depTime = (i + j) % 2 == 0 ? LocalTime.of(9, 0) : LocalTime.of(21, 0);
+                Duration duration = estimateDuration(from.getPortCode(), to.getPortCode());
+                Ship defaultShip = (i + j) % 2 == 0 ? ship1 : ship2;
+                if ("CHQ-PIR".equals(code)) {
+                    depTime = LocalTime.of(21, 0);
+                    defaultShip = ship1;
+                } else if ("HER-JTR".equals(code)) {
+                    depTime = LocalTime.of(9, 0);
+                    defaultShip = ship1;
+                }
+                Route route = createRoute(code, depTime, duration, from, to, defaultShip, baseDate);
+                daos.getRouteDAO().save(code, route);
+                routesByCode.put(code, route);
+            }
+        }
 
-        Trip t1 = r1.scheduleTrip("TL101", dep1, dep1.plusHours(9), ship);
-        Trip t2 = r2.scheduleTrip("TL204", dep2, dep2.plusHours(4), ship);
-        daos.getTripDAO().save(t1.getTripCode(), t1);
-        daos.getTripDAO().save(t2.getTripCode(), t2);
+        Map<String, String> tripToRoute = new HashMap<>();
+        Set<LocalDate> dates = new LinkedHashSet<>();
+
+        for (int day = 0; day < 14; day++) {
+            LocalDate date = baseDate.plusDays(day);
+            dates.add(date);
+
+            for (Route route : routesByCode.values()) {
+                String routeCode = route.getRouteCode();
+                LocalDateTime departure = date.atTime(route.getDepartureTime());
+                LocalDateTime arrival = departure.plus(route.getDuration());
+                String tripCode;
+                if ("CHQ-PIR".equals(routeCode) && date.equals(dep1Date)) {
+                    tripCode = "TL101";
+                } else if ("HER-JTR".equals(routeCode) && date.equals(dep2Date)) {
+                    tripCode = "TL204";
+                } else {
+                    tripCode = "TL-" + routeCode.replace("-", "") + "-D" + String.format("%02d", day + 1);
+                }
+                Trip trip = route.scheduleTrip(tripCode, departure, arrival, route.getDefaultShip());
+                daos.getTripDAO().save(trip.getTripCode(), trip);
+                tripToRoute.put(trip.getTripCode(), routeCode);
+
+                if ("CHQ-PIR".equals(routeCode)) {
+                    LocalDateTime morningDep = date.atTime(9, 30);
+                    String morningCode = "TL102-D" + String.format("%02d", day + 1);
+                    Trip morningTrip = route.scheduleTrip(morningCode, morningDep, morningDep.plusHours(7), ship2);
+                    daos.getTripDAO().save(morningTrip.getTripCode(), morningTrip);
+                    tripToRoute.put(morningTrip.getTripCode(), routeCode);
+                }
+            }
+        }
 
         daos.getUserDAO().save(CUSTOMER_ID, new Customer(
                 CUSTOMER_ID, "demo", "Μαρία Παππά", "maria@tuclines.example", "6900000000",
@@ -91,8 +173,11 @@ final class DemoBookingsFixture {
         var payments = new StubPaymentService(SystemClock.getInstance().asClock());
         var lifecycle = new BookingLifecycleService(daos, inventory, pricing, payments, new StandardRefundPolicy());
         var queries = new BookingQueryServiceImpl(() -> CUSTOMER_ID, daos.getUserDAO(), daos.getBookingDAO());
+        var rawSearch = new TripSearchServiceImpl(daos.getRouteDAO(), daos.getTripDAO());
+        TripSearchService searchService = (originPort, destinationPort, departureDate) ->
+                rawSearch.findTripCodes(resolvePortCode(originPort), resolvePortCode(destinationPort), departureDate);
 
-        seedConfirmedBooking(lifecycle, "TL101", "CHQ-PIR", dep1.toLocalDate(),
+        seedConfirmedBooking(lifecycle, "TL101", "CHQ-PIR", dep1Date,
                 List.of(
                         new PassengerRequest("Μαρία Παππά", LocalDate.of(1990, 5, 12),
                                 PassengerCategory.ADULT, SeatCategory.DECK, null, null),
@@ -100,16 +185,61 @@ final class DemoBookingsFixture {
                                 PassengerCategory.ADULT, SeatCategory.DECK, null, null)),
                 List.of(new VehicleRequest(VehicleCategory.CAR, "ΧΝΑ1234", 0)));
 
-        seedConfirmedBooking(lifecycle, "TL204", "HER-JTR", dep2.toLocalDate(),
+        seedConfirmedBooking(lifecycle, "TL204", "HER-JTR", dep2Date,
                 List.of(new PassengerRequest("Μαρία Παππά", LocalDate.of(1990, 5, 12),
                         PassengerCategory.ADULT, SeatCategory.NUMBERED_SEAT, null, null)),
                 List.of());
 
-        return new DemoBookingsFixture(queries, lifecycle);
+        List<String> names = ports.stream().map(Port::getLocation).toList();
+        return new DemoBookingsFixture(
+                searchService,
+                inventory,
+                lifecycle,
+                queries,
+                tripCode -> tripToRoute.getOrDefault(tripCode, ""),
+                names,
+                baseDate,
+                Set.copyOf(dates));
     }
 
-    private static Route createRoute(String code, Port from, Port to, Ship ship, LocalDate referenceDate) {
-        var route = new Route(code, LocalTime.of(21, 0), Duration.ofHours(9), "MON,WED,FRI,SUN",
+    private static String resolvePortCode(String portNameOrCode) {
+        if (portNameOrCode == null) {
+            return "";
+        }
+        String trimmed = portNameOrCode.strip();
+        return PORT_CODES_BY_NAME.getOrDefault(trimmed, trimmed);
+    }
+
+    private static Duration estimateDuration(String fromCode, String toCode) {
+        if (("CHQ".equals(fromCode) && "PIR".equals(toCode))
+                || ("PIR".equals(fromCode) && "CHQ".equals(toCode))
+                || ("HER".equals(fromCode) && "PIR".equals(toCode))
+                || ("PIR".equals(fromCode) && "HER".equals(toCode))) {
+            return Duration.ofHours(9);
+        }
+        if (("CHQ".equals(fromCode) && "HER".equals(toCode))
+                || ("HER".equals(fromCode) && "CHQ".equals(toCode))) {
+            return Duration.ofHours(3);
+        }
+        return Duration.ofHours(4);
+    }
+
+    private static Ship createShip(String code, String name, int deck, int numbered, int cabin2, int cabin4,
+            int cars, int motos, int trucks) {
+        var ship = new Ship(code, name, Duration.ofHours(1));
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, deck));
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.NUMBERED_SEAT, numbered));
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.CABIN_2_BED, cabin2));
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.CABIN_4_BED, cabin4));
+        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.CAR, cars));
+        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.MOTORCYCLE, motos));
+        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.TRUCK, trucks));
+        return ship;
+    }
+
+    private static Route createRoute(String code, LocalTime depTime, Duration duration,
+            Port from, Port to, Ship ship, LocalDate referenceDate) {
+        var route = new Route(code, depTime, duration, "MON,TUE,WED,THU,FRI,SAT,SUN",
                 referenceDate.minusMonths(1), referenceDate.plusMonths(6), Boolean.TRUE, from, to, ship);
         for (Season season : Season.values()) {
             BigDecimal boost = season == Season.HIGH ? new BigDecimal("5.00") : BigDecimal.ZERO;
@@ -139,7 +269,7 @@ final class DemoBookingsFixture {
             lifecycle.confirmBooking(pending.bookingCode(), new PaymentRequest(
                     pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
         } catch (BookingException ignored) {
-            // Τα demo δεδομένα ξεκινούν σε έγκυρη κατάσταση.
+            // Seed data starts in a valid state.
         }
     }
 }

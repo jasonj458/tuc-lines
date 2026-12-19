@@ -80,9 +80,11 @@ public final class MainWindow extends JFrame {
             searchButton.requestFocusInWindow();
         });
         var navigation = new JPanel(new BorderLayout());
+        navigation.setBackground(UiTheme.CANVAS);
         navigation.setBorder(BorderFactory.createEmptyBorder(12, 16, 0, 16));
         navigation.add(backButton, BorderLayout.WEST);
         var searchScreen = new JPanel(new BorderLayout());
+        searchScreen.setBackground(UiTheme.CANVAS);
         searchScreen.add(navigation, BorderLayout.NORTH);
         searchScreen.add(search, BorderLayout.CENTER);
 

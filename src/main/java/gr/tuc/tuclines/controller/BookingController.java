@@ -10,6 +10,7 @@ import javax.swing.SwingWorker;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.BookingRequest;
 import gr.tuc.tuclines.interfaces.BookingService;
+import gr.tuc.tuclines.interfaces.InventoryService;
 import gr.tuc.tuclines.interfaces.PassengerRequest;
 import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.PendingBooking;
@@ -22,6 +23,7 @@ import gr.tuc.tuclines.view.TripSearchPanel;
 public final class BookingController {
     private final BookingPanel view;
     private final BookingService bookings;
+    private final InventoryService inventory;
     private final Function<String, String> routeCode;
     private final String customer;
     private TripSearchPanel.Selection trip;
@@ -30,8 +32,14 @@ public final class BookingController {
 
     public BookingController(BookingPanel view, BookingService bookings,
             Function<String, String> routeCode, String customer) {
+        this(view, bookings, null, routeCode, customer);
+    }
+
+    public BookingController(BookingPanel view, BookingService bookings, InventoryService inventory,
+            Function<String, String> routeCode, String customer) {
         this.view = view;
         this.bookings = bookings;
+        this.inventory = inventory;
         this.routeCode = routeCode;
         this.customer = customer;
     }
@@ -84,15 +92,22 @@ public final class BookingController {
             return;
         }
         String code = pending.bookingCode();
+        String holdId = pending.hold() != null ? pending.hold().holdId() : null;
         Runnable leave = () -> {
             pending = null;
             returnToResults.accept(trip);
         };
-        run("Αποδέσμευση θέσεων…", () -> bookings.cancelBooking(code, List.of()),
+        run("Αποδέσμευση θέσεων…", () -> {
+            if (inventory != null && holdId != null) {
+                inventory.release(holdId);
+                return null;
+            }
+            return bookings.cancelBooking(code, List.of());
+        },
                 ignored -> leave.run(),
                 failure -> {
                     switch (failure.reason()) {
-                        case HOLD_EXPIRED, HOLD_NOT_FOUND, BOOKING_NOT_FOUND -> leave.run();
+                        case HOLD_EXPIRED, HOLD_NOT_FOUND, BOOKING_NOT_FOUND, NOT_CANCELLABLE -> leave.run();
                         default -> showFailure(failure);
                     }
                 },

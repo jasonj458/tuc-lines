@@ -1,18 +1,11 @@
 package gr.tuc.tuclines;
 
-import java.time.Clock;
-import java.util.List;
 import javax.swing.SwingUtilities;
 
 import gr.tuc.tuclines.controller.BookingController;
 import gr.tuc.tuclines.controller.MyBookingsController;
 import gr.tuc.tuclines.controller.TripSearchController;
 import gr.tuc.tuclines.model.network.TripStatusEvents;
-import gr.tuc.tuclines.service.stub.StubBookingService;
-import gr.tuc.tuclines.service.stub.StubInventoryService;
-import gr.tuc.tuclines.service.stub.StubPaymentService;
-import gr.tuc.tuclines.service.stub.StubPricingService;
-import gr.tuc.tuclines.service.stub.StubTripSearchService;
 import gr.tuc.tuclines.view.BookingPanel;
 import gr.tuc.tuclines.view.MainWindow;
 import gr.tuc.tuclines.view.MyBookingsPanel;
@@ -28,23 +21,19 @@ public final class TucLinesApp {
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
             UiTheme.installLookAndFeel();
-            Clock clock = Clock.systemDefaultZone();
-            var trips = new StubTripSearchService();
-            var inventory = new StubInventoryService(clock);
-            var bookings = new StubBookingService(inventory, new StubPricingService(clock),
-                    new StubPaymentService(clock), clock);
-            var searchPanel = new TripSearchPanel(
-                    List.of("Χανιά", "Πειραιάς", "Ηράκλειο", "Σαντορίνη", "Μήλος"),
-                    StubTripSearchService.DEMO_DATE);
-            var search = new TripSearchController(searchPanel, trips, inventory, new TripStatusEvents());
+            var demo = DemoBookingsFixture.create();
+
+            var searchPanel = new TripSearchPanel(demo.portNames, demo.defaultSearchDate, demo.scheduledDates);
+            var search = new TripSearchController(searchPanel, demo.tripSearchService,
+                    demo.inventoryService, new TripStatusEvents());
             searchPanel.onSearch(search::search);
 
             var bookingPanel = new BookingPanel();
-            var booking = new BookingController(bookingPanel, bookings, trips::routeCode, "demo-customer");
+            var booking = new BookingController(bookingPanel, demo.bookingService, demo.inventoryService,
+                    demo.routeCodeLookup, DemoBookingsFixture.CUSTOMER_ID);
             bookingPanel.onReserve(booking::reserve);
             bookingPanel.onPay(booking::confirm);
 
-            var demo = DemoBookingsFixture.create();
             var myBookingsPanel = new MyBookingsPanel();
             var myBookings = new MyBookingsController(myBookingsPanel, demo.queryService, demo.bookingService);
             myBookingsPanel.onRefresh(myBookings::refresh);

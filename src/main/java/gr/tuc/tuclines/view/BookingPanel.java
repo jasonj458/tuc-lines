@@ -3,6 +3,7 @@ package gr.tuc.tuclines.view;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
+import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.Insets;
 import java.math.BigDecimal;
@@ -72,8 +73,8 @@ public final class BookingPanel extends JPanel {
     private final JLabel trip = new JLabel();
     private final JLabel status = new JLabel(" ");
     private final JButton back = new JButton("Αποτελέσματα αναζήτησης");
-    private final JButton reserve = new JButton("Δέσμευση θέσεων");
-    private final JButton pay = new JButton("Πληρωμή και έκδοση");
+    private final JButton reserve = UiTheme.primaryButton("Δέσμευση θέσεων");
+    private final JButton pay = UiTheme.primaryButton("Πληρωμή και έκδοση");
     private final JComboBox<String> method = new JComboBox<>(new String[] {"Κάρτα", "IRIS"});
     private final JTextArea paymentDetails = summaryArea();
     private final JTextArea issuedDetails = summaryArea();
@@ -89,9 +90,13 @@ public final class BookingPanel extends JPanel {
     public BookingPanel() {
         super(new BorderLayout(0, 12));
         setName("bookingPanel");
-        setBorder(BorderFactory.createEmptyBorder(12, 16, 16, 16));
+        setBackground(UiTheme.CANVAS);
+        setBorder(BorderFactory.createEmptyBorder(14, 20, 18, 20));
         trip.setName("bookingTrip");
+        trip.setFont(trip.getFont().deriveFont(Font.BOLD, 16f));
+        trip.setForeground(UiTheme.INK);
         status.setName("bookingStatus");
+        status.setForeground(UiTheme.MUTED);
         back.setName("returnToResults");
         reserve.setName("reserveBooking");
         pay.setName("confirmBooking");
@@ -100,17 +105,23 @@ public final class BookingPanel extends JPanel {
         issuedDetails.setName("issuedTickets");
         passengerTable.setName("bookingPassengers");
         vehicleTable.setName("bookingVehicles");
+        UiTheme.styleTable(passengerTable);
+        UiTheme.styleTable(vehicleTable);
         choices(passengerTable, 2, PassengerCategory.values());
         choices(passengerTable, 3, SeatCategory.values());
         choices(vehicleTable, 0, VehicleCategory.values());
 
         var header = new JPanel(new BorderLayout(12, 0));
+        header.setOpaque(false);
         header.add(back, BorderLayout.WEST);
         header.add(trip, BorderLayout.CENTER);
         add(header, BorderLayout.NORTH);
 
-        var form = new JPanel(new BorderLayout(0, 8));
-        var lists = new JPanel(new GridLayout(2, 1, 0, 6));
+        stages.setOpaque(false);
+        var form = new JPanel(new BorderLayout(0, 10));
+        form.setOpaque(false);
+        var lists = new JPanel(new GridLayout(2, 1, 0, 10));
+        lists.setOpaque(false);
         lists.add(rows("Επιβάτες", passengerTable, passengers,
                 () -> new Object[] {"", "", PassengerCategory.ADULT, SeatCategory.DECK}, 1, "Passenger"));
         lists.add(rows("Οχήματα (προαιρετικά)", vehicleTable, vehicles,
@@ -119,13 +130,19 @@ public final class BookingPanel extends JPanel {
         form.add(actions(reserve), BorderLayout.SOUTH);
         stages.add(form, FORM);
 
-        var payment = new JPanel(new BorderLayout(0, 8));
-        payment.add(new JScrollPane(paymentDetails), BorderLayout.CENTER);
-        var methodLabel = new JLabel("Δοκιμαστικός τρόπος πληρωμής");
+        var payment = new JPanel(new BorderLayout(0, 10));
+        payment.setOpaque(false);
+        var paymentScroll = new JScrollPane(paymentDetails);
+        paymentScroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        payment.add(paymentScroll, BorderLayout.CENTER);
+        var methodLabel = UiTheme.mutedLabel("Δοκιμαστικός τρόπος πληρωμής");
         methodLabel.setLabelFor(method);
         payment.add(actions(methodLabel, method, pay), BorderLayout.SOUTH);
         stages.add(payment, PAYMENT);
-        stages.add(new JScrollPane(issuedDetails), ISSUED);
+
+        var issuedScroll = new JScrollPane(issuedDetails);
+        issuedScroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        stages.add(issuedScroll, ISSUED);
         add(stages, BorderLayout.CENTER);
         add(status, BorderLayout.SOUTH);
     }
@@ -269,15 +286,20 @@ public final class BookingPanel extends JPanel {
         });
         rowButtons.add(add);
         rowButtons.add(remove);
-        var section = new JPanel(new BorderLayout());
-        section.setBorder(BorderFactory.createTitledBorder(title));
-        section.add(new JScrollPane(table), BorderLayout.CENTER);
+        var section = UiTheme.surfaceCard();
+        section.setLayout(new BorderLayout(0, 8));
+        section.add(UiTheme.sectionLabel(title), BorderLayout.NORTH);
+        var scroll = new JScrollPane(table);
+        scroll.getViewport().setBackground(UiTheme.SURFACE);
+        scroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        section.add(scroll, BorderLayout.CENTER);
         section.add(actions(add, remove), BorderLayout.SOUTH);
         return section;
     }
 
     private static JPanel actions(Component... components) {
         var panel = new JPanel();
+        panel.setOpaque(false);
         for (Component component : components) {
             panel.add(component);
         }

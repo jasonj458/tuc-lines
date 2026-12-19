@@ -317,6 +317,62 @@ class MyBookingsControllerTest {
         assertFalse(daos.getBookingDAO().findById("BK1").orElseThrow().getStatus() == BookingStatus.CANCELLED);
     }
 
+    @Test
+    void bookingCreatedThroughBookingControllerAppearsInMyBookingsAndUpdatesInventory() throws Exception {
+        var demo = gr.tuc.tuclines.DemoBookingsFixture.create();
+        var searchPanel = edt(() -> new gr.tuc.tuclines.view.TripSearchPanel(
+                demo.portNames, demo.defaultSearchDate, demo.scheduledDates));
+        var searchController = new TripSearchController(searchPanel, demo.tripSearchService,
+                demo.inventoryService, new gr.tuc.tuclines.model.network.TripStatusEvents());
+        edt(() -> {
+            searchPanel.onSearch(searchController::search);
+            searchController.open();
+            return null;
+        });
+
+        click(searchPanel, "searchTrips");
+        var resultsTable = (JTable) named(searchPanel, "tripResults");
+        assertTrue(waitFor(() -> resultsTable.getRowCount() >= 1));
+
+        String tripCode = edt(() -> (String) resultsTable.getValueAt(0, 0));
+        int deckBefore = edt(() -> (Integer) resultsTable.getValueAt(0, 2));
+
+        var bookingPanel = edt(gr.tuc.tuclines.view.BookingPanel::new);
+        var bookingController = new BookingController(bookingPanel, demo.bookingService, demo.inventoryService,
+                demo.routeCodeLookup, gr.tuc.tuclines.DemoBookingsFixture.CUSTOMER_ID);
+        edt(() -> {
+            bookingPanel.onReserve(bookingController::reserve);
+            bookingPanel.onPay(bookingController::confirm);
+            bookingController.open(new gr.tuc.tuclines.view.TripSearchPanel.Selection(
+                    tripCode, "Χανιά", "Πειραιάς", demo.defaultSearchDate));
+            var table = (JTable) named(bookingPanel, "bookingPassengers");
+            table.setValueAt("Γιώργος Νικολάου", 0, 0);
+            table.setValueAt("15/03/1992", 0, 1);
+            return null;
+        });
+
+        click(bookingPanel, "reserveBooking");
+        assertTrue(waitFor(() -> ((JButton) named(bookingPanel, "confirmBooking")).isEnabled()));
+        click(bookingPanel, "confirmBooking");
+        assertTrue(waitFor(() -> !((javax.swing.JTextArea) named(bookingPanel, "issuedTickets")).getText().isBlank()));
+
+        var myBookingsPanel = edt(gr.tuc.tuclines.view.MyBookingsPanel::new);
+        var myBookingsController = new MyBookingsController(myBookingsPanel, demo.queryService, demo.bookingService);
+        edt(() -> {
+            myBookingsPanel.onRefresh(myBookingsController::refresh);
+            myBookingsController.open();
+            return null;
+        });
+
+        var bookingsTable = (JTable) named(myBookingsPanel, "myBookingsTable");
+        assertTrue(waitFor(() -> bookingsTable.getRowCount() == 3));
+
+        int deckAfter = demo.inventoryService.availability(tripCode).seats(SeatCategory.DECK);
+        assertEquals(deckBefore - 1, deckAfter);
+        myBookingsController.close();
+        searchController.close();
+    }
+
     private static <T> T edt(Callable<T> task) throws Exception {
         var future = new FutureTask<>(task);
         SwingUtilities.invokeAndWait(future);
