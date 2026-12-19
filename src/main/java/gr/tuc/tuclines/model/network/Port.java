@@ -67,12 +67,15 @@ public class Port {
         }
     }
 
+    /** Αφαιρεί το δελτίο μόνο αν ανήκει σε αυτό το λιμάνι. Ένα δελτίο άλλου λιμανιού αγνοείται. */
     public void removeWeatherBulletin(WeatherBulletin bulletin) {
         if (bulletin == null) {
             return;
         }
         synchronized (OperationsAssociations.LOCK) {
-            bulletin.setPort(null);
+            if (this.equals(bulletin.getPort())) {      // equals: δύο αντικείμενα με τον ίδιο portCode είναι το ίδιο λιμάνι
+                bulletin.setPort(null);
+            }
         }
     }
 

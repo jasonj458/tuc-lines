@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.model.operations;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -30,9 +31,44 @@ class WeatherBulletinAssociationsTest {
         assertNull(b.getForecastSummary());
         b.setForecastSummary("strong wind");
         assertEquals("strong wind", b.getForecastSummary());
-        assertTrue(b.isSailingBanActive());
+        assertTrue(b.isSailingBanActive(T.plusHours(2)));
         assertEquals(T.plusHours(1), b.getBanStart());
         assertEquals(T.plusHours(5), b.getBanEnd());
+    }
+
+    @Test
+    void banIsActiveOnlyInsideItsValidityPeriod() {
+        WeatherBulletin b = bulletin();                                  // ισχύει από T+1h έως T+5h
+        assertFalse(b.isSailingBanActive(T));                            // πριν την έναρξη
+        assertTrue(b.isSailingBanActive(T.plusHours(1)));                // ακριβώς στην έναρξη
+        assertTrue(b.isSailingBanActive(T.plusHours(5)));                // ακριβώς στη λήξη
+        assertFalse(b.isSailingBanActive(T.plusHours(6)));               // μετά τη λήξη
+        WeatherBulletin wind = new WeatherBulletin("W2", "CHQ", T, WeatherBulletinKind.WIND_FORECAST,
+                T.plusHours(1), T.plusHours(5), 7, null);
+        assertFalse(wind.isSailingBanActive(T.plusHours(2)));            // πρόγνωση ανέμου: όχι απαγόρευση
+    }
+
+    @Test
+    void portIgnoresABulletinOfAnotherPort() {
+        Port chq = NetworkFixtures.port("CHQ");
+        Port her = NetworkFixtures.port("HER");
+        WeatherBulletin b = bulletin();                                  // δελτίο του CHQ
+        chq.addWeatherBulletin(b);
+        her.removeWeatherBulletin(b);                                    // λάθος λιμάνι: δεν αλλάζει τίποτα
+        assertSame(chq, b.getPort());
+        assertTrue(chq.getWeatherBulletins().contains(b));
+        chq.removeWeatherBulletin(b);
+        assertNull(b.getPort());
+    }
+
+    @Test
+    void anEquivalentPortInstanceCanRemoveTheBulletin() {
+        Port chq = NetworkFixtures.port("CHQ");
+        Port sameChq = NetworkFixtures.port("CHQ");                      // άλλο αντικείμενο, ίδιος portCode
+        WeatherBulletin b = bulletin();
+        chq.addWeatherBulletin(b);
+        sameChq.removeWeatherBulletin(b);
+        assertNull(b.getPort());
     }
 
     @Test

@@ -99,8 +99,14 @@ public class WeatherBulletin {
         return kind == WeatherBulletinKind.SAILING_BAN;
     }
 
-    public boolean isSailingBanActive() {
-        return isSailingBan();
+    /**
+     * {@code true} όταν το δελτίο είναι απαγόρευση απόπλου και η στιγμή {@code now} βρίσκεται
+     * μέσα στην περίοδο ισχύος του (από validFrom έως validTo, και τα δύο περιλαμβάνονται).
+     * Το «τώρα» δίνεται από τον καλούντα, από το SystemClock.
+     */
+    public boolean isSailingBanActive(LocalDateTime now) {
+        Objects.requireNonNull(now, "now");
+        return isSailingBan() && !now.isBefore(validFrom) && !now.isAfter(validTo);
     }
 
     public LocalDateTime getBanStart() {
