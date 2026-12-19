@@ -1,8 +1,12 @@
 package gr.tuc.tuclines.model.network;
 
+import gr.tuc.tuclines.model.operations.Notification;
+import gr.tuc.tuclines.model.operations.OperationsAssociations;
 import gr.tuc.tuclines.util.Require;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 public class Trip {
@@ -17,6 +21,7 @@ public class Trip {
     private TripStatus status;
     private final Route route;
     private Ship ship;
+    private final List<Notification> notifications = new ArrayList<>();
 
     /**
      * Package-private: τα δρομολόγια δημιουργούνται μόνο μέσω {@link Route#scheduleTrip},
@@ -128,6 +133,57 @@ public class Trip {
      */
     public void changeShip(Ship newShip) {
         this.ship = Objects.requireNonNull(newShip, "ship");
+    }
+
+    public List<Notification> getNotifications() {
+        synchronized (OperationsAssociations.LOCK) {
+            return List.copyOf(notifications);
+        }
+    }
+
+    /** Κρατά και τις δύο πλευρές της σχέσης Trip 0..1 -- 0..* Notification. */
+    public void addNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            notification.setTrip(this);
+        }
+    }
+
+    public void removeNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            if (notification.getTrip() == this) {
+                notification.setTrip(null);
+            } else {
+                notifications.remove(notification);
+            }
+        }
+    }
+
+    /** Called by {@link Notification#setTrip(Trip)} to keep the back-reference in sync. */
+    public void attachNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            if (!notifications.contains(notification)) {
+                notifications.add(notification);
+            }
+        }
+    }
+
+    /** Called by {@link Notification#setTrip(Trip)} when the link moves elsewhere. */
+    public void forgetNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            notifications.remove(notification);
+        }
     }
 
     /**

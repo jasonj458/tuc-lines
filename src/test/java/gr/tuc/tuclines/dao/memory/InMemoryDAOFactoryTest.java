@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -28,8 +29,12 @@ import gr.tuc.tuclines.model.network.ShipVehicleCapacity;
 import gr.tuc.tuclines.model.network.TariffCategoryType;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.operations.ExternalService;
 import gr.tuc.tuclines.model.operations.Notification;
+import gr.tuc.tuclines.model.operations.NotificationStatus;
 import gr.tuc.tuclines.model.operations.PendingServiceCall;
+import gr.tuc.tuclines.model.operations.ServiceCallStatus;
 import gr.tuc.tuclines.model.users.Agency;
 import gr.tuc.tuclines.model.users.AgencyRequest;
 import gr.tuc.tuclines.model.users.AgencyWallet;
@@ -151,8 +156,11 @@ class InMemoryDAOFactoryTest {
         factory.getAgencyDAO().save("A1", new Agency("A1", null, null, null, null, null,
                 new AgencyWallet(null, null)));
         factory.getAgencyRequestDAO().save("Q1", new AgencyRequest("Q1", null, null, null, null));
-        factory.getNotificationDAO().save("N1", new Notification());
-        factory.getPendingServiceCallDAO().save("C1", new PendingServiceCall());
+        factory.getNotificationDAO().save("N1",
+                new Notification("N1", ChannelType.EMAIL, "message", NotificationStatus.PENDING));
+        factory.getPendingServiceCallDAO().save("C1", new PendingServiceCall("C1",
+                ExternalService.WEATHER_SERVICE, "FETCH", "{}", 0,
+                LocalDateTime.of(2027, 7, 6, 14, 0), ServiceCallStatus.PENDING));
 
         assertEquals(1, factory.getShipDAO().findAll().size());
         assertEquals(1, factory.getRouteDAO().findAll().size());

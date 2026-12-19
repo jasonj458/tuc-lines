@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Objects;
 
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.operations.Notification;
+import gr.tuc.tuclines.model.operations.OperationsAssociations;
 
 public class Agency {
 
@@ -18,6 +20,7 @@ public class Agency {
     private final AgencyWallet wallet;
     private final List<AgencyRequest> requests = new ArrayList<>();
     private final List<Booking> bookings = new ArrayList<>();
+    private final List<Notification> notifications = new ArrayList<>();
 
     public Agency(String agencyCode, String name, String taxId, String agencyServiceCode,
             BigDecimal commissionRate, Boolean isActive, AgencyWallet wallet) {
@@ -180,6 +183,56 @@ public class Agency {
                     return;
                 }
             }
+        }
+    }
+
+    public List<Notification> getNotifications() {
+        synchronized (OperationsAssociations.LOCK) {
+            return List.copyOf(notifications);
+        }
+    }
+
+    public void addNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            notification.setAgency(this);
+        }
+    }
+
+    public void detachNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            if (notification.getAgency() == this) {
+                notification.setAgency(null);
+            } else {
+                notifications.remove(notification);
+            }
+        }
+    }
+
+    /** Called by {@link Notification#setAgency(Agency)} to keep the back-reference in sync. */
+    public void attachNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            if (!notifications.contains(notification)) {
+                notifications.add(notification);
+            }
+        }
+    }
+
+    /** Called by {@link Notification#setAgency(Agency)} when the link moves elsewhere. */
+    public void forgetNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            notifications.remove(notification);
         }
     }
 

@@ -1,14 +1,17 @@
 package gr.tuc.tuclines.model.operations;
 
+import gr.tuc.tuclines.model.network.Port;
+import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.util.Require;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
 /**
  * Ένα δελτίο καιρού για ένα λιμάνι, ανεξάρτητα από τον πάροχο (MeteoSub ή ΕΜΥ).
- *
- * <p>Το δελτίο δεν αλλάζει μετά την έκδοσή του: μια διόρθωση έρχεται ως νέο δελτίο
- * που δείχνει το παλιό μέσω {@link #getSupersedes()}.</p>
+ * Μια διόρθωση έρχεται ως νέο δελτίο που δείχνει το παλιό μέσω {@link #getSupersedes()}.
  */
 public class WeatherBulletin {
 
@@ -18,10 +21,11 @@ public class WeatherBulletin {
     private final WeatherBulletinKind kind;
     private final LocalDateTime validFrom;
     private final LocalDateTime validTo;
-    /** [0..1]: 0-12 στην πρόγνωση ανέμου, {@code null} στην απαγόρευση. */
     private final Integer windBeaufort;
-    /** [0..1]: το δελτίο που αντικαθιστά, ή {@code null}. */
     private final String supersedes;
+    private String forecastSummary;
+    private Port port;                                  // Port 1 -- 0..* WeatherBulletin
+    private final List<Trip> affectedTrips = new ArrayList<>(); // 0..* -- 0..*
 
     public WeatherBulletin(String bulletinId, String portCode, LocalDateTime issuedAt, WeatherBulletinKind kind,
             LocalDateTime validFrom, LocalDateTime validTo, Integer windBeaufort, String supersedes) {
@@ -39,7 +43,6 @@ public class WeatherBulletin {
         checkWind(kind, windBeaufort);
     }
 
-    /** Η πρόγνωση έχει πάντα ένταση 0-12 Beaufort, η απαγόρευση δεν έχει καμία. */
     private static void checkWind(WeatherBulletinKind kind, Integer windBeaufort) {
         if (kind == WeatherBulletinKind.SAILING_BAN && windBeaufort != null) {
             throw new IllegalArgumentException("Η απαγόρευση απόπλου δεν έχει windBeaufort");
@@ -82,9 +85,77 @@ public class WeatherBulletin {
         return supersedes;
     }
 
+    /** Πεδίο του Σχ. 8.4· προαιρετικό κείμενο περιγραφής. */
+    public String getForecastSummary() {
+        return forecastSummary;
+    }
+
+    public void setForecastSummary(String forecastSummary) {
+        this.forecastSummary = forecastSummary;
+    }
+
     /** {@code true} όταν το δελτίο είναι απαγόρευση απόπλου. */
     public boolean isSailingBan() {
         return kind == WeatherBulletinKind.SAILING_BAN;
+    }
+
+    public boolean isSailingBanActive() {
+        return isSailingBan();
+    }
+
+    public LocalDateTime getBanStart() {
+        return isSailingBan() ? validFrom : null;
+    }
+
+    public LocalDateTime getBanEnd() {
+        return isSailingBan() ? validTo : null;
+    }
+
+    public Port getPort() {
+        return port;
+    }
+
+    /** Συνδέει το δελτίο με το λιμάνι και ενημερώνει και τις δύο πλευρές. */
+    public void setPort(Port port) {
+        synchronized (OperationsAssociations.LOCK) {
+            if (port == this.port) {
+                return;
+            }
+            if (port != null && !port.getPortCode().equals(portCode)) {
+                throw new IllegalArgumentException("port code does not match " + portCode);
+            }
+            if (this.port != null) {
+                this.port.forgetWeatherBulletin(this);
+            }
+            this.port = port;
+            if (port != null) {
+                port.attachWeatherBulletin(this);
+            }
+        }
+    }
+
+    public List<Trip> getAffectedTrips() {
+        synchronized (OperationsAssociations.LOCK) {
+            return List.copyOf(affectedTrips);
+        }
+    }
+
+    public void addAffectedTrip(Trip trip) {
+        Objects.requireNonNull(trip, "trip");
+        synchronized (OperationsAssociations.LOCK) {
+            if (!affectedTrips.contains(trip)) {
+                affectedTrips.add(trip);
+            }
+        }
+    }
+
+    public void removeAffectedTrip(Trip trip) {
+        if (trip == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            affectedTrips.remove(trip);
+        }
     }
 
     @Override
