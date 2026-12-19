@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -137,6 +138,25 @@ class StubServicesTest {
         assertNotEquals(first.transactionId(), second.transactionId());
         assertEquals(TransactionStatus.SUCCEEDED, refund.status());
         assertEquals(new BigDecimal("20.00"), refund.amount());
+    }
+
+    @Test
+    void groupBookingIsRejectedBeforeHoldingSeats() throws BookingException {
+        var passenger = new PassengerRequest("Ενήλικας", LocalDate.of(1990, 1, 1),
+                PassengerCategory.ADULT, SeatCategory.DECK, null, null);
+        var group = new BookingRequest("TRIP-1", "R-1", DEPARTURE, "customer",
+                Collections.nCopies(10, passenger), List.of(), null);
+        int initialSeats = inventory.availability("TRIP-1").seats(SeatCategory.DECK);
+
+        assertEquals(BookingException.Reason.GROUP_LIMIT_EXCEEDED,
+                assertThrows(BookingException.class, () -> bookings.createBooking(group)).reason());
+        assertEquals(initialSeats, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
+
+        var regular = new BookingRequest("TRIP-1", "R-1", DEPARTURE, "customer",
+                group.passengers().subList(0, 9), List.of(), null);
+        var pending = bookings.createBooking(regular);
+        assertEquals(9, pending.quote().passengers().size());
+        assertEquals(initialSeats - 9, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
     }
 
     @Test
