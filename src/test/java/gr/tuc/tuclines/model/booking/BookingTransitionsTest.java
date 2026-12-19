@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.simulation.SystemClock;
 
 import java.math.BigDecimal;
@@ -43,7 +44,15 @@ class BookingTransitionsTest {
     }
 
     private static Payment charge(String id) {
-        return new Payment(id, TransactionType.CHARGE, BigDecimal.TEN, BookingFixtures.CREATED);
+        Payment payment = new Payment(id, TransactionType.CHARGE, BigDecimal.TEN, BookingFixtures.CREATED);
+        payment.setStatus(TransactionStatus.SUCCEEDED);
+        return payment;
+    }
+
+    private static Payment failedCharge(String id) {
+        Payment payment = new Payment(id, TransactionType.CHARGE, BigDecimal.TEN, BookingFixtures.CREATED);
+        payment.setStatus(TransactionStatus.FAILED);
+        return payment;
     }
 
     @Test
@@ -54,9 +63,25 @@ class BookingTransitionsTest {
 
     @Test
     void paymentFailedKeepsPending() {
-        booking.paymentFailed(charge("P1"));
+        booking.paymentFailed(failedCharge("P1"));
         assertEquals(BookingStatus.PENDING, booking.getStatus());
         assertEquals(1, booking.getPayments().size());
+    }
+
+    @Test
+    void onlySucceededChargeConfirms() {
+        Payment pending = new Payment("P1", TransactionType.CHARGE, BigDecimal.TEN, BookingFixtures.CREATED);
+        assertThrows(IllegalArgumentException.class, () -> booking.confirmPayment(pending));
+        assertThrows(IllegalArgumentException.class, () -> booking.paymentFailed(charge("P2")));
+        assertEquals(BookingStatus.PENDING, booking.getStatus());
+        assertTrue(booking.getPayments().isEmpty());
+    }
+
+    @Test
+    void rejectedConfirmationDoesNotRecordPayment() {
+        booking.confirmForAgency();
+        assertThrows(IllegalStateException.class, () -> booking.confirmPayment(charge("P1")));
+        assertTrue(booking.getPayments().isEmpty());
     }
 
     @Test
@@ -75,9 +100,10 @@ class BookingTransitionsTest {
     }
 
     @Test
-    void agencyCannotIssueExpiredBooking() {
+    void agencyIssueOnExpiredBookingExpiresIt() {
         clock.advanceHours(1);
-        assertThrows(IllegalStateException.class, booking::confirmForAgency);
+        assertFalse(booking.confirmForAgency());
+        assertEquals(BookingStatus.EXPIRED, booking.getStatus());
     }
 
     @Test
@@ -99,8 +125,42 @@ class BookingTransitionsTest {
     }
 
     @Test
+    void cancelTicketsRejectsBadInput() {
+        booking.confirmForAgency();
+        PassengerTicket foreign = ticket("T1");          // ίδιος αριθμός, άλλο αντικείμενο
+        assertThrows(IllegalArgumentException.class, () -> booking.cancelTickets(List.of()));
+        assertThrows(IllegalArgumentException.class, () -> booking.cancelTickets(List.of(foreign)));
+        booking.cancelTickets(List.of(first));
+        assertThrows(IllegalStateException.class, () -> booking.cancelTickets(List.of(first)));   // ήδη ακυρωμένο
+    }
+
+    @Test
+    void cancelAfterCheckInClosesIsRejected() {
+        booking.confirmForAgency();
+        booking.getTrip().setStatus(TripStatus.CHECK_IN_CLOSED);
+        assertThrows(IllegalStateException.class, booking::cancel);
+        assertThrows(IllegalStateException.class, () -> booking.cancelTickets(List.of(first)));
+    }
+
+    @Test
+    void lastCancellationAlsoCancelsNoShows() {
+        booking.confirmForAgency();
+        booking.cancelTickets(List.of(first));
+        second.setStatus(TicketStatus.NO_SHOW);
+        // δεν μένει ενεργό εισιτήριο· μια νέα ακύρωση δεν έχει τι να ακυρώσει
+        assertThrows(IllegalStateException.class, () -> booking.cancelTickets(List.of(second)));
+    }
+
+    @Test
+    void boardingListNeedsClosedCheckIn() {
+        booking.confirmForAgency();
+        assertThrows(IllegalStateException.class, booking::boardingListFinalized);
+    }
+
+    @Test
     void boardingListMarksNoShows() {
         booking.confirmForAgency();
+        booking.getTrip().setStatus(TripStatus.CHECK_IN_CLOSED);
         first.checkIn();
         List<Ticket> noShows = booking.boardingListFinalized();
         assertEquals(List.of(second), noShows);

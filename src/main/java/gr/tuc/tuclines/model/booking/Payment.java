@@ -35,8 +35,13 @@ public class Payment {
         this.timestamp = Objects.requireNonNull(timestamp, "timestamp is required");
     }
 
+    /** Από PENDING η πληρωμή γίνεται SUCCEEDED ή FAILED· μετά δεν αλλάζει ξανά. */
     public void setStatus(TransactionStatus status) {
-        this.status = Objects.requireNonNull(status, "status is required");
+        Objects.requireNonNull(status, "status is required");
+        if (this.status != TransactionStatus.PENDING && this.status != status) {
+            throw new IllegalStateException("payment " + transactionId + " is already " + this.status);
+        }
+        this.status = status;
     }
 
     public void setGatewayName(String gatewayName) { this.gatewayName = gatewayName; }
@@ -44,7 +49,13 @@ public class Payment {
     public void setReason(String reason) { this.reason = reason; }
     public void setWallet(AgencyWallet wallet) { this.wallet = wallet; }
     public void setPaymentMethod(PaymentMethod paymentMethod) { this.paymentMethod = paymentMethod; }
-    public void setReverses(Payment reverses) { this.reverses = reverses; }
+    /** Αντιλογισμός άλλης πληρωμής: όχι ο εαυτός της και όχι κύκλος (A αντιλογίζει B και B το A). */
+    public void setReverses(Payment reverses) {
+        if (reverses == this || (reverses != null && reverses.reverses == this)) {
+            throw new IllegalArgumentException("a payment cannot reverse itself or its own reversal");
+        }
+        this.reverses = reverses;
+    }
 
     // Package-private: καλείται μόνο από Booking.addPayment(...).
     void setBooking(Booking booking) { this.booking = booking; }

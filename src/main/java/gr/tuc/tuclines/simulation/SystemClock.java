@@ -1,6 +1,9 @@
 package gr.tuc.tuclines.simulation;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /**
  * Κοινό ρολόι της εφαρμογής (μοτίβο Singleton, Εργ. 5 και Εργ. 10).
@@ -67,6 +70,30 @@ public final class SystemClock {
     /** Επιστροφή σε πραγματικό χρόνο (π.χ. στο τέλος της προσομοίωσης). */
     public synchronized void useRealTime() {
         simulatedTime = null;
+    }
+
+    /**
+     * Το ίδιο ρολόι ως java.time.Clock, για τα services που δέχονται Clock στον constructor
+     * (π.χ. StubBookingService). Έτσι διαβάζουν και αυτά τον προσομοιωμένο χρόνο.
+     */
+    public Clock asClock() {
+        final ZoneId zone = ZoneId.systemDefault();
+        return new Clock() {
+            @Override
+            public ZoneId getZone() {
+                return zone;
+            }
+
+            @Override
+            public Clock withZone(ZoneId newZone) {
+                throw new UnsupportedOperationException("the zone of SystemClock is fixed");
+            }
+
+            @Override
+            public Instant instant() {
+                return now().atZone(zone).toInstant();
+            }
+        };
     }
 
     /** true όταν το ρολόι δείχνει προσομοιωμένο χρόνο. */
