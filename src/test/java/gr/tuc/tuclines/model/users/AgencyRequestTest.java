@@ -18,6 +18,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.BookingFixtures;
 
 class AgencyRequestTest {
 
@@ -201,8 +202,8 @@ class AgencyRequestTest {
     @Test
     void bookingLinkCanChange() {
         AgencyRequest request = request("Q1");
-        Booking first = new Booking();
-        Booking second = new Booking();
+        Booking first = BookingFixtures.booking("B1");
+        Booking second = BookingFixtures.booking("B2");
 
         request.setBooking(first);
         assertSame(first, request.getBooking());
@@ -215,7 +216,7 @@ class AgencyRequestTest {
     void bookingBelongsToExactlyOneOwnerAndCanMove() {
         Agency agency = agency("AG-1");
         Customer customer = new Customer("u1", null, null, null, null, null, null);
-        Booking booking = new Booking();
+        Booking booking = BookingFixtures.booking("B1");
 
         customer.addBooking(booking);
         assertThrows(IllegalArgumentException.class, () -> agency.addBooking(booking));
@@ -240,7 +241,7 @@ class AgencyRequestTest {
     void removingBookingClearsOwnershipAndNullIsIgnored() throws InterruptedException {
         Agency agency = agency("AG-1");
         Customer customer = new Customer("u1", null, null, null, null, null, null);
-        Booking booking = new Booking();
+        Booking booking = BookingFixtures.booking("B1");
         agency.addBooking(booking);
 
         assertDoesNotThrow(() -> agency.removeBooking(null));

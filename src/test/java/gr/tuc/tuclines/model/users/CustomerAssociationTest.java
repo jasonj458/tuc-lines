@@ -155,7 +155,7 @@ class CustomerAssociationTest {
     @Test
     void bookingsAreRegisteredOnceAndCanBeRemoved() {
         Customer customer = customer("u1");
-        Booking booking = new Booking();
+        Booking booking = gr.tuc.tuclines.model.booking.BookingFixtures.booking("B1");
 
         customer.addBooking(booking);
         customer.addBooking(booking);
@@ -173,9 +173,10 @@ class CustomerAssociationTest {
 
         assertThrows(NullPointerException.class, () -> customer.addBooking(null));
         assertDoesNotThrow(() -> customer.removeBooking(null));
-        assertThrows(UnsupportedOperationException.class, () -> snapshot.add(new Booking()));
+        assertThrows(UnsupportedOperationException.class,
+                () -> snapshot.add(gr.tuc.tuclines.model.booking.BookingFixtures.booking("B2")));
 
-        customer.addBooking(new Booking());
+        customer.addBooking(gr.tuc.tuclines.model.booking.BookingFixtures.booking("B3"));
         assertEquals(0, snapshot.size());
         assertEquals(1, customer.getBookings().size());
     }

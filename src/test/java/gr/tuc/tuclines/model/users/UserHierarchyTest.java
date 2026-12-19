@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
 
+import gr.tuc.tuclines.model.network.NetworkFixtures;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.operations.ChannelType;
 
@@ -20,7 +21,7 @@ class UserHierarchyTest {
     @Test
     void userFieldsMatchDiagram() {
         Customer customer = customer("u1");
-        Port port = new Port("PIR", null, null, null);
+        Port port = NetworkFixtures.port("PIR");
 
         assertEquals("u1", customer.getUsername());
         assertEquals("pw", customer.getPassword());
@@ -69,7 +70,7 @@ class UserHierarchyTest {
         assertThrows(NullPointerException.class,
                 () -> new Customer(null, "pw", null, null, null, null, null));
         assertThrows(NullPointerException.class,
-                () -> new PortStaff("s1", "pw", null, new Port("PIR", null, null, null)));
+                () -> new PortStaff("s1", "pw", null, NetworkFixtures.port("PIR")));
         assertThrows(NullPointerException.class,
                 () -> new PortStaff("s1", "pw", "ST-1", null));
         assertThrows(NullPointerException.class, () -> new Admin("a1", "pw", null));
@@ -81,7 +82,7 @@ class UserHierarchyTest {
         assertEquals(customer("u1").hashCode(), customer("u1").hashCode());
         assertNotEquals(customer("u1"), customer("u2"));
 
-        Port port = new Port("PIR", null, null, null);
+        Port port = NetworkFixtures.port("PIR");
         assertNotEquals(new PortStaff("u1", "pw", "ST-1", port), customer("u1"));
         assertNotEquals(new PortStaff("u1", "pw", "ST-1", port),
                 new Admin("u1", "pw", "AD-1"));
