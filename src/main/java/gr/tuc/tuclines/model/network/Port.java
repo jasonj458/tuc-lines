@@ -73,7 +73,7 @@ public class Port {
             return;
         }
         synchronized (OperationsAssociations.LOCK) {
-            if (bulletin.getPort() == this) {
+            if (this.equals(bulletin.getPort())) {      // equals: δύο αντικείμενα με τον ίδιο portCode είναι το ίδιο λιμάνι
                 bulletin.setPort(null);
             }
         }

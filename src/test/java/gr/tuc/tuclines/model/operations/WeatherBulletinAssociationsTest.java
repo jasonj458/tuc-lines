@@ -62,6 +62,16 @@ class WeatherBulletinAssociationsTest {
     }
 
     @Test
+    void anEquivalentPortInstanceCanRemoveTheBulletin() {
+        Port chq = NetworkFixtures.port("CHQ");
+        Port sameChq = NetworkFixtures.port("CHQ");                      // άλλο αντικείμενο, ίδιος portCode
+        WeatherBulletin b = bulletin();
+        chq.addWeatherBulletin(b);
+        sameChq.removeWeatherBulletin(b);
+        assertNull(b.getPort());
+    }
+
+    @Test
     void portAssociationIsBidirectional() {
         WeatherBulletin b = bulletin();
         Port port = NetworkFixtures.port("CHQ");
