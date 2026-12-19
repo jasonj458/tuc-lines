@@ -41,7 +41,7 @@ public class DiscountRule {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof DiscountRule)) return false;
+        if (o == null || getClass() != o.getClass()) return false;
         return ruleId.equals(((DiscountRule) o).ruleId);
     }
 

@@ -166,6 +166,27 @@ class InMemoryDAOFactoryTest {
     }
 
     @Test
+    void deletingOrReplacingBookingDetachesOwnerAssociation() {
+        Customer customer = new Customer("u1", null, null, null, null, null, null);
+        Booking stored = BookingFixtures.booking("B1");
+        customer.addBooking(stored);
+        factory.getBookingDAO().save("B1", stored);
+
+        factory.getBookingDAO().delete("B1");
+        assertEquals(0, customer.getBookings().size());
+        assertEquals(null, stored.getCustomer());
+
+        factory.getBookingDAO().save("B1", stored);
+        customer.addBooking(stored);
+        Booking replacement = BookingFixtures.booking("B1");
+        factory.getBookingDAO().save("B1", replacement);
+
+        assertEquals(0, customer.getBookings().size());
+        assertEquals(null, stored.getCustomer());
+        assertSame(replacement, factory.getBookingDAO().findById("B1").orElseThrow());
+    }
+
+    @Test
     void shipDaoRejectsShipWithoutRequiredCapacities() {
         Ship ship = NetworkFixtures.bareShip("S1");
 
