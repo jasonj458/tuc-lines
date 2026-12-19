@@ -141,22 +141,21 @@ class StubServicesTest {
     }
 
     @Test
-    void groupBookingIsRejectedBeforeHoldingSeats() throws BookingException {
+    void groupBookingCanIssueTenTicketsWhenCapacityAllows() throws BookingException {
         var passenger = new PassengerRequest("Ενήλικας", LocalDate.of(1990, 1, 1),
                 PassengerCategory.ADULT, SeatCategory.DECK, null, null);
         var group = new BookingRequest("TRIP-1", "R-1", DEPARTURE, "customer",
                 Collections.nCopies(10, passenger), List.of(), null);
         int initialSeats = inventory.availability("TRIP-1").seats(SeatCategory.DECK);
 
-        assertEquals(BookingException.Reason.GROUP_LIMIT_EXCEEDED,
-                assertThrows(BookingException.class, () -> bookings.createBooking(group)).reason());
-        assertEquals(initialSeats, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
+        var pending = bookings.createBooking(group);
+        assertEquals(10, pending.quote().passengers().size());
+        assertEquals(initialSeats - 10, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
 
-        var regular = new BookingRequest("TRIP-1", "R-1", DEPARTURE, "customer",
-                group.passengers().subList(0, 9), List.of(), null);
-        var pending = bookings.createBooking(regular);
-        assertEquals(9, pending.quote().passengers().size());
-        assertEquals(initialSeats - 9, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
+        var confirmation = bookings.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+        assertEquals(10, confirmation.ticketNumbers().size());
+        assertEquals(initialSeats - 10, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
     }
 
     @Test
