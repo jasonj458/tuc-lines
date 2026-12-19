@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -137,6 +138,24 @@ class StubServicesTest {
         assertNotEquals(first.transactionId(), second.transactionId());
         assertEquals(TransactionStatus.SUCCEEDED, refund.status());
         assertEquals(new BigDecimal("20.00"), refund.amount());
+    }
+
+    @Test
+    void groupBookingCanIssueTenTicketsWhenCapacityAllows() throws BookingException {
+        var passenger = new PassengerRequest("Ενήλικας", LocalDate.of(1990, 1, 1),
+                PassengerCategory.ADULT, SeatCategory.DECK, null, null);
+        var group = new BookingRequest("TRIP-1", "R-1", DEPARTURE, "customer",
+                Collections.nCopies(10, passenger), List.of(), null);
+        int initialSeats = inventory.availability("TRIP-1").seats(SeatCategory.DECK);
+
+        var pending = bookings.createBooking(group);
+        assertEquals(10, pending.quote().passengers().size());
+        assertEquals(initialSeats - 10, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
+
+        var confirmation = bookings.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+        assertEquals(10, confirmation.ticketNumbers().size());
+        assertEquals(initialSeats - 10, inventory.availability("TRIP-1").seats(SeatCategory.DECK));
     }
 
     @Test
