@@ -4,7 +4,10 @@ import gr.tuc.tuclines.model.operations.Notification;
 import gr.tuc.tuclines.model.operations.OperationsAssociations;
 import gr.tuc.tuclines.util.Require;
 
+import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -133,6 +136,37 @@ public class Trip {
      */
     public void changeShip(Ship newShip) {
         this.ship = Objects.requireNonNull(newShip, "ship");
+    }
+
+    /**
+     * Prototype: φτιάχνει από αυτό το δρομολόγιο (το πρότυπο) ένα νέο για άλλη ημερομηνία.
+     *
+     * Πρόβλημα που λύνει: μια γραμμή εκτελείται κάθε μέρα και κάθε δρομολόγιό της είναι ίδιο με
+     * τα άλλα, εκτός από την ημερομηνία και τον κωδικό. Αντί να ξαναδίνουμε τα ίδια στοιχεία
+     * με {@code new} κάθε φορά, αντιγράφουμε το πρότυπο και αλλάζουμε μόνο αυτά τα δύο.
+     *
+     * Το αντίγραφο:
+     * - έχει κωδικό «κωδικός προτύπου-ΕΕΕΕΜΜΗΗ», π.χ. T101-20270706 (η μορφή του Agency Service),
+     * - αναχωρεί την ίδια ώρα της ημέρας (με βάση την αρχική ώρα αναχώρησης του προτύπου) και
+     *   διαρκεί όσο το πρότυπο, ακόμα κι αν το πρότυπο έχει καθυστερήσει,
+     * - έχει την ίδια γραμμή και το ίδιο πλοίο,
+     * - ξεκινά καθαρό: SCHEDULED, χωρίς πραγματικές ώρες, αιτία ακύρωσης ή ειδοποιήσεις.
+     *
+     * Το αντίγραφο καταχωρίζεται στη γραμμή (μέσω {@link Route#scheduleTrip}), που ελέγχει ότι ο
+     * κωδικός είναι μοναδικός μέσα στη γραμμή. Η μοναδικότητα σε όλο το σύστημα ελέγχεται όταν
+     * το αντίγραφο αποθηκεύεται με το TripDAO. Η διάρκεια του ταξιδιού είναι η τρέχουσα του
+     * προτύπου (άφιξη μείον αναχώρηση), που δεν αλλάζει όταν το πρότυπο καθυστερεί.
+     *
+     * @param date η ημερομηνία του νέου δρομολογίου
+     * @return το νέο δρομολόγιο
+     * @throws IllegalArgumentException αν η γραμμή έχει ήδη δρομολόγιο με τον ίδιο κωδικό
+     */
+    public Trip copyFor(LocalDate date) {
+        Objects.requireNonNull(date, "date");
+        LocalDateTime departure = date.atTime(originalDepartureDateTime.toLocalTime());
+        Duration crossing = Duration.between(departureDateTime, arrivalDateTime);
+        String code = tripCode + "-" + date.format(DateTimeFormatter.BASIC_ISO_DATE);
+        return route.scheduleTrip(code, departure, departure.plus(crossing), ship);
     }
 
     public List<Notification> getNotifications() {
