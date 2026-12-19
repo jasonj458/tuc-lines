@@ -15,6 +15,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 public class Trip implements TripStatusSubject {
 
@@ -29,9 +30,9 @@ public class Trip implements TripStatusSubject {
     private final Route route;
     private Ship ship;
     private final List<Notification> notifications = new ArrayList<>();
-    private final List<TripStatusListener> listeners = new ArrayList<>();      // Observer (L10)
+    private final List<TripStatusListener> listeners = new CopyOnWriteArrayList<>();      // Observer (L10)
 
-    /** BR-025: μια καθυστέρηση μεγαλύτερη από 3 ώρες δεν επιτρέπεται· το δρομολόγιο ακυρώνεται. */
+    /** BR-025: μεγαλύτερη καθυστέρηση από 3 ώρες δεν γίνεται δεκτή εδώ· την ακύρωση αποφασίζει η πολιτική καιρού (L9). */
     public static final Duration MAX_DELAY = Duration.ofHours(3);
 
     /**
@@ -183,13 +184,13 @@ public class Trip implements TripStatusSubject {
     // Η setStatus μένει για τα δεδομένα εισαγωγής και τα tests· η εφαρμογή χρησιμοποιεί τις μεθόδους αυτές.
 
     /** SCHEDULED → CHECK_IN_OPEN. */
-    public void openCheckIn() {
+    public synchronized void openCheckIn() {
         requireStatus("openCheckIn", TripStatus.SCHEDULED);
         changeStatus(TripStatus.CHECK_IN_OPEN);
     }
 
     /** CHECK_IN_OPEN ή DELAYED → CHECK_IN_CLOSED. */
-    public void closeCheckIn() {
+    public synchronized void closeCheckIn() {
         requireStatus("closeCheckIn", TripStatus.CHECK_IN_OPEN, TripStatus.DELAYED);
         changeStatus(TripStatus.CHECK_IN_CLOSED);
     }
@@ -198,7 +199,7 @@ public class Trip implements TripStatusSubject {
      * Ανοίγει ή κλείνει το check-in ανάλογα με την ώρα του {@link SystemClock} (UC-29).
      * Την καλεί η προσομοίωση σε κάθε βήμα του ρολογιού. Τα όρια μετρούν από την τρέχουσα αναχώρηση (BR-010).
      */
-    public void refreshCheckIn(SystemConfig config) {
+    public synchronized void refreshCheckIn(SystemConfig config) {
         LocalDateTime now = SystemClock.getInstance().now();
         if (status == TripStatus.SCHEDULED
                 && !now.isBefore(departureDateTime.minusHours(config.getCheckInOpenHoursBefore()))) {
@@ -213,10 +214,12 @@ public class Trip implements TripStatusSubject {
     /**
      * Πριν την αναχώρηση → DELAYED, με νέα αναχώρηση. Η άφιξη μετατίθεται το ίδιο, ώστε η διάρκεια να μένει.
      *
+     * Αν το δρομολόγιο είναι ήδη DELAYED, αλλάζει μόνο η ώρα (χωρίς ειδοποίηση αλλαγής κατάστασης).
+     *
      * @param newDeparture η νέα ώρα αναχώρησης· 0 έως 3 ώρες μετά την αρχική (BR-025)
      * @throws IllegalArgumentException αν η καθυστέρηση από την αρχική ώρα δεν είναι θετική ή ξεπερνά τις 3 ώρες
      */
-    public void delay(LocalDateTime newDeparture) {
+    public synchronized void delay(LocalDateTime newDeparture) {
         requireStatus("delay", TripStatus.SCHEDULED, TripStatus.CHECK_IN_OPEN, TripStatus.CHECK_IN_CLOSED,
                 TripStatus.DELAYED);
         Objects.requireNonNull(newDeparture, "newDeparture");
@@ -225,14 +228,16 @@ public class Trip implements TripStatusSubject {
             throw new IllegalArgumentException("total delay must be in (0, 3h] but is " + totalDelay);
         }
         reschedule(newDeparture, newDeparture.plus(Duration.between(departureDateTime, arrivalDateTime)));
-        changeStatus(TripStatus.DELAYED);
+        if (status != TripStatus.DELAYED) {         // νέα καθυστέρηση σε ήδη DELAYED δεν αλλάζει κατάσταση
+            changeStatus(TripStatus.DELAYED);
+        }
     }
 
     /**
      * DELAYED → επαναφορά στην αρχική ώρα και στην κατάσταση που αντιστοιχεί στην τρέχουσα ώρα
      * (SCHEDULED, CHECK_IN_OPEN ή CHECK_IN_CLOSED), όταν λήξει η απαγόρευση.
      */
-    public void restoreSchedule(SystemConfig config) {
+    public synchronized void restoreSchedule(SystemConfig config) {
         requireStatus("restoreSchedule", TripStatus.DELAYED);
         Duration crossing = Duration.between(departureDateTime, arrivalDateTime);
         reschedule(originalDepartureDateTime, originalDepartureDateTime.plus(crossing));
@@ -247,7 +252,7 @@ public class Trip implements TripStatusSubject {
     }
 
     /** Πριν την αναχώρηση → CANCELLED (τελική κατάσταση, δεν αναιρείται). */
-    public void cancel(String reason) {
+    public synchronized void cancel(String reason) {
         requireStatus("cancel", TripStatus.SCHEDULED, TripStatus.CHECK_IN_OPEN, TripStatus.CHECK_IN_CLOSED,
                 TripStatus.DELAYED);
         this.cancellationReason = Require.text(reason, "cancellationReason");
@@ -255,14 +260,14 @@ public class Trip implements TripStatusSubject {
     }
 
     /** CHECK_IN_CLOSED → DEPARTED, με πραγματική ώρα αναχώρησης την τρέχουσα. */
-    public void depart() {
+    public synchronized void depart() {
         requireStatus("depart", TripStatus.CHECK_IN_CLOSED);
         this.actualDepartureTime = SystemClock.getInstance().now();
         changeStatus(TripStatus.DEPARTED);
     }
 
     /** DEPARTED → COMPLETED, με πραγματική ώρα άφιξης την τρέχουσα. */
-    public void arrive() {
+    public synchronized void arrive() {
         requireStatus("arrive", TripStatus.DEPARTED);
         this.actualArrivalTime = SystemClock.getInstance().now();
         changeStatus(TripStatus.COMPLETED);

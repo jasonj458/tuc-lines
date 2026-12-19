@@ -165,4 +165,15 @@ class TripTransitionsTest {
 
         assertEquals(List.of("SCHEDULED>CHECK_IN_OPEN", "CHECK_IN_OPEN>DELAYED"), seen);
     }
+
+    @Test
+    void anotherDelayWhileDelayedChangesTheTimeButNotTheStatus() {
+        List<String> seen = new ArrayList<>();
+        trip.delay(DEPARTURE.plusHours(1));
+        trip.attach((t, from, to) -> seen.add(from + ">" + to));
+
+        trip.delay(DEPARTURE.plusHours(2));
+        assertEquals(DEPARTURE.plusHours(2), trip.getDepartureDateTime());
+        assertEquals(List.of(), seen);
+    }
 }
