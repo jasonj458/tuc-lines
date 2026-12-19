@@ -6,6 +6,8 @@ import java.util.Objects;
 
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.operations.Notification;
+import gr.tuc.tuclines.model.operations.OperationsAssociations;
 
 public class Customer extends User {
 
@@ -16,6 +18,7 @@ public class Customer extends User {
     private ChannelType notificationChannel;
     private final List<PaymentMethod> paymentMethods = new ArrayList<>();
     private final List<Booking> bookings = new ArrayList<>();
+    private final List<Notification> notifications = new ArrayList<>();
 
     public Customer(String username, String password, String fullName, String email, String phone,
             String billingDetails, ChannelType notificationChannel) {
@@ -157,6 +160,56 @@ public class Customer extends User {
                     return;
                 }
             }
+        }
+    }
+
+    public List<Notification> getNotifications() {
+        synchronized (OperationsAssociations.LOCK) {
+            return List.copyOf(notifications);
+        }
+    }
+
+    public void addNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            notification.setCustomer(this);
+        }
+    }
+
+    public void detachNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            if (notification.getCustomer() == this) {
+                notification.setCustomer(null);
+            } else {
+                notifications.remove(notification);
+            }
+        }
+    }
+
+    /** Called by {@link Notification#setCustomer(Customer)} to keep the back-reference in sync. */
+    public void attachNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            if (!notifications.contains(notification)) {
+                notifications.add(notification);
+            }
+        }
+    }
+
+    /** Called by {@link Notification#setCustomer(Customer)} when the link moves elsewhere. */
+    public void forgetNotification(Notification notification) {
+        if (notification == null) {
+            return;
+        }
+        synchronized (OperationsAssociations.LOCK) {
+            notifications.remove(notification);
         }
     }
 }
