@@ -92,8 +92,8 @@ public final class TripSearchPanel extends JPanel {
             int row = table.getSelectedRow();
             book.setEnabled(row >= 0 && displayedTrips.get(table.convertRowIndexToModel(row)).salesOpen());
         });
-        origin.addActionListener(event -> clearSearch());
-        destination.addActionListener(event -> clearSearch());
+        origin.addItemListener(event -> clearSearch());
+        destination.addItemListener(event -> clearSearch());
         departureDate.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             @Override
             public void insertUpdate(javax.swing.event.DocumentEvent event) {
