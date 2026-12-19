@@ -14,6 +14,7 @@ import gr.tuc.tuclines.model.network.NetworkFixtures;
 import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.users.Agency;
 import gr.tuc.tuclines.model.users.AgencyWallet;
 import gr.tuc.tuclines.model.users.Customer;
@@ -124,6 +125,58 @@ class BookingBuilderTest {
                 .forCustomer(customer()).withBookingCode("B1").forTrip(trip).build());
         assertThrows(IllegalStateException.class, () -> new CustomerBookingBuilder()                 // χωρίς κάτοχο
                 .withBookingCode("B1").forTrip(trip).addPassenger(maria).build());
+    }
+
+    @Test
+    void holdTimeFollowsTheSystemConfig() {
+        Booking booking = new CustomerBookingBuilder().forCustomer(customer()).withBookingCode("B1")
+                .forTrip(trip).addPassenger(maria).withSystemConfig(new SystemConfig(10, 24, 30)).build();
+        assertEquals(NOW.plusMinutes(10), booking.getExpiresAt());
+    }
+
+    @Test
+    void passengerDetailsReachTheTicket() {
+        PassengerData student = new PassengerData("Maria Papadaki", "AB1", PassengerCategory.STUDENT,
+                SeatCategory.DECK, "STU-77", "wheelchair");
+        Booking booking = new CustomerBookingBuilder().forCustomer(customer()).withBookingCode("B1")
+                .forTrip(trip).addPassenger(student).build();
+        PassengerTicket ticket = (PassengerTicket) booking.getTickets().get(0);
+        assertEquals("STU-77", ticket.getDiscountDocumentNumber());
+        assertEquals("wheelchair", ticket.getSpecialNeeds());
+    }
+
+    @Test
+    void aBuilderBuildsOnlyOneBooking() {
+        Customer customer = customer();
+        BookingBuilder builder = new CustomerBookingBuilder().forCustomer(customer).withBookingCode("B1")
+                .forTrip(trip).addPassenger(maria);
+        builder.build();
+        assertThrows(IllegalStateException.class, builder::build);
+        assertEquals(1, customer.getBookings().size());
+    }
+
+    @Test
+    void invalidPassengersAndVehiclesAreRejected() {
+        assertThrows(IllegalArgumentException.class, () -> new PassengerData(" ", "AB1", PassengerCategory.ADULT, SeatCategory.DECK));
+        assertThrows(IllegalArgumentException.class, () -> new VehicleData("", VehicleCategory.CAR, "AB1"));
+
+        PassengerData twin = new PassengerData("Other Person", "AB1", PassengerCategory.ADULT, SeatCategory.DECK);
+        assertThrows(IllegalStateException.class, () -> base().addPassenger(twin).build());            // ίδιο έγγραφο
+
+        assertThrows(IllegalStateException.class, () -> base().addPassenger(nikos)                      // παιδί οδηγός
+                .addVehicle(new VehicleData("XNA-1", VehicleCategory.CAR, "AB2")).build());
+        assertThrows(IllegalStateException.class, () -> base()                                          // ίδιος οδηγός δύο οχήματα
+                .addVehicle(new VehicleData("XNA-1", VehicleCategory.CAR, "AB1"))
+                .addVehicle(new VehicleData("XNA-2", VehicleCategory.MOTORCYCLE, "AB1")).build());
+        PassengerData other = new PassengerData("Giorgos", "AB3", PassengerCategory.ADULT, SeatCategory.DECK);
+        assertThrows(IllegalStateException.class, () -> base().addPassenger(other)                      // ίδια πινακίδα
+                .addVehicle(new VehicleData("XNA-1", VehicleCategory.CAR, "AB1"))
+                .addVehicle(new VehicleData("XNA-1", VehicleCategory.CAR, "AB3")).build());
+    }
+
+    /** Έγκυρη βάση (πελάτης, κωδικός, δρομολόγιο, η Maria). */
+    private BookingBuilder base() {
+        return new CustomerBookingBuilder().forCustomer(customer()).withBookingCode("B1").forTrip(trip).addPassenger(maria);
     }
 
     @Test

@@ -11,8 +11,8 @@ import java.util.Objects;
 public record VehicleData(String licensePlate, VehicleCategory category, String driverIdDocument) {
 
     public VehicleData {
-        Objects.requireNonNull(licensePlate, "licensePlate is required");
+        PassengerData.requireText(licensePlate, "licensePlate");
         Objects.requireNonNull(category, "category is required");
-        Objects.requireNonNull(driverIdDocument, "driverIdDocument is required");
+        PassengerData.requireText(driverIdDocument, "driverIdDocument");
     }
 }
