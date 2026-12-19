@@ -244,25 +244,34 @@ public class BookingLifecycleService implements BookingService {
             throw new IllegalStateException("trip " + trip.getTripCode() + " is not cancelled");
         }
         List<String> failed = new ArrayList<>();
-        for (String code : new ArrayList<>(tracking.keySet())) {
-            Booking booking = bookings.findById(code).orElse(null);
-            if (booking == null || booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED) {
+        // Από το DAO και όχι μόνο από όσες έφτιαξε αυτή η υπηρεσία (π.χ. και κρατήσεις των demo δεδομένων).
+        for (Booking booking : bookings.findAll()) {
+            if (booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED) {
                 continue;
             }
+            String code = booking.getBookingCode();
             try {
                 if (unresolved.containsKey(code)) {
                     throw unresolvedError();
                 }
                 BigDecimal amount = BigDecimal.ZERO;
-                for (Ticket ticket : active(booking)) {
-                    amount = amount.add(ticket.getFinalPrice());       // 100%, μαζί με τα τέλη
+                for (Ticket ticket : booking.getTickets()) {
+                    if (ticket.getStatus() != TicketStatus.CANCELLED) {     // ACTIVE και NO_SHOW
+                        amount = amount.add(ticket.getFinalPrice());       // 100%, μαζί με τα τέλη
+                    }
                 }
                 BigDecimal refundAmount = amount;
-                inventory.settle(tracking.get(code).holdId, Optional.empty(), () -> {
+                InventoryService.Settlement refundAll = () -> {
                     if (refundAmount.signum() > 0) {
                         refund(booking, refundAmount, "Ακύρωση δρομολογίου");
                     }
-                });
+                };
+                Tracking tracked = tracking.get(code);
+                if (tracked != null) {
+                    inventory.settle(tracked.holdId, Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
+                } else {
+                    refundAll.run();            // χωρίς δέσμευση στο απόθεμα: μόνο η επιστροφή
+                }
                 booking.tripCancelled();
                 bookings.save(code, booking);
             } catch (BookingException failure) {

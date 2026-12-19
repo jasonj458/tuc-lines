@@ -44,7 +44,10 @@ public class TripNotifier implements TripStatusListener {
         this.channels = Map.copyOf(Objects.requireNonNull(channels, "channels"));
     }
 
-    /** Γίνεται ακροατής όλων των δρομολογίων του DAO (καλείται μία φορά στην εκκίνηση). */
+    /**
+     * Γίνεται ακροατής όλων των δρομολογίων του DAO. Καλείται στην εκκίνηση και ξανά μετά από
+     * εισαγωγή νέων δρομολογίων· τα δρομολόγια που ήδη παρακολουθεί δεν διπλοεγγράφονται.
+     */
     public void watch(TripDAO trips) {
         for (Trip trip : trips.findAll()) {
             trip.attach(this);
@@ -109,11 +112,13 @@ public class TripNotifier implements TripStatusListener {
                         + trip.getDepartureDateTime().format(TIME) + ".";
             case CANCELLED:
                 return "Το δρομολόγιο " + code + " ακυρώθηκε (" + trip.getCancellationReason()
-                        + "). Θα γίνει πλήρης επιστροφή του ποσού.";
+                        + "). Δικαιούστε πλήρη επιστροφή του ποσού.";
             case DEPARTED:
                 return "Το δρομολόγιο " + code + " αναχώρησε.";
             default:
-                if (previousStatus == TripStatus.DELAYED) {
+                // Μόνο όταν η ώρα γύρισε πράγματι στην αρχική (όχι π.χ. κλείσιμο check-in σε καθυστέρηση).
+                if (previousStatus == TripStatus.DELAYED
+                        && trip.getDepartureDateTime().equals(trip.getOriginalDepartureDateTime())) {
                     return "Το δρομολόγιο " + code + " επιστρέφει στην αρχική ώρα αναχώρησης "
                             + trip.getDepartureDateTime().format(TIME) + ".";
                 }

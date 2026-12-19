@@ -86,6 +86,10 @@ class TripNotificationsTest {
         assertEquals(1, email.sent().size());                       // η Μαρία προτιμά email
         assertEquals(1, inApp.sent().size());                       // ο Νίκος δεν δήλωσε: μέσα στην εφαρμογή
         Notification n = email.sent().get(0);
+        assertEquals("maria", n.getCustomer().getUsername());
+        assertEquals(ChannelType.EMAIL, n.getChannel());
+        assertEquals("nikos", inApp.sent().get(0).getCustomer().getUsername());
+        assertEquals(ChannelType.IN_APP, inApp.sent().get(0).getChannel());
         assertEquals(NotificationStatus.SENT, n.getStatus());
         assertSame(trip, n.getTrip());
         assertTrue(n.getMessage().contains("05/07 23:00"));
@@ -112,8 +116,58 @@ class TripNotificationsTest {
     @Test
     void openingCheckInSendsNothing() throws Exception {
         confirmedBookingFor("maria");
+        confirmedBookingFor("nikos");
         trip.openCheckIn();
         assertTrue(email.sent().isEmpty());
+        assertTrue(inApp.sent().isEmpty());
+        assertTrue(daos.getNotificationDAO().findAll().isEmpty());
+    }
+
+    @Test
+    void closingCheckInWhileDelayedDoesNotAnnounceTheOriginalTime() throws Exception {
+        confirmedBookingFor("nikos");
+        trip.delay(ServiceFixtures.DEPARTURE.plusHours(2));
+        trip.closeCheckIn();
+
+        assertEquals(1, inApp.sent().size());                       // μόνο η καθυστέρηση
+        assertTrue(inApp.sent().get(0).getMessage().contains("καθυστερεί"));
+    }
+
+    @Test
+    void watchingTwiceDoesNotDuplicateNotifications() throws Exception {
+        confirmedBookingFor("nikos");
+        notifier.watch(daos.getTripDAO());                          // π.χ. μετά από εισαγωγή δρομολογίων
+
+        trip.delay(ServiceFixtures.DEPARTURE.plusHours(1));
+
+        assertEquals(1, inApp.sent().size());
+    }
+
+    @Test
+    void noShowTicketsAreRefundedToo() throws Exception {
+        PendingBooking pending = confirmedBookingFor("nikos");
+        trip.openCheckIn();
+        trip.closeCheckIn();
+        daos.getBookingDAO().findById(pending.bookingCode()).orElseThrow().boardingListFinalized();   // NO_SHOW
+
+        trip.cancel("Βλάβη");
+        assertEquals(List.of(), lifecycle.refundCancelledTrip(trip));
+
+        assertEquals(new BigDecimal("43.50"), payments.lastRefund);
+    }
+
+    @Test
+    void bookingsMadeByAnotherServiceInstanceAreRefunded() throws Exception {
+        PendingBooking pending = confirmedBookingFor("nikos");
+        BookingLifecycleService other = new BookingLifecycleService(daos, new TripInventoryService(daos.getTripDAO()),
+                new TariffPricingService(daos.getTripDAO()), payments, new StandardRefundPolicy());
+
+        trip.cancel("Βλάβη");
+        assertEquals(List.of(), other.refundCancelledTrip(trip));
+
+        assertEquals(1, payments.refunds);
+        assertEquals(BookingStatus.CANCELLED,
+                daos.getBookingDAO().findById(pending.bookingCode()).orElseThrow().getStatus());
     }
 
     @Test
