@@ -31,11 +31,26 @@ public abstract class Ticket {
 
     /** Ορίζει τα ποσά του εισιτηρίου και υπολογίζει την τελική τιμή. */
     public void setPrice(BigDecimal fare, BigDecimal discountAmount, BigDecimal portFee, BigDecimal serviceFee) {
-        this.fare = Objects.requireNonNull(fare, "fare is required");
-        this.discountAmount = Objects.requireNonNull(discountAmount, "discountAmount is required");
-        this.portFee = Objects.requireNonNull(portFee, "portFee is required");
-        this.serviceFee = Objects.requireNonNull(serviceFee, "serviceFee is required");
+        Objects.requireNonNull(fare, "fare is required");
+        Objects.requireNonNull(discountAmount, "discountAmount is required");
+        Objects.requireNonNull(portFee, "portFee is required");
+        Objects.requireNonNull(serviceFee, "serviceFee is required");
+        // Κανένα ποσό δεν είναι αρνητικό και η έκπτωση δεν ξεπερνά το ναύλο.
+        if (fare.signum() < 0 || discountAmount.signum() < 0 || portFee.signum() < 0 || serviceFee.signum() < 0) {
+            throw new IllegalArgumentException("price components must not be negative");
+        }
+        if (discountAmount.compareTo(fare) > 0) {
+            throw new IllegalArgumentException("discountAmount must not exceed fare");
+        }
+        this.fare = fare;
+        this.discountAmount = discountAmount;
+        this.portFee = portFee;
+        this.serviceFee = serviceFee;
         this.finalPrice = fare.subtract(discountAmount).add(portFee).add(serviceFee);
+        // Αν το εισιτήριο ανήκει ήδη σε κράτηση, το σύνολό της ενημερώνεται.
+        if (booking != null) {
+            booking.recalculateTotal();
+        }
     }
 
     /** Check-in του επιβάτη ή του οχήματος. Μόνο για ενεργό εισιτήριο. */

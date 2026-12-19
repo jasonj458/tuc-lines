@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.model.booking;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -86,6 +87,79 @@ class BookingFieldsTest {
     @Test
     void equalityById() {
         assertEquals(adult("T1"), adult("T1"));
+        assertNotEquals(adult("T1"), adult("T2"));
         assertEquals(newBooking(), newBooking());
+        assertNotEquals(newBooking(), BookingFixtures.booking("B2"));
+    }
+
+    @Test
+    void priceChangeUpdatesBookingTotal() {
+        Booking booking = newBooking();
+        PassengerTicket ticket = adult("T1");
+        booking.addTicket(ticket);
+        ticket.setPrice(new BigDecimal("30"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        assertEquals(new BigDecimal("30"), booking.getTotalAmount());
+    }
+
+    @Test
+    void invalidPricesAreRejected() {
+        PassengerTicket ticket = adult("T1");
+        assertThrows(IllegalArgumentException.class, () ->
+                ticket.setPrice(new BigDecimal("-1"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO));
+        assertThrows(IllegalArgumentException.class, () ->
+                ticket.setPrice(BigDecimal.TEN, new BigDecimal("11"), BigDecimal.ZERO, BigDecimal.ZERO));
+    }
+
+    @Test
+    void duplicateTicketNumberIsRejected() {
+        Booking booking = newBooking();
+        booking.addTicket(adult("T1"));
+        assertThrows(IllegalArgumentException.class, () -> booking.addTicket(adult("T1")));
+    }
+
+    @Test
+    void vehicleDriverMustBeInTheSameBooking() {
+        Booking booking = newBooking();
+        PassengerTicket driver = adult("T1");
+        VehicleTicket car = new VehicleTicket("T2", "XNA-1234", VehicleCategory.CAR, driver);
+        assertThrows(IllegalArgumentException.class, () -> booking.addTicket(car));   // ο οδηγός δεν έχει προστεθεί
+        booking.addTicket(driver);
+        booking.addTicket(car);
+        assertEquals(2, booking.getTickets().size());
+    }
+
+    @Test
+    void paymentBelongsToOneBookingAndIsListedOnce() {
+        Booking booking = newBooking();
+        Payment payment = new Payment("P1", TransactionType.CHARGE, BigDecimal.TEN, CREATED);
+        booking.addPayment(payment);
+        booking.addPayment(payment);
+        assertEquals(1, booking.getPayments().size());
+        assertThrows(IllegalArgumentException.class, () -> BookingFixtures.booking("B2").addPayment(payment));
+    }
+
+    @Test
+    void paymentStatusIsFinal() {
+        Payment payment = new Payment("P1", TransactionType.CHARGE, BigDecimal.TEN, CREATED);
+        payment.setStatus(TransactionStatus.SUCCEEDED);
+        assertThrows(IllegalStateException.class, () -> payment.setStatus(TransactionStatus.FAILED));
+    }
+
+    @Test
+    void reversalCannotBeCircular() {
+        Payment a = new Payment("A", TransactionType.CHARGE, BigDecimal.TEN, CREATED);
+        Payment b = new Payment("B", TransactionType.REVERSAL, BigDecimal.TEN, CREATED);
+        assertThrows(IllegalArgumentException.class, () -> a.setReverses(a));
+        b.setReverses(a);
+        assertThrows(IllegalArgumentException.class, () -> a.setReverses(b));
+    }
+
+    @Test
+    void discountRuleValuesAreValidated() {
+        assertThrows(IllegalArgumentException.class, () ->
+                new DiscountRule("R1", DiscountType.PROMO_PERCENTAGE, new BigDecimal("150"), null));
+        assertThrows(NullPointerException.class, () ->
+                new DiscountRule("R2", DiscountType.PROMO_FIXED_AMOUNT, null, null));
+        new DiscountRule("R3", DiscountType.PROMO_FIXED_AMOUNT, null, new BigDecimal("5"));
     }
 }
