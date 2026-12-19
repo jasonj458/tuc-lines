@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
+import gr.tuc.tuclines.model.booking.Booking;
+
 public class Agency {
 
     private final String agencyCode;
@@ -15,6 +17,7 @@ public class Agency {
     private Boolean isActive;
     private final AgencyWallet wallet;
     private final List<AgencyRequest> requests = new ArrayList<>();
+    private final List<Booking> bookings = new ArrayList<>();
 
     public Agency(String agencyCode, String name, String taxId, String agencyServiceCode,
             BigDecimal commissionRate, Boolean isActive, AgencyWallet wallet) {
@@ -133,6 +136,47 @@ public class Agency {
                 if (requests.get(i) == request) {
                     requests.remove(i);
                     request.setAgency(null);
+                    return;
+                }
+            }
+        }
+    }
+
+    public List<Booking> getBookings() {
+        synchronized (UserAssociations.LOCK) {
+            return List.copyOf(bookings);
+        }
+    }
+
+    public void addBooking(Booking booking) {
+        Objects.requireNonNull(booking, "booking");
+        synchronized (UserAssociations.LOCK) {
+            for (Booking existing : bookings) {
+                if (existing == booking) {
+                    return;
+                }
+            }
+            booking.assignAgency(this);
+            bookings.add(booking);
+        }
+    }
+
+    /** Removes the exact booking without clearing ownership, for atomic transfers. */
+    public void detachBooking(Booking booking) {
+        synchronized (UserAssociations.LOCK) {
+            bookings.removeIf(existing -> existing == booking);
+        }
+    }
+
+    public void removeBooking(Booking booking) {
+        if (booking == null) {
+            return;
+        }
+        synchronized (UserAssociations.LOCK) {
+            for (int i = 0; i < bookings.size(); i++) {
+                if (bookings.get(i) == booking) {
+                    bookings.remove(i);
+                    booking.assignAgency(null);
                     return;
                 }
             }

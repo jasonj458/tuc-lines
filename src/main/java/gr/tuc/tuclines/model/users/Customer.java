@@ -128,9 +128,20 @@ public class Customer extends User {
     public void addBooking(Booking booking) {
         Objects.requireNonNull(booking, "booking");
         synchronized (UserAssociations.LOCK) {
-            if (!bookings.contains(booking)) {
-                bookings.add(booking);
+            for (Booking existing : bookings) {
+                if (existing == booking) {
+                    return;
+                }
             }
+            booking.assignCustomer(this);
+            bookings.add(booking);
+        }
+    }
+
+    /** Removes the exact booking without clearing ownership, for atomic transfers. */
+    public void detachBooking(Booking booking) {
+        synchronized (UserAssociations.LOCK) {
+            bookings.removeIf(existing -> existing == booking);
         }
     }
 
@@ -139,7 +150,13 @@ public class Customer extends User {
             return;
         }
         synchronized (UserAssociations.LOCK) {
-            bookings.remove(booking);
+            for (int i = 0; i < bookings.size(); i++) {
+                if (bookings.get(i) == booking) {
+                    bookings.remove(i);
+                    booking.assignCustomer(null);
+                    return;
+                }
+            }
         }
     }
 }

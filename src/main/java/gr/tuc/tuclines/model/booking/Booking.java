@@ -1,6 +1,9 @@
 package gr.tuc.tuclines.model.booking;
 
 import gr.tuc.tuclines.model.network.Trip;
+import gr.tuc.tuclines.model.users.Agency;
+import gr.tuc.tuclines.model.users.Customer;
+import gr.tuc.tuclines.model.users.UserAssociations;
 import gr.tuc.tuclines.simulation.SystemClock;
 
 import java.math.BigDecimal;
@@ -34,6 +37,8 @@ public class Booking {
     private BigDecimal totalAmount = BigDecimal.ZERO;
 
     private final Trip trip;                                  // Trip 1 -- 0..* Booking «booked for»
+    private volatile Customer customer;                       // Customer 0..1 -- 0..* Booking «makes» (xor Agency)
+    private volatile Agency agency;                           // Agency 0..1 -- 0..* Booking «books» (xor Customer)
     private final List<Ticket> tickets = new ArrayList<>();   // Booking 1 *-- 1..* Ticket «contains»
     private final List<Payment> payments = new ArrayList<>(); // Booking 0..1 -- 0..* Payment «settled by»
     private DiscountRule promoCode;                           // Booking 0..* -- 0..1 DiscountRule «uses promo code»
@@ -303,11 +308,79 @@ public class Booking {
     public BookingStatus getStatus() { return status; }
     public BigDecimal getTotalAmount() { return totalAmount; }
     public Trip getTrip() { return trip; }
+    public Customer getCustomer() { return customer; }
+    public Agency getAgency() { return agency; }
     public DiscountRule getPromoCode() { return promoCode; }
 
     // Μόνο για ανάγνωση: προσθήκη γίνεται με addTicket / addPayment.
     public List<Ticket> getTickets() { return Collections.unmodifiableList(tickets); }
     public List<Payment> getPayments() { return Collections.unmodifiableList(payments); }
+
+    // ---------------- Συσχέτιση πελάτη/πρακτορείου (Σχ. 8.2 xor) ----------------
+
+    /** Called by {@link Customer#addBooking} while holding {@link UserAssociations#LOCK}. */
+    public void assignCustomer(Customer newCustomer) {
+        synchronized (UserAssociations.LOCK) {
+            if (newCustomer == null) {
+                customer = null;
+                return;
+            }
+            if (agency != null) {
+                throw new IllegalArgumentException("booking already belongs to an agency");
+            }
+            customer = newCustomer;
+        }
+    }
+
+    /** Moves the booking between a customer and an agency atomically (exclusive-or). */
+    public void moveTo(Customer newCustomer) {
+        Objects.requireNonNull(newCustomer, "newCustomer");
+        synchronized (UserAssociations.LOCK) {
+            if (customer == newCustomer && agency == null) {
+                return;
+            }
+            if (agency != null) {
+                agency.detachBooking(this);
+                agency = null;
+            } else if (customer != null) {
+                customer.detachBooking(this);
+                customer = null;
+            }
+            newCustomer.addBooking(this);
+        }
+    }
+
+    /** Moves the booking between a customer and an agency atomically (exclusive-or). */
+    public void moveTo(Agency newAgency) {
+        Objects.requireNonNull(newAgency, "newAgency");
+        synchronized (UserAssociations.LOCK) {
+            if (agency == newAgency && customer == null) {
+                return;
+            }
+            if (customer != null) {
+                customer.detachBooking(this);
+                customer = null;
+            } else if (agency != null) {
+                agency.detachBooking(this);
+                agency = null;
+            }
+            newAgency.addBooking(this);
+        }
+    }
+
+    /** Called by {@link Agency#addBooking} while holding {@link UserAssociations#LOCK}. */
+    public void assignAgency(Agency newAgency) {
+        synchronized (UserAssociations.LOCK) {
+            if (newAgency == null) {
+                agency = null;
+                return;
+            }
+            if (customer != null) {
+                throw new IllegalArgumentException("booking already belongs to a customer");
+            }
+            agency = newAgency;
+        }
+    }
 
     @Override
     public boolean equals(Object o) {

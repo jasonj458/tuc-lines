@@ -176,6 +176,29 @@ class AgencyRequestTest {
     }
 
     @Test
+    void daoDeleteAndReplacementDetachAgencyRequests() {
+        var dao = new gr.tuc.tuclines.dao.memory.InMemoryDAOFactory().getAgencyRequestDAO();
+        Agency agency = agency("AG-1");
+        AgencyRequest stored = request("Q1");
+        agency.addRequest(stored);
+        dao.save("Q1", stored);
+
+        dao.delete("Q1");
+
+        assertEquals(List.of(), agency.getRequests());
+        assertNull(stored.getAgency());
+
+        dao.save("Q1", stored);
+        agency.addRequest(stored);
+        AgencyRequest replacement = request("Q1");
+        dao.save("Q1", replacement);
+
+        assertEquals(List.of(), agency.getRequests());
+        assertNull(stored.getAgency());
+        assertEquals(List.of(stored), List.of(dao.findById("Q1").orElseThrow()));
+    }
+
+    @Test
     void bookingLinkCanChange() {
         AgencyRequest request = request("Q1");
         Booking first = new Booking();
@@ -186,5 +209,54 @@ class AgencyRequestTest {
 
         request.setBooking(second);
         assertSame(second, request.getBooking());
+    }
+
+    @Test
+    void bookingBelongsToExactlyOneOwnerAndCanMove() {
+        Agency agency = agency("AG-1");
+        Customer customer = new Customer("u1", null, null, null, null, null, null);
+        Booking booking = new Booking();
+
+        customer.addBooking(booking);
+        assertThrows(IllegalArgumentException.class, () -> agency.addBooking(booking));
+
+        booking.moveTo(agency);
+        assertEquals(List.of(), customer.getBookings());
+        assertEquals(List.of(booking), agency.getBookings());
+        assertNull(booking.getCustomer());
+        assertSame(agency, booking.getAgency());
+
+        booking.moveTo(customer);
+        assertEquals(List.of(), agency.getBookings());
+        assertEquals(List.of(booking), customer.getBookings());
+        assertSame(customer, booking.getCustomer());
+        assertNull(booking.getAgency());
+
+        booking.moveTo(agency);
+        assertThrows(IllegalArgumentException.class, () -> customer.addBooking(booking));
+    }
+
+    @Test
+    void removingBookingClearsOwnershipAndNullIsIgnored() throws InterruptedException {
+        Agency agency = agency("AG-1");
+        Customer customer = new Customer("u1", null, null, null, null, null, null);
+        Booking booking = new Booking();
+        agency.addBooking(booking);
+
+        assertDoesNotThrow(() -> agency.removeBooking(null));
+        assertDoesNotThrow(() -> customer.removeBooking(null));
+
+        runTogether(() -> booking.moveTo(customer), () -> booking.moveTo(agency));
+        Customer registeredCustomer = customer.getBookings().contains(booking) ? customer : null;
+        Agency registeredAgency = agency.getBookings().contains(booking) ? agency : null;
+        assertTrue(registeredCustomer != null ^ registeredAgency != null);
+
+        if (registeredCustomer != null) {
+            registeredCustomer.removeBooking(booking);
+        } else {
+            registeredAgency.removeBooking(booking);
+        }
+        assertNull(booking.getCustomer());
+        assertNull(booking.getAgency());
     }
 }

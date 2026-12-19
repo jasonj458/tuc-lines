@@ -1,9 +1,10 @@
 package gr.tuc.tuclines.model.users;
 
 /** Guards user association checks and list mutations across owners. */
-final class UserAssociations {
+public final class UserAssociations {
 
-    static final Object LOCK = new Object();
+    /** Shared by user associations and booking ownership checks. */
+    public static final Object LOCK = new Object();
 
     private UserAssociations() {
     }
