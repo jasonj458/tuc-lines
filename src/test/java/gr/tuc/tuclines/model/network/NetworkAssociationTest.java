@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -187,5 +188,33 @@ class NetworkAssociationTest {
 
         assertThrows(UnsupportedOperationException.class,
                 () -> route.getTrips().add(trip("T2", route("R2"))));
+    }
+
+    @Test
+    void attachTripRestoresDetachedTripAndIsIdempotent() {
+        Route route = route("R1");
+        Trip trip = trip("T1", route);
+        route.removeTrip(trip);
+        assertTrue(route.getTrips().isEmpty());
+
+        route.attachTrip(trip);
+        route.attachTrip(trip);
+
+        assertEquals(1, route.getTrips().size());
+        assertSame(trip, route.getTrips().get(0));
+    }
+
+    @Test
+    void attachTripRejectsForeignRouteOrDuplicateCode() {
+        Route route = route("R1");
+        Trip original = trip("T1", route);
+        Trip foreign = trip("T2", route("R2"));
+
+        assertThrows(IllegalArgumentException.class, () -> route.attachTrip(foreign));
+
+        route.removeTrip(original);
+        Trip replacement = trip("T1", route);
+        assertThrows(IllegalArgumentException.class, () -> route.attachTrip(original));
+        assertEquals(List.of(replacement), route.getTrips());
     }
 }

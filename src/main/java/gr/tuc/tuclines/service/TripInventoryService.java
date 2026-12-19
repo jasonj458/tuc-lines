@@ -30,19 +30,23 @@ import gr.tuc.tuclines.simulation.SystemClock;
  * δεσμευτεί (σε εκκρεμότητα) ή εκδοθεί. Η ώρα έρχεται από το κοινό {@link SystemClock},
  * ώστε οι δεσμεύσεις να λήγουν και στην προσομοίωση (BR-08: 5 λεπτά).</p>
  *
- * <p>Όλες οι μέθοδοι είναι synchronized: μία ενέργεια τη φορά, οπότε δύο πελάτες
- * δεν μπορούν να πάρουν την ίδια τελευταία θέση.</p>
+ * <p>Η πρόσβαση στην κατάσταση του αποθέματος προστατεύεται από κλείδωμα, αλλά η
+ * εξωτερική συναλλαγή στο {@link #settle} εκτελείται εκτός του καθολικού κλειδώματος
+ * ώστε η αργή πληρωμή ενός δρομολογίου να μην μπλοκάρει τα υπόλοιπα.</p>
  */
 public class TripInventoryService implements InventoryService {
 
     /** Διάρκεια προσωρινής δέσμευσης (BR-08). */
     public static final int HOLD_MINUTES = 5;
 
-    /** Τι κρατά μια δέσμευση: τις θέσεις της και αν έχουν ήδη εκδοθεί εισιτήρια. */
+    /** Τι κρατά μια δέσμευση: τις θέσεις της, αν έχουν εκδοθεί εισιτήρια και αν εκκαθαρίζεται. */
     private static final class Allocation {
         final Hold hold;
         InventoryRequest request;
         boolean issued;
+        boolean settling;
+        Thread settlingThread;
+        InventoryRequest pendingRequest;
 
         Allocation(Hold hold, InventoryRequest request) {
             this.hold = hold;
@@ -50,6 +54,7 @@ public class TripInventoryService implements InventoryService {
         }
     }
 
+    private final Object lock = new Object();
     private final TripDAO trips;
     private final Map<String, Allocation> allocations = new LinkedHashMap<>();
     private int nextHoldNumber = 1;
@@ -59,131 +64,240 @@ public class TripInventoryService implements InventoryService {
     }
 
     @Override
-    public synchronized Availability availability(String tripCode) throws BookingException {
-        Trip trip = findTrip(tripCode);
-        Map<SeatCategory, Integer> seats = new EnumMap<>(SeatCategory.class);
-        Map<VehicleCategory, Integer> vehicles = new EnumMap<>(VehicleCategory.class);
-        freeSpace(trip, null, seats, vehicles);
-        return new Availability(tripCode, seats, vehicles, salesOpen(trip));
+    public Availability availability(String tripCode) throws BookingException {
+        synchronized (lock) {
+            Trip trip = findTrip(tripCode);
+            Map<SeatCategory, Long> seats = new EnumMap<>(SeatCategory.class);
+            Map<VehicleCategory, Long> vehicles = new EnumMap<>(VehicleCategory.class);
+            freeSpace(trip, null, seats, vehicles);
+            return new Availability(tripCode, clampToIntMap(seats), clampToIntMap(vehicles), salesOpen(trip));
+        }
     }
 
     @Override
-    public synchronized Hold hold(String tripCode, InventoryRequest request, LocalDateTime latestExpiry)
+    public Hold hold(String tripCode, InventoryRequest request, LocalDateTime latestExpiry)
             throws BookingException {
         if (request == null || latestExpiry == null) {
             throw invalid("Λείπει το αίτημα ή το χρονικό όριο της δέσμευσης.");
         }
-        Trip trip = findTrip(tripCode);
-        if (!salesOpen(trip)) {
-            throw new BookingException("Οι πωλήσεις του δρομολογίου έχουν κλείσει.",
-                    BookingException.Reason.SALES_CLOSED);
-        }
-        LocalDateTime now = now();
-        if (now.isAfter(latestExpiry)) {
-            throw expired();
-        }
-        requireRoom(trip, null, request);
+        synchronized (lock) {
+            Trip trip = findTrip(tripCode);
+            if (!salesOpen(trip)) {
+                throw new BookingException("Οι πωλήσεις του δρομολογίου έχουν κλείσει.",
+                        BookingException.Reason.SALES_CLOSED);
+            }
+            LocalDateTime now = now();
+            if (now.isAfter(latestExpiry)) {
+                throw expired();
+            }
+            requireRoom(trip, null, request);
 
-        // Λήγει στα 5 λεπτά ή νωρίτερα, αν το ζητά ο καλών (π.χ. λήξη κλειδώματος τιμής).
-        LocalDateTime expiresAt = now.plusMinutes(HOLD_MINUTES);
-        if (latestExpiry.isBefore(expiresAt)) {
-            expiresAt = latestExpiry;
+            // Λήγει στα 5 λεπτά ή νωρίτερα, αν το ζητά ο καλών (π.χ. λήξη κλειδώματος τιμής).
+            LocalDateTime expiresAt = now.plusMinutes(HOLD_MINUTES);
+            if (latestExpiry.isBefore(expiresAt)) {
+                expiresAt = latestExpiry;
+            }
+            Hold hold = new Hold("H" + nextHoldNumber++, tripCode, now, expiresAt);
+            allocations.put(hold.holdId(), new Allocation(hold, request));
+            return hold;
         }
-        Hold hold = new Hold("H" + nextHoldNumber++, tripCode, now, expiresAt);
-        allocations.put(hold.holdId(), new Allocation(hold, request));
-        return hold;
     }
 
     @Override
-    public synchronized void release(String holdId) throws BookingException {
-        Allocation allocation = find(holdId);
-        if (allocation.issued) {
-            // Οι εκδομένες θέσεις ελευθερώνονται μόνο με ακύρωση (settle).
-            throw new BookingException("Τα εισιτήρια έχουν εκδοθεί· απαιτείται ακύρωση.",
-                    BookingException.Reason.NOT_CANCELLABLE);
+    public void release(String holdId) throws BookingException {
+        synchronized (lock) {
+            Allocation allocation = awaitNotSettling(holdId);
+            if (allocation.issued) {
+                // Οι εκδομένες θέσεις ελευθερώνονται μόνο με ακύρωση (settle).
+                throw new BookingException("Τα εισιτήρια έχουν εκδοθεί· απαιτείται ακύρωση.",
+                        BookingException.Reason.NOT_CANCELLABLE);
+            }
+            allocations.remove(holdId);
         }
-        allocations.remove(holdId);
     }
 
     /**
-     * Ελέγχει πρώτα ότι χωρούν οι νέες θέσεις, μετά τρέχει τη συναλλαγή και μόνο αν
-     * πετύχει αλλάζει τις θέσεις. Αν η συναλλαγή αποτύχει, η δέσμευση μένει όπως ήταν.
+     * Ελέγχει πρώτα ότι χωρούν οι νέες θέσεις, μετά τρέχει τη συναλλαγή εκτός κλειδώματος
+     * και μόνο αν πετύχει αλλάζει τις θέσεις. Αν η συναλλαγή αποτύχει, η δέσμευση μένει όπως ήταν.
      */
     @Override
-    public synchronized void settle(String holdId, Optional<InventoryRequest> remaining, Settlement settlement)
+    public void settle(String holdId, Optional<InventoryRequest> remaining, Settlement settlement)
             throws BookingException {
         Objects.requireNonNull(remaining, "remaining");
         Objects.requireNonNull(settlement, "settlement");
-        Allocation allocation = find(holdId);
-        if (!allocation.issued && isExpired(allocation)) {
-            allocations.remove(holdId);
-            throw expired();
-        }
-        Trip trip = findTrip(allocation.hold.tripCode());
-        if (!allocation.issued && !salesOpen(trip)) {
-            // Η έκδοση γίνεται μόνο όσο οι πωλήσεις είναι ανοιχτές· η ακύρωση επιτρέπεται πάντα.
-            throw new BookingException("Οι πωλήσεις του δρομολογίου έκλεισαν.", BookingException.Reason.SALES_CLOSED);
-        }
-        if (remaining.isPresent()) {
-            requireRoom(trip, holdId, remaining.get());
+        Allocation allocation;
+        synchronized (lock) {
+            allocation = awaitNotSettling(holdId);
+            if (!allocation.issued && isExpired(allocation)) {
+                allocations.remove(holdId);
+                throw expired();
+            }
+            Trip trip = findTrip(allocation.hold.tripCode());
+            if (!allocation.issued && !salesOpen(trip)) {
+                // Η έκδοση γίνεται μόνο όσο οι πωλήσεις είναι ανοιχτές· η ακύρωση επιτρέπεται πάντα.
+                throw new BookingException("Οι πωλήσεις του δρομολογίου έκλεισαν.", BookingException.Reason.SALES_CLOSED);
+            }
+            if (remaining.isPresent()) {
+                requireRoom(trip, holdId, remaining.get());
+            }
+            allocation.settling = true;
+            allocation.settlingThread = Thread.currentThread();
+            allocation.pendingRequest = remaining.orElse(null);
         }
 
-        settlement.run();       // π.χ. χρέωση ή επιστροφή· αν πετάξει εξαίρεση, δεν αλλάζει τίποτα
-
-        if (remaining.isEmpty()) {
-            allocations.remove(holdId);         // πλήρης ακύρωση: όλες οι θέσεις ελεύθερες
-        } else {
-            allocation.request = remaining.get();
-            allocation.issued = true;           // πλέον δεν λήγει
+        boolean succeeded = false;
+        try {
+            settlement.run();       // π.χ. χρέωση ή επιστροφή· εκτός κλειδώματος
+            succeeded = true;
+        } finally {
+            synchronized (lock) {
+                allocation.settling = false;
+                allocation.settlingThread = null;
+                allocation.pendingRequest = null;
+                if (succeeded) {
+                    if (remaining.isEmpty()) {
+                        allocations.remove(holdId);         // πλήρης ακύρωση: όλες οι θέσεις ελεύθερες
+                    } else {
+                        allocation.request = remaining.get();
+                        allocation.issued = true;           // πλέον δεν λήγει
+                    }
+                }
+                lock.notifyAll();
+            }
         }
     }
 
     // ---------------- Βοηθητικές ----------------
 
-    /**
-     * Γεμίζει τους χάρτες με τις ελεύθερες θέσεις του δρομολογίου.
-     * Η δέσμευση {@code skipHoldId} δεν αφαιρείται (χρήσιμο όταν αλλάζει η ίδια).
-     */
-    private void freeSpace(Trip trip, String skipHoldId, Map<SeatCategory, Integer> seats,
-            Map<VehicleCategory, Integer> vehicles) {
-        allocations.values().removeIf(a -> !a.issued && isExpired(a));     // ληγμένες δεσμεύσεις ελευθερώνονται
-        for (ShipSeatCapacity capacity : trip.getShip().getSeatCapacities()) {
-            seats.merge(capacity.getSeatCategory(), capacity.getTotalSeats(), Integer::sum);
-        }
-        for (ShipVehicleCapacity capacity : trip.getShip().getVehicleCapacities()) {
-            vehicles.merge(capacity.getVehicleCategory(), capacity.getTotalSpots(), Integer::sum);
-        }
-        for (Allocation allocation : allocations.values()) {
-            if (allocation.hold.tripCode().equals(trip.getTripCode())
-                    && !allocation.hold.holdId().equals(skipHoldId)) {
-                take(allocation.request, seats, vehicles);
+    private Allocation awaitNotSettling(String holdId) throws BookingException {
+        while (true) {
+            Allocation allocation = find(holdId);
+            if (!allocation.settling) {
+                return allocation;
+            }
+            if (allocation.settlingThread == Thread.currentThread()) {
+                throw new IllegalStateException("Recursive operation on settling hold " + holdId);
+            }
+            try {
+                lock.wait();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new BookingException("Η ενέργεια διακόπηκε.", BookingException.Reason.INVALID_REQUEST, e);
             }
         }
     }
 
-    /** Αφαιρεί τις θέσεις του αιτήματος από τους χάρτες. */
-    private static void take(InventoryRequest request, Map<SeatCategory, Integer> seats,
-            Map<VehicleCategory, Integer> vehicles) {
+    /**
+     * Γεμίζει τους χάρτες με τις ελεύθερες θέσεις του δρομολογίου.
+     * Η δέσμευση {@code skipHoldId} δεν αφαιρείται (χρήσιμο όταν αλλάζει η ίδια).
+     */
+    private void freeSpace(Trip trip, String skipHoldId, Map<SeatCategory, Long> seats,
+            Map<VehicleCategory, Long> vehicles) {
+        // Ληγμένες δεσμεύσεις ελευθερώνονται, εκτός αν εκκαθαρίζονται ήδη.
+        allocations.values().removeIf(a -> !a.issued && !a.settling && isExpired(a));
+        for (ShipSeatCapacity capacity : trip.getShip().getSeatCapacities()) {
+            seats.merge(capacity.getSeatCategory(), (long) capacity.getTotalSeats(), TripInventoryService::saturatingAdd);
+        }
+        for (ShipVehicleCapacity capacity : trip.getShip().getVehicleCapacities()) {
+            vehicles.merge(capacity.getVehicleCategory(), (long) capacity.getTotalSpots(),
+                    TripInventoryService::saturatingAdd);
+        }
+        for (Allocation allocation : allocations.values()) {
+            if (allocation.hold.tripCode().equals(trip.getTripCode())
+                    && !allocation.hold.holdId().equals(skipHoldId)) {
+                if (!allocation.settling || allocation.pendingRequest == null) {
+                    take(allocation.request, seats, vehicles);
+                } else {
+                    takeMax(allocation.request, allocation.pendingRequest, seats, vehicles);
+                }
+            }
+        }
+    }
+
+    /** Αφαιρεί τις θέσεις του αιτήματος από τους χάρτες χωρίς υπερχείλιση. */
+    private static void take(InventoryRequest request, Map<SeatCategory, Long> seats,
+            Map<VehicleCategory, Long> vehicles) {
         for (SeatRequest seat : request.seats()) {
-            seats.merge(seat.category(), -seat.count(), Integer::sum);
+            seats.merge(seat.category(), -(long) seat.count(), TripInventoryService::saturatingAdd);
         }
         for (VehicleRequest vehicle : request.vehicles()) {
-            vehicles.merge(vehicle.category(), -1, Integer::sum);
+            vehicles.merge(vehicle.category(), -1L, TripInventoryService::saturatingAdd);
+        }
+    }
+
+    /**
+     * Όσο εκκρεμεί αναβάθμιση/αλλαγή θέσεων, δεσμεύεται το μέγιστο ανά κατηγορία
+     * μεταξύ παλιού και νέου αιτήματος, ώστε να μη διπλοκρατηθεί καμία θέση.
+     */
+    private static void takeMax(InventoryRequest current, InventoryRequest pending,
+            Map<SeatCategory, Long> seats, Map<VehicleCategory, Long> vehicles) {
+        Map<SeatCategory, Long> currSeats = new EnumMap<>(SeatCategory.class);
+        Map<SeatCategory, Long> pendSeats = new EnumMap<>(SeatCategory.class);
+        Map<VehicleCategory, Long> currVehicles = new EnumMap<>(VehicleCategory.class);
+        Map<VehicleCategory, Long> pendVehicles = new EnumMap<>(VehicleCategory.class);
+        accumulate(current, currSeats, currVehicles);
+        accumulate(pending, pendSeats, pendVehicles);
+
+        for (SeatCategory category : SeatCategory.values()) {
+            long needed = Math.max(currSeats.getOrDefault(category, 0L), pendSeats.getOrDefault(category, 0L));
+            if (needed > 0) {
+                seats.merge(category, -needed, TripInventoryService::saturatingAdd);
+            }
+        }
+        for (VehicleCategory category : VehicleCategory.values()) {
+            long needed = Math.max(currVehicles.getOrDefault(category, 0L), pendVehicles.getOrDefault(category, 0L));
+            if (needed > 0) {
+                vehicles.merge(category, -needed, TripInventoryService::saturatingAdd);
+            }
+        }
+    }
+
+    private static void accumulate(InventoryRequest request, Map<SeatCategory, Long> seats,
+            Map<VehicleCategory, Long> vehicles) {
+        for (SeatRequest seat : request.seats()) {
+            seats.merge(seat.category(), (long) seat.count(), TripInventoryService::saturatingAdd);
+        }
+        for (VehicleRequest vehicle : request.vehicles()) {
+            vehicles.merge(vehicle.category(), 1L, TripInventoryService::saturatingAdd);
         }
     }
 
     /** BR-07: όλα τα ζητούμενα πρέπει να χωρούν μαζί, αλλιώς τίποτα. */
     private void requireRoom(Trip trip, String skipHoldId, InventoryRequest request) throws BookingException {
-        Map<SeatCategory, Integer> seats = new EnumMap<>(SeatCategory.class);
-        Map<VehicleCategory, Integer> vehicles = new EnumMap<>(VehicleCategory.class);
+        Map<SeatCategory, Long> seats = new EnumMap<>(SeatCategory.class);
+        Map<VehicleCategory, Long> vehicles = new EnumMap<>(VehicleCategory.class);
         freeSpace(trip, skipHoldId, seats, vehicles);
         take(request, seats, vehicles);
-        boolean fits = seats.values().stream().allMatch(free -> free >= 0)
-                && vehicles.values().stream().allMatch(free -> free >= 0);
+        boolean fits = seats.values().stream().allMatch(free -> free >= 0L)
+                && vehicles.values().stream().allMatch(free -> free >= 0L);
         if (!fits) {
             throw new BookingException("Δεν υπάρχουν αρκετές ελεύθερες θέσεις.",
                     BookingException.Reason.NO_AVAILABILITY);
         }
+    }
+
+    private static long saturatingAdd(long a, long b) {
+        try {
+            return Math.addExact(a, b);
+        } catch (ArithmeticException overflow) {
+            return b >= 0L ? Long.MAX_VALUE : Long.MIN_VALUE;
+        }
+    }
+
+    private static <K> Map<K, Integer> clampToIntMap(Map<K, Long> source) {
+        Map<K, Integer> result = new LinkedHashMap<>();
+        source.forEach((key, value) -> result.put(key, clampToInt(value)));
+        return result;
+    }
+
+    private static int clampToInt(long value) {
+        if (value > Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        if (value < Integer.MIN_VALUE) {
+            return Integer.MIN_VALUE;
+        }
+        return (int) value;
     }
 
     /** Πωλήσεις ανοιχτές πριν από την αναχώρηση και όσο το δρομολόγιο δεν έχει ακυρωθεί ή κλείσει. */

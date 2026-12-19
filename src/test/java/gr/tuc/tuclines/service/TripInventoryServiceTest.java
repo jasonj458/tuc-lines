@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,7 +21,9 @@ import gr.tuc.tuclines.interfaces.Hold;
 import gr.tuc.tuclines.interfaces.InventoryRequest;
 import gr.tuc.tuclines.interfaces.SeatRequest;
 import gr.tuc.tuclines.interfaces.VehicleRequest;
+import gr.tuc.tuclines.model.network.Route;
 import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.network.VehicleCategory;
 import gr.tuc.tuclines.simulation.SystemClock;
@@ -132,5 +137,112 @@ class TripInventoryServiceTest {
                 () -> inventory.settle(hold.holdId(), Optional.of(deck(1)), () -> charged[0] = true));
         assertEquals(BookingException.Reason.SALES_CLOSED, e.reason());
         assertFalse(charged[0]);                    // καμία χρέωση
+    }
+
+    @Test
+    void aggregatedSeatRequestsDoNotOverflowInteger() throws BookingException {
+        var overflow = new InventoryRequest(
+                List.of(new SeatRequest(SeatCategory.DECK, Integer.MAX_VALUE),
+                        new SeatRequest(SeatCategory.DECK, Integer.MAX_VALUE)),
+                List.of());
+        BookingException e = assertThrows(BookingException.class,
+                () -> inventory.hold("T1", overflow, LocalDateTime.MAX));
+        assertEquals(BookingException.Reason.NO_AVAILABILITY, e.reason());
+        assertEquals(3, inventory.availability("T1").seats(SeatCategory.DECK));
+    }
+
+    @Test
+    void slowSettlementOnOneTripDoesNotBlockAvailabilityOnAnotherTrip() throws Exception {
+        Route route = daos.getTripDAO().findById("T1").orElseThrow().getRoute();
+        Trip second = route.scheduleTrip("T2", ServiceFixtures.DEPARTURE.plusDays(1),
+                ServiceFixtures.DEPARTURE.plusDays(1).plusHours(9), route.getDefaultShip());
+        daos.getTripDAO().save("T2", second);
+
+        Hold hold = inventory.hold("T1", deck(1), LocalDateTime.MAX);
+        var settlementStarted = new CountDownLatch(1);
+        var releaseSettlement = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var settleFuture = pool.submit(() -> {
+                inventory.settle(hold.holdId(), Optional.of(deck(1)), () -> {
+                    settlementStarted.countDown();
+                    try {
+                        if (!releaseSettlement.await(5, TimeUnit.SECONDS)) {
+                            throw new AssertionError("settlement timed out");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                });
+                return null;
+            });
+            if (!settlementStarted.await(3, TimeUnit.SECONDS)) {
+                throw new AssertionError("settlement did not start");
+            }
+            var t2Future = pool.submit(() -> inventory.availability("T2"));
+            var t1Future = pool.submit(() -> inventory.availability("T1"));
+            assertEquals(3, t2Future.get(500, TimeUnit.MILLISECONDS).seats(SeatCategory.DECK));
+            assertEquals(2, t1Future.get(500, TimeUnit.MILLISECONDS).seats(SeatCategory.DECK));
+            releaseSettlement.countDown();
+            settleFuture.get(3, TimeUnit.SECONDS);
+        } finally {
+            releaseSettlement.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void settlingHoldIsNotEvictedOnExpiryAndReservesUpgradeCapacity() throws Exception {
+        Hold hold = inventory.hold("T1", deck(1), LocalDateTime.MAX);
+        InventoryRequest upgrade = new InventoryRequest(
+                List.of(new SeatRequest(SeatCategory.CABIN_2_BED, 1)), List.of());
+        var settlementStarted = new CountDownLatch(1);
+        var releaseSettlement = new CountDownLatch(1);
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            var settleFuture = pool.submit(() -> {
+                inventory.settle(hold.holdId(), Optional.of(upgrade), () -> {
+                    settlementStarted.countDown();
+                    try {
+                        if (!releaseSettlement.await(5, TimeUnit.SECONDS)) {
+                            throw new AssertionError("settlement timed out");
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                    throw new BookingException("άρνηση", BookingException.Reason.PAYMENT_FAILED);
+                });
+                return null;
+            });
+            if (!settlementStarted.await(3, TimeUnit.SECONDS)) {
+                throw new AssertionError("settlement did not start");
+            }
+            // Η ώρα περνάει τη λήξη, αλλά η δέσμευση εκκαθαρίζεται και δεν χάνεται·
+            // ταυτόχρονα και το παλιό κατάστρωμα και η νέα καμπίνα μένουν προστατευμένα.
+            SystemClock.getInstance().setTime(ServiceFixtures.NOW.plusMinutes(6));
+            var during = inventory.availability("T1");
+            assertEquals(2, during.seats(SeatCategory.DECK));
+            assertEquals(0, during.seats(SeatCategory.CABIN_2_BED));
+            assertEquals(BookingException.Reason.NO_AVAILABILITY,
+                    assertThrows(BookingException.class, () -> inventory.hold("T1", upgrade, LocalDateTime.MAX))
+                            .reason());
+
+            releaseSettlement.countDown();
+            BookingException failure = assertThrows(BookingException.class, () -> {
+                try {
+                    settleFuture.get(3, TimeUnit.SECONDS);
+                } catch (java.util.concurrent.ExecutionException ex) {
+                    throw ex.getCause();
+                }
+            });
+            assertEquals(BookingException.Reason.PAYMENT_FAILED, failure.reason());
+            // Αφού απέτυχε η αναβάθμιση, η καμπίνα ελευθερώνεται, ενώ η ληγμένη αρχική δέσμευση καθαρίζεται.
+            assertEquals(1, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        } finally {
+            releaseSettlement.countDown();
+            pool.shutdownNow();
+        }
     }
 }

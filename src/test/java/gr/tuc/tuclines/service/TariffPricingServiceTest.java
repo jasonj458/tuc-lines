@@ -34,7 +34,8 @@ class TariffPricingServiceTest {
         SystemClock.getInstance().setTime(ServiceFixtures.NOW);
         Map<String, DiscountRule> promos = Map.of(
                 "SUMMER10", new DiscountRule("SUMMER10", DiscountType.PROMO_PERCENTAGE, new BigDecimal("10"), null),
-                "MINUS20", new DiscountRule("MINUS20", DiscountType.PROMO_FIXED_AMOUNT, null, new BigDecimal("20")));
+                "MINUS20", new DiscountRule("MINUS20", DiscountType.PROMO_FIXED_AMOUNT, null, new BigDecimal("20")),
+                "CENT", new DiscountRule("CENT", DiscountType.PROMO_FIXED_AMOUNT, null, new BigDecimal("0.01")));
         pricing = new TariffPricingService(ServiceFixtures.daos().getTripDAO(), promos);
     }
 
@@ -152,5 +153,47 @@ class TariffPricingServiceTest {
                 PassengerCategory.INFANT, SeatCategory.DECK, null, null);
         BookingException e = assertThrows(BookingException.class, () -> quote(adultAsInfant));
         assertEquals(BookingException.Reason.INVALID_DISCOUNT, e.reason());
+    }
+
+    @Test
+    void fixedCouponAppliesFullAmountRegardlessOfPassengerOrder() throws BookingException {
+        PassengerRequest adult = ServiceFixtures.adult("Ενήλικας", SeatCategory.DECK);
+        PassengerRequest infant = ServiceFixtures.passenger("Βρέφος", PassengerCategory.INFANT, SeatCategory.DECK);
+
+        PriceQuote infantLast = quote("CENT", List.of(), adult, adult, infant);
+        PriceQuote adultLast = quote("CENT", List.of(), adult, infant, adult);
+
+        assertEquals(euros("40.01"), infantLast.discountTotal());
+        assertEquals(euros("40.01"), adultLast.discountTotal());
+        assertEquals(infantLast.totalAmount(), adultLast.totalAmount());
+    }
+
+    @Test
+    void fixedCouponWithSmallRemainingFaresAppliesFullAmountWithoutNegativeFare() throws BookingException {
+        PassengerRequest adult = ServiceFixtures.adult("Ενήλικας", SeatCategory.DECK);
+        PassengerRequest child = ServiceFixtures.passenger("Παιδί", PassengerCategory.CHILD, SeatCategory.DECK);
+
+        PriceQuote q = quote("MINUS20", List.of(), adult, child, adult);
+        // 40 + 20 (παιδί μετά 50%) + 40 = 100 καθαρό· 20 ευρώ κουπόνι => 20 έκπτωση παιδιού + 20 κουπόνι = 40.00
+        assertEquals(euros("40.00"), q.discountTotal());
+        for (PriceQuote.PassengerPrice line : q.passengers()) {
+            assertEquals(1, line.fare().compareTo(line.discount()) >= 0 ? 1 : 0);
+        }
+    }
+
+    @Test
+    void birthDateAfterDepartureIsRejectedAndDepartureDayIsAllowed() throws BookingException {
+        LocalDate departure = ServiceFixtures.DEPARTURE.toLocalDate();
+        for (PassengerCategory category : List.of(
+                PassengerCategory.INFANT, PassengerCategory.CHILD, PassengerCategory.ADULT)) {
+            PassengerRequest future = new PassengerRequest("Μέλλον", departure.plusDays(1),
+                    category, SeatCategory.DECK, null, null);
+            BookingException e = assertThrows(BookingException.class, () -> quote(future));
+            assertEquals(BookingException.Reason.INVALID_REQUEST, e.reason());
+        }
+
+        PassengerRequest newborn = new PassengerRequest("Νεογέννητο", departure,
+                PassengerCategory.INFANT, SeatCategory.DECK, null, null);
+        assertEquals(euros("3.50"), quote(newborn).totalAmount());
     }
 }

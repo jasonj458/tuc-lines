@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
 import gr.tuc.tuclines.interfaces.BookingConfirmation;
+import gr.tuc.tuclines.interfaces.BookingDAO;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.BookingException.Reason;
 import gr.tuc.tuclines.interfaces.BookingRequest;
@@ -24,6 +25,9 @@ import gr.tuc.tuclines.interfaces.PassengerRequest;
 import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.PendingBooking;
 import gr.tuc.tuclines.interfaces.PriceDifference;
+import gr.tuc.tuclines.interfaces.PriceQuote;
+import gr.tuc.tuclines.interfaces.PricingRequest;
+import gr.tuc.tuclines.interfaces.PricingService;
 import gr.tuc.tuclines.interfaces.VehicleRequest;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
@@ -596,6 +600,197 @@ class BookingLifecycleServiceTest {
         service.reconcilePayment(pending.bookingCode());
         service.cancelBooking(pending.bookingCode(), List.of());
         assertEquals(BookingStatus.CANCELLED, stored(pending.bookingCode()).getStatus());
+        assertEquals(3, freeDeck());
+    }
+
+    @Test
+    void malformedQuoteWithExtraPassengerLineThrowsInvalidRequestWithoutLeaking() throws BookingException {
+        PassengerRequest one = deck("Μαρία");
+        PriceQuote twoLineQuote = new TariffPricingService(daos.getTripDAO()).quote(
+                new PricingRequest("T1", "R1", ServiceFixtures.DEPARTURE.toLocalDate(),
+                        List.of(one, one), List.of(), null));
+        BookingLifecycleService broken = new BookingLifecycleService(daos, inventory,
+                req -> twoLineQuote, payments, new StandardRefundPolicy());
+
+        BookingException e = assertThrows(BookingException.class,
+                () -> broken.createBooking(new BookingRequest("T1", "R1", ServiceFixtures.DEPARTURE.toLocalDate(),
+                        "maria", List.of(one), List.of(), null)));
+        assertEquals(Reason.INVALID_REQUEST, e.reason());
+        assertEquals(3, freeDeck());
+        assertTrue(daos.getBookingDAO().findAll().isEmpty());
+        assertTrue(((Customer) daos.getUserDAO().findById("maria").orElseThrow()).getBookings().isEmpty());
+    }
+
+    @Test
+    void malformedQuoteWithMismatchedPassengerOrTotalThrowsInvalidRequestWithoutLeaking() throws BookingException {
+        PassengerRequest one = deck("Μαρία");
+        PriceQuote valid = new TariffPricingService(daos.getTripDAO()).quote(
+                new PricingRequest("T1", "R1", ServiceFixtures.DEPARTURE.toLocalDate(),
+                        List.of(one), List.of(), null));
+        PriceQuote wrongTotal = new PriceQuote(valid.totalAmount().add(BigDecimal.ONE), valid.fareTotal(),
+                valid.discountTotal(), valid.portFeeTotal(), valid.serviceFeeTotal(),
+                valid.passengers(), valid.vehicles(), valid.validUntil());
+        BookingLifecycleService broken = new BookingLifecycleService(daos, inventory,
+                req -> wrongTotal, payments, new StandardRefundPolicy());
+
+        BookingException e = assertThrows(BookingException.class,
+                () -> broken.createBooking(new BookingRequest("T1", "R1", ServiceFixtures.DEPARTURE.toLocalDate(),
+                        "maria", List.of(one), List.of(), null)));
+        assertEquals(Reason.INVALID_REQUEST, e.reason());
+        assertEquals(3, freeDeck());
+        assertTrue(daos.getBookingDAO().findAll().isEmpty());
+        assertTrue(((Customer) daos.getUserDAO().findById("maria").orElseThrow()).getBookings().isEmpty());
+    }
+
+    @Test
+    void daoFailureAfterHoldReleasesHoldAndDetachesCustomerBooking() throws BookingException {
+        BookingDAO failingDao = new BookingDAO() {
+            private final BookingDAO delegate = daos.getBookingDAO();
+
+            @Override
+            public void save(String id, Booking entity) {
+                throw new IllegalStateException("disk full");
+            }
+
+            @Override
+            public java.util.Optional<Booking> findById(String id) {
+                return delegate.findById(id);
+            }
+
+            @Override
+            public List<Booking> findAll() {
+                return delegate.findAll();
+            }
+
+            @Override
+            public void delete(String id) {
+                delegate.delete(id);
+            }
+        };
+        gr.tuc.tuclines.interfaces.DAOFactory failingFactory = new gr.tuc.tuclines.interfaces.DAOFactory() {
+            @Override public gr.tuc.tuclines.interfaces.PortDAO getPortDAO() { return daos.getPortDAO(); }
+            @Override public gr.tuc.tuclines.interfaces.ShipDAO getShipDAO() { return daos.getShipDAO(); }
+            @Override public gr.tuc.tuclines.interfaces.RouteDAO getRouteDAO() { return daos.getRouteDAO(); }
+            @Override public gr.tuc.tuclines.interfaces.TripDAO getTripDAO() { return daos.getTripDAO(); }
+            @Override public BookingDAO getBookingDAO() { return failingDao; }
+            @Override public gr.tuc.tuclines.interfaces.UserDAO getUserDAO() { return daos.getUserDAO(); }
+            @Override public gr.tuc.tuclines.interfaces.AgencyDAO getAgencyDAO() { return daos.getAgencyDAO(); }
+            @Override public gr.tuc.tuclines.interfaces.AgencyRequestDAO getAgencyRequestDAO() { return daos.getAgencyRequestDAO(); }
+            @Override public gr.tuc.tuclines.interfaces.NotificationDAO getNotificationDAO() { return daos.getNotificationDAO(); }
+            @Override public gr.tuc.tuclines.interfaces.PendingServiceCallDAO getPendingServiceCallDAO() { return daos.getPendingServiceCallDAO(); }
+        };
+        BookingLifecycleService broken = new BookingLifecycleService(failingFactory, inventory,
+                new TariffPricingService(daos.getTripDAO()), payments, new StandardRefundPolicy());
+
+        assertThrows(IllegalStateException.class,
+                () -> broken.createBooking(new BookingRequest("T1", "R1", ServiceFixtures.DEPARTURE.toLocalDate(),
+                        "maria", List.of(deck("Μαρία")), List.of(), null)));
+        assertEquals(3, freeDeck());
+        assertTrue(((Customer) daos.getUserDAO().findById("maria").orElseThrow()).getBookings().isEmpty());
+    }
+
+    @Test
+    void malformedCategoryChangeQuoteThrowsInvalidRequest() throws BookingException {
+        TariffPricingService realPricing = new TariffPricingService(daos.getTripDAO());
+        boolean[] returnMalformed = {false};
+        PricingService switchingPricing = req -> {
+            if (returnMalformed[0]) {
+                return new PriceQuote(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                        BigDecimal.ZERO, List.of(), List.of(), ServiceFixtures.NOW.plusMinutes(5));
+            }
+            return realPricing.quote(req);
+        };
+        BookingLifecycleService custom = new BookingLifecycleService(daos, inventory, switchingPricing,
+                payments, new StandardRefundPolicy());
+        PendingBooking pending = custom.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Μαρία")), List.of(), null));
+        custom.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+
+        returnMalformed[0] = true;
+        BookingException e = assertThrows(BookingException.class,
+                () -> custom.quoteCategoryChange(pending.bookingCode(), "BK1-1", SeatCategory.NUMBERED_SEAT));
+        assertEquals(Reason.INVALID_REQUEST, e.reason());
+    }
+
+    @Test
+    void categoryChangeAfterPartialCancelDoesNotReapplyCancelledFixedCouponShare() throws BookingException {
+        var promos = Map.of("MINUS20", new DiscountRule("MINUS20",
+                DiscountType.PROMO_FIXED_AMOUNT, null, euros("20")));
+        service = new BookingLifecycleService(daos, inventory, new TariffPricingService(daos.getTripDAO(), promos),
+                payments, new StandardRefundPolicy());
+        PendingBooking pending = service.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Α"), deck("Β")), List.of(),
+                "MINUS20"));
+        pay(pending); // 10 € κουπόνι στον καθένα, 33.50 € τελική τιμή
+
+        service.cancelBooking(pending.bookingCode(), List.of("BK1-2"));
+
+        PriceDifference difference = service.quoteCategoryChange(pending.bookingCode(), "BK1-1",
+                SeatCategory.NUMBERED_SEAT);
+        assertEquals(euros("10.00"), difference.amountDue());
+
+        service.changeCategory(difference);
+        Booking booking = stored(pending.bookingCode());
+        assertEquals(euros("10.00"), booking.getTickets().get(0).getDiscountAmount());
+        assertEquals(euros("43.50"), booking.getTickets().get(0).getFinalPrice());
+        assertEquals(euros("10.00"), booking.getTickets().get(1).getDiscountAmount());
+    }
+
+    @Test
+    void categoryChangeAfterPartialCancelStillAppliesPercentagePromo() throws BookingException {
+        var promos = Map.of("SUMMER10", new DiscountRule("SUMMER10",
+                DiscountType.PROMO_PERCENTAGE, new BigDecimal("10"), null));
+        service = new BookingLifecycleService(daos, inventory, new TariffPricingService(daos.getTripDAO(), promos),
+                payments, new StandardRefundPolicy());
+        PendingBooking pending = service.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Α"), deck("Β")), List.of(),
+                "SUMMER10"));
+        pay(pending); // 40 - 4 + 3.50 = 39.50 € στον καθένα
+
+        service.cancelBooking(pending.bookingCode(), List.of("BK1-2"));
+
+        PriceDifference difference = service.quoteCategoryChange(pending.bookingCode(), "BK1-1",
+                SeatCategory.NUMBERED_SEAT);
+        assertEquals(euros("9.00"), difference.amountDue()); // (50 - 5) - (40 - 4) = 9.00
+
+        service.changeCategory(difference);
+        Booking booking = stored(pending.bookingCode());
+        assertEquals(euros("5.00"), booking.getTickets().get(0).getDiscountAmount());
+        assertEquals(euros("48.50"), booking.getTickets().get(0).getFinalPrice());
+    }
+
+    @Test
+    void lateConfirmWithFailedReverseRefundStillReleasesSeatsAndSavesExpired() throws BookingException {
+        gr.tuc.tuclines.interfaces.PaymentService lateClockPayments = new gr.tuc.tuclines.interfaces.PaymentService() {
+            @Override
+            public gr.tuc.tuclines.interfaces.PaymentReceipt charge(PaymentRequest request, java.util.UUID attemptId) {
+                SystemClock.getInstance().setTime(ServiceFixtures.NOW.plusMinutes(6));
+                return new gr.tuc.tuclines.interfaces.PaymentReceipt("TXN-LATE", request.bookingCode(),
+                        request.amount(), request.method(), TransactionStatus.SUCCEEDED, ServiceFixtures.NOW);
+            }
+
+            @Override
+            public gr.tuc.tuclines.interfaces.RefundReceipt refund(gr.tuc.tuclines.interfaces.RefundRequest request,
+                    java.util.UUID attemptId) throws BookingException {
+                throw new BookingException("refund denied", Reason.PAYMENT_FAILED);
+            }
+
+            @Override
+            public boolean hasNoPaymentEffect(java.util.UUID attemptId) {
+                return false;
+            }
+        };
+        BookingLifecycleService lateService = new BookingLifecycleService(daos, inventory,
+                new TariffPricingService(daos.getTripDAO()), lateClockPayments, new StandardRefundPolicy());
+        PendingBooking pending = lateService.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Μαρία")), List.of(), null));
+
+        BookingException failure = assertThrows(BookingException.class, () -> lateService.confirmBooking(
+                pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD)));
+        assertEquals(Reason.PAYMENT_FAILED, failure.reason());
+        assertEquals(BookingStatus.EXPIRED, stored(pending.bookingCode()).getStatus());
         assertEquals(3, freeDeck());
     }
 }

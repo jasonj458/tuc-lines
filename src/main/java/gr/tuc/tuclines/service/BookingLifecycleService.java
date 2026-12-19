@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -126,38 +127,39 @@ public class BookingLifecycleService implements BookingService {
                 .orElseThrow(() -> invalid("Άγνωστο δρομολόγιο " + request.tripCode() + "."));
         Customer customer = findCustomer(request.customerUsername());
 
-        // 1. Τιμή (κλειδώνει για 5 λεπτά, BR-22).
+        // 1. Τιμή (κλειδώνει για 5 λεπτά, BR-22) και έλεγχος αντιστοιχίας πριν από κάθε δέσμευση.
         PriceQuote quote = pricing.quote(new PricingRequest(request.tripCode(), request.routeCode(),
                 request.departureDate(), request.passengers(), request.vehicles(), request.promoCode()));
+        validateQuote(request.passengers(), request.vehicles(), quote);
 
-        // 2. Η κράτηση με τα εισιτήριά της (Builder). Ο builder ελέγχει και τους οδηγούς (BR-05).
+        // 2. Η κράτηση με τα εισιτήριά της (Builder) και οι τιμές της προσφοράς πριν το hold.
         String code = newBookingCode();
         Booking booking = build(code, trip, customer, request);
+        try {
+            applyQuotePrices(booking, quote);
+        } catch (RuntimeException | Error failure) {
+            customer.removeBooking(booking);
+            throw failure;
+        }
 
-        // 3. Δέσμευση θέσεων· αν δεν υπάρχουν, η κράτηση δεν κρατιέται πουθενά.
+        // 3. Δέσμευση θέσεων· αν αποτύχει, η κράτηση αποσυνδέεται από τον πελάτη.
         Hold hold;
         try {
             // Ίδια προθεσμία για κράτηση και δέσμευση: λήγουν την ίδια στιγμή.
             hold = inventory.hold(request.tripCode(), inventoryOf(request), booking.getExpiresAt());
-        } catch (BookingException noRoom) {
+        } catch (BookingException | RuntimeException | Error noRoom) {
             customer.removeBooking(booking);
             throw noRoom;
         }
 
-        // 4. Οι τιμές της προσφοράς περνούν στα εισιτήρια (επιβάτες πρώτα, μετά οχήματα).
-        List<Ticket> tickets = booking.getTickets();
-        int passengers = quote.passengers().size();
-        for (int i = 0; i < passengers; i++) {
-            PriceQuote.PassengerPrice line = quote.passengers().get(i);
-            tickets.get(i).setPrice(line.fare(), line.discount(), line.portFee(), line.serviceFee());
+        // 4. Αποθήκευση· αν αποτύχει μετά το hold, αποδεσμεύονται οι θέσεις και αποσυνδέεται ο πελάτης.
+        try {
+            bookings.save(code, booking);
+        } catch (RuntimeException | Error failure) {
+            releaseOnRollback(hold, failure);
+            customer.removeBooking(booking);
+            throw failure;
         }
-        for (int i = 0; i < quote.vehicles().size(); i++) {
-            BigDecimal fare = quote.vehicles().get(i).fare();
-            tickets.get(passengers + i).setPrice(fare, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
-        }
-        booking.recalculateTotal();
-
-        bookings.save(code, booking);
         tracking.put(code, new Tracking(hold, quote.validUntil(), request));
         return new PendingBooking(code, request.customerUsername(), hold, quote);
     }
@@ -196,7 +198,13 @@ public class BookingLifecycleService implements BookingService {
         } catch (BookingException failure) {
             if (failure.reason() == Reason.HOLD_EXPIRED) {
                 booking.expireIfOverdue();
-                releaseSeats(booking);
+            }
+            if (booking.getStatus() == BookingStatus.EXPIRED) {
+                try {
+                    releaseSeats(booking);
+                } catch (BookingException | RuntimeException releaseFailure) {
+                    failure.addSuppressed(releaseFailure);
+                }
             }
             throw failure;
         }
@@ -570,7 +578,7 @@ public class BookingLifecycleService implements BookingService {
     /**
      * Νέες τιμές των ενεργών επιβατών, με το {@code changed} στη ζητούμενη κατηγορία.
      * Τιμολογούνται όλοι μαζί, ώστε ένα σταθερό κουπόνι να μοιραστεί σωστά (BR-19)
-     * και να μη δοθεί ολόκληρο σε έναν επιβάτη.
+     * και να μη δοθεί ολόκληρο σε έναν επιβάτη (ούτε να ξαναδοθεί το μερίδιο όσων ακυρώθηκαν).
      */
     private Map<PassengerTicket, PriceQuote.PassengerPrice> newPrices(Booking booking, PassengerTicket changed,
             SeatCategory category) throws BookingException {
@@ -579,7 +587,9 @@ public class BookingLifecycleService implements BookingService {
         }
         BookingRequest original = tracking.get(booking.getBookingCode()).request;
         List<PassengerTicket> tickets = new ArrayList<>();
+        List<PassengerRequest> currentPassengers = new ArrayList<>();
         List<PassengerRequest> passengers = new ArrayList<>();
+        boolean hasCancelledPassenger = false;
         int index = 0;                      // θέση του επιβάτη στο αρχικό αίτημα
         for (Ticket t : booking.getTickets()) {
             if (t instanceof PassengerTicket p) {
@@ -587,18 +597,158 @@ public class BookingLifecycleService implements BookingService {
                 if (p.getStatus() == TicketStatus.ACTIVE) {
                     SeatCategory seat = p == changed ? category : p.getSeatCategory();
                     tickets.add(p);
+                    currentPassengers.add(new PassengerRequest(p.getFullName(), before.dateOfBirth(), before.category(),
+                            p.getSeatCategory(), before.discountDocumentNumber(), before.specialNeeds()));
                     passengers.add(new PassengerRequest(p.getFullName(), before.dateOfBirth(), before.category(),
                             seat, before.discountDocumentNumber(), before.specialNeeds()));
+                } else if (p.getStatus() == TicketStatus.CANCELLED) {
+                    hasCancelledPassenger = true;
                 }
+            }
+        }
+        if (hasCancelledPassenger && original.promoCode() != null && !original.promoCode().isBlank()) {
+            PriceQuote currentWithPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                    original.departureDate(), currentPassengers, List.of(), original.promoCode()));
+            validateQuote(currentPassengers, List.of(), currentWithPromo);
+            BigDecimal currentDiscountSum = BigDecimal.ZERO;
+            for (PassengerTicket activeTicket : tickets) {
+                currentDiscountSum = currentDiscountSum.add(activeTicket.getDiscountAmount());
+            }
+            if (currentWithPromo.discountTotal().compareTo(currentDiscountSum) > 0) {
+                PriceQuote currentNoPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                        original.departureDate(), currentPassengers, List.of(), null));
+                validateQuote(currentPassengers, List.of(), currentNoPromo);
+                BigDecimal remainingCoupon = currentDiscountSum.subtract(currentNoPromo.discountTotal())
+                        .max(BigDecimal.ZERO);
+
+                PriceQuote newNoPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                        original.departureDate(), passengers, List.of(), null));
+                validateQuote(passengers, List.of(), newNoPromo);
+                return distributeRemainingCoupon(tickets, newNoPromo.passengers(), remainingCoupon);
             }
         }
         PriceQuote quote = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
                 original.departureDate(), passengers, List.of(), original.promoCode()));
+        validateQuote(passengers, List.of(), quote);
         Map<PassengerTicket, PriceQuote.PassengerPrice> prices = new LinkedHashMap<>();
         for (int i = 0; i < tickets.size(); i++) {
             prices.put(tickets.get(i), quote.passengers().get(i));
         }
         return prices;
+    }
+
+    private static Map<PassengerTicket, PriceQuote.PassengerPrice> distributeRemainingCoupon(
+            List<PassengerTicket> tickets, List<PriceQuote.PassengerPrice> baseLines, BigDecimal remainingCoupon) {
+        int count = tickets.size();
+        BigDecimal[] net = new BigDecimal[count];
+        BigDecimal netTotal = BigDecimal.ZERO;
+        for (int i = 0; i < count; i++) {
+            PriceQuote.PassengerPrice line = baseLines.get(i);
+            net[i] = line.fare().subtract(line.discount()).max(BigDecimal.ZERO);
+            netTotal = netTotal.add(net[i]);
+        }
+
+        BigDecimal[] extraDiscount = new BigDecimal[count];
+        for (int i = 0; i < count; i++) {
+            extraDiscount[i] = BigDecimal.ZERO;
+        }
+        if (netTotal.signum() > 0 && remainingCoupon.signum() > 0) {
+            BigDecimal coupon = remainingCoupon.setScale(2, RoundingMode.HALF_UP).min(netTotal);
+            BigDecimal[] remainingNet = new BigDecimal[count];
+            BigDecimal left = coupon;
+            for (int i = 0; i < count; i++) {
+                BigDecimal base = coupon.multiply(net[i]).divide(netTotal, 2, RoundingMode.DOWN);
+                BigDecimal applied = base.min(net[i]);
+                extraDiscount[i] = applied;
+                remainingNet[i] = net[i].subtract(applied);
+                left = left.subtract(applied);
+            }
+            while (left.signum() > 0) {
+                boolean progressed = false;
+                for (int i = count - 1; i >= 0 && left.signum() > 0; i--) {
+                    if (remainingNet[i].signum() > 0) {
+                        BigDecimal step = left.min(remainingNet[i]);
+                        extraDiscount[i] = extraDiscount[i].add(step);
+                        remainingNet[i] = remainingNet[i].subtract(step);
+                        left = left.subtract(step);
+                        progressed = true;
+                    }
+                }
+                if (!progressed) {
+                    break;
+                }
+            }
+        }
+
+        Map<PassengerTicket, PriceQuote.PassengerPrice> prices = new LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            PriceQuote.PassengerPrice line = baseLines.get(i);
+            BigDecimal totalDiscount = line.discount().add(extraDiscount[i]);
+            BigDecimal finalPrice = line.fare().subtract(totalDiscount).add(line.portFee()).add(line.serviceFee());
+            prices.put(tickets.get(i), new PriceQuote.PassengerPrice(line.fullName(), line.seatCategory(),
+                    line.fare(), totalDiscount, line.portFee(), line.serviceFee(), finalPrice));
+        }
+        return prices;
+    }
+
+    private static void applyQuotePrices(Booking booking, PriceQuote quote) {
+        List<Ticket> tickets = booking.getTickets();
+        int passengers = quote.passengers().size();
+        for (int i = 0; i < passengers; i++) {
+            PriceQuote.PassengerPrice line = quote.passengers().get(i);
+            tickets.get(i).setPrice(line.fare(), line.discount(), line.portFee(), line.serviceFee());
+        }
+        for (int i = 0; i < quote.vehicles().size(); i++) {
+            BigDecimal fare = quote.vehicles().get(i).fare();
+            tickets.get(passengers + i).setPrice(fare, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        }
+        booking.recalculateTotal();
+    }
+
+    private void releaseOnRollback(Hold hold, Throwable primary) {
+        try {
+            inventory.release(hold.holdId());
+        } catch (BookingException | RuntimeException releaseFailure) {
+            primary.addSuppressed(releaseFailure);
+        }
+    }
+
+    private static void validateQuote(List<PassengerRequest> passengers, List<VehicleRequest> vehicles,
+            PriceQuote quote) throws BookingException {
+        if (quote == null
+                || quote.passengers().size() != passengers.size()
+                || quote.vehicles().size() != vehicles.size()) {
+            throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+        }
+        BigDecimal expectedTotal = BigDecimal.ZERO;
+        for (int i = 0; i < passengers.size(); i++) {
+            PassengerRequest req = passengers.get(i);
+            PriceQuote.PassengerPrice line = quote.passengers().get(i);
+            if (!req.fullName().equals(line.fullName()) || req.seatCategory() != line.seatCategory()
+                    || line.fare().signum() < 0 || line.discount().signum() < 0
+                    || line.portFee().signum() < 0 || line.serviceFee().signum() < 0
+                    || line.discount().compareTo(line.fare()) > 0) {
+                throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+            }
+            BigDecimal computedFinal = line.fare().subtract(line.discount())
+                    .add(line.portFee()).add(line.serviceFee());
+            if (line.finalPrice().compareTo(computedFinal) != 0) {
+                throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+            }
+            expectedTotal = expectedTotal.add(line.finalPrice());
+        }
+        for (int i = 0; i < vehicles.size(); i++) {
+            VehicleRequest req = vehicles.get(i);
+            PriceQuote.VehiclePrice line = quote.vehicles().get(i);
+            if (req.category() != line.category() || !req.licensePlate().equals(line.licensePlate())
+                    || line.fare().signum() < 0) {
+                throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+            }
+            expectedTotal = expectedTotal.add(line.fare());
+        }
+        if (quote.totalAmount().compareTo(expectedTotal) != 0) {
+            throw invalid("Η προσφορά τιμής δεν αντιστοιχεί στο αίτημα κράτησης.");
+        }
     }
 
     /** Επιβεβαιωμένη κράτηση πριν το κλείσιμο του check-in, αλλιώς σφάλμα με τον δοσμένο λόγο. */

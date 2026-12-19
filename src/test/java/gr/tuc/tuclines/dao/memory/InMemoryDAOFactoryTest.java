@@ -390,4 +390,38 @@ class InMemoryDAOFactoryTest {
         });
         assertEquals(250, dao.findAll().size());
     }
+
+    @Test
+    void resavingDeletedTripRestoresRouteMembership() {
+        var dao = factory.getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        var trip = trip("T1", "R1", day);
+        Route route = trip.getRoute();
+        dao.save("T1", trip);
+
+        dao.delete("T1");
+        assertTrue(route.getTrips().isEmpty());
+
+        dao.save("T1", trip);
+
+        assertEquals(List.of(trip), dao.findByRouteAndDate("R1", day));
+        assertEquals(List.of(trip), route.getTrips());
+    }
+
+    @Test
+    void rejectingDuplicateTripDetachesItFromSecondRoute() {
+        var dao = factory.getTripDAO();
+        var day = LocalDate.of(2027, 7, 5);
+        var first = trip("T1", "R1", day);
+        dao.save("T1", first);
+
+        var duplicate = trip("T1", "R2", day);
+        Route secondRoute = duplicate.getRoute();
+        assertEquals(1, secondRoute.getTrips().size());
+
+        assertThrows(IllegalStateException.class, () -> dao.save("T1", duplicate));
+
+        assertTrue(secondRoute.getTrips().isEmpty());
+        assertEquals(List.of(first), first.getRoute().getTrips());
+    }
 }

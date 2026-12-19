@@ -158,6 +158,9 @@ public class TariffPricingService implements PricingService {
      */
     private static void requireAgeFitsCategory(PassengerRequest passenger, LocalDate departureDate)
             throws BookingException {
+        if (passenger.dateOfBirth().isAfter(departureDate)) {
+            throw invalid("Η ημερομηνία γέννησης του " + passenger.fullName() + " είναι μετά την αναχώρηση.");
+        }
         int age = Period.between(passenger.dateOfBirth(), departureDate).getYears();
         boolean wrongInfant = passenger.category() == PassengerCategory.INFANT && age > 4;
         boolean wrongChild = passenger.category() == PassengerCategory.CHILD && (age < 5 || age > 11);
@@ -190,27 +193,69 @@ public class TariffPricingService implements PricingService {
     }
 
     /**
-     * Μοιράζει το κουπόνι στους επιβάτες ανάλογα με το υπόλοιπο ναύλο του καθενός.
-     * Ο τελευταίος παίρνει ό,τι περισσεύει από τη στρογγυλοποίηση. Κανένας ναύλος δεν γίνεται αρνητικός.
+     * Μοιράζει το κουπόνι στους επιβάτες ανάλογα με τον υπόλοιπο ναύλο του καθενός.
+     * Τα περισσεύματα στρογγυλοποίησης μοιράζονται ανά λεπτό μόνο σε επιβάτες με θετικό
+     * υπόλοιπο, ανεξάρτητα από τη σειρά τους στη λίστα. Κανένας ναύλος δεν γίνεται αρνητικός.
      */
     private static void shareFixedPromo(BigDecimal amount, List<BigDecimal> fares, List<BigDecimal> discounts) {
+        int count = fares.size();
+        BigDecimal[] net = new BigDecimal[count];
         BigDecimal netTotal = ZERO;
-        for (int i = 0; i < fares.size(); i++) {
-            netTotal = netTotal.add(fares.get(i).subtract(discounts.get(i)));
+        for (int i = 0; i < count; i++) {
+            net[i] = fares.get(i).subtract(discounts.get(i));
+            netTotal = netTotal.add(net[i]);
         }
-        if (netTotal.signum() == 0) {
+        if (netTotal.signum() <= 0) {
             return;
         }
-        BigDecimal coupon = amount.min(netTotal);     // το κουπόνι δεν ξεπερνά το σύνολο
+        BigDecimal coupon = money(amount).min(netTotal);     // το κουπόνι δεν ξεπερνά το σύνολο
+        if (coupon.signum() <= 0) {
+            return;
+        }
+
+        BigDecimal[] remainingNet = new BigDecimal[count];
         BigDecimal left = coupon;
-        for (int i = 0; i < fares.size(); i++) {
-            BigDecimal net = fares.get(i).subtract(discounts.get(i));
-            BigDecimal share = i == fares.size() - 1
-                    ? left
-                    : coupon.multiply(net).divide(netTotal, 2, RoundingMode.DOWN);
-            share = new FixedAmountDiscount(share.min(left)).discountFor(net);      // ποτέ πάνω από τον ναύλο
-            discounts.set(i, discounts.get(i).add(share));
-            left = left.subtract(share);
+        for (int i = 0; i < count; i++) {
+            BigDecimal exact = coupon.multiply(net[i]);
+            BigDecimal base = exact.divide(netTotal, 2, RoundingMode.DOWN);
+            BigDecimal applied = new FixedAmountDiscount(base).discountFor(net[i]);
+            discounts.set(i, discounts.get(i).add(applied));
+            remainingNet[i] = net[i].subtract(applied);
+            left = left.subtract(applied);
+        }
+
+        if (left.signum() <= 0) {
+            return;
+        }
+
+        List<Integer> eligible = new ArrayList<>();
+        for (int i = count - 1; i >= 0; i--) {
+            if (remainingNet[i].signum() > 0) {
+                eligible.add(i);
+            }
+        }
+
+        while (left.signum() > 0) {
+            boolean progressed = false;
+            for (int idx : eligible) {
+                if (left.signum() <= 0) {
+                    break;
+                }
+                if (remainingNet[idx].signum() <= 0) {
+                    continue;
+                }
+                BigDecimal step = left.min(remainingNet[idx]);
+                BigDecimal applied = new FixedAmountDiscount(step).discountFor(remainingNet[idx]);
+                if (applied.signum() > 0) {
+                    discounts.set(idx, discounts.get(idx).add(applied));
+                    remainingNet[idx] = remainingNet[idx].subtract(applied);
+                    left = left.subtract(applied);
+                    progressed = true;
+                }
+            }
+            if (!progressed) {
+                break;
+            }
         }
     }
 

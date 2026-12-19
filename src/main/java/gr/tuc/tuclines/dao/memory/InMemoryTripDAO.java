@@ -32,9 +32,11 @@ public final class InMemoryTripDAO extends InMemoryDAO<Trip> implements TripDAO 
         }
         Trip existing = findById(id).orElse(null);
         if (existing != null && existing != trip) {
+            detach(trip);
             throw new IllegalStateException("Trip " + id + " already exists in route "
                     + routeCodeOf(existing) + "; trip codes are unique across all routes.");
         }
+        trip.getRoute().attachTrip(trip);
         super.save(id, trip);
     }
 

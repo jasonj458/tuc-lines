@@ -156,6 +156,34 @@ public class Route {
     }
 
     /**
+     * Καταχωρίζει ξανά ένα υπάρχον δρομολόγιο στη γραμμή του (π.χ. όταν αποθηκεύεται
+     * ξανά στο DAO μετά από διαγραφή). Είναι idempotent για το ίδιο instance.
+     *
+     * @throws NullPointerException αν {@code trip} είναι {@code null}
+     * @throws IllegalArgumentException αν το δρομολόγιο ανήκει σε άλλη γραμμή ή
+     *         υπάρχει ήδη άλλο instance με τον ίδιο κωδικό στη γραμμή
+     */
+    public void attachTrip(Trip trip) {
+        Objects.requireNonNull(trip, "trip");
+        if (trip.getRoute() != this) {
+            throw new IllegalArgumentException(
+                    "trip " + trip.getTripCode() + " does not belong to route " + routeCode + ".");
+        }
+        synchronized (ASSOCIATION_LOCK) {
+            for (Trip registered : trips) {
+                if (registered == trip) {
+                    return;
+                }
+                if (trip.getTripCode().equals(registered.getTripCode())) {
+                    throw new IllegalArgumentException(
+                            "Trip " + trip.getTripCode() + " already exists in route " + routeCode + ".");
+                }
+            }
+            trips.add(trip);
+        }
+    }
+
+    /**
      * Αφαιρεί το συγκεκριμένο instance από τη γραμμή (π.χ. όταν διαγράφεται από το DAO).
      * Το {@link Trip#getRoute()} δεν αλλάζει: το Trip ανήκει πάντα στη γραμμή που το δημιούργησε.
      */
