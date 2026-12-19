@@ -49,7 +49,6 @@ import gr.tuc.tuclines.model.users.PaymentMethodType;
  */
 public final class StubBookingService implements BookingService {
 
-    private static final int MAX_PASSENGERS = 9;
     private static final BigDecimal REFUND_RATE = new BigDecimal("0.90");
     private static final BigDecimal ZERO = new BigDecimal("0.00");
 
@@ -186,10 +185,6 @@ public final class StubBookingService implements BookingService {
     public synchronized PendingBooking createBooking(BookingRequest request) throws BookingException {
         if (request == null) {
             throw invalid("Λείπει η κράτηση.");
-        }
-        if (request.passengers().size() > MAX_PASSENGERS) {
-            throw new BookingException("Για 10 ή περισσότερους επιβάτες απαιτείται ομαδική κράτηση.",
-                    BookingException.Reason.GROUP_LIMIT_EXCEEDED);
         }
         PricingRequest input = new PricingRequest(request.tripCode(), request.routeCode(),
                 request.departureDate(), request.passengers(), request.vehicles(), request.promoCode());
