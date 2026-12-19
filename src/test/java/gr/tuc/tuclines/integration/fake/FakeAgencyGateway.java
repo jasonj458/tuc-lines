@@ -15,8 +15,8 @@ import gr.tuc.tuclines.model.users.AgencyRequest;
  *
  * <p>Επιστρέφει σταθερά αιτήματα και κληρονομεί την καταγραφή των
  * {@code postResults}/{@code postSalesEvents} από το {@link FakeSalesEventSender}.
- * Μέχρι να συμπληρωθούν τα πεδία του {@link AgencyRequest} (F2.2), τα προεπιλεγμένα
- * αιτήματα είναι δύο κενές οντότητες.</p>
+ * Τα πεδία metadata των αιτημάτων μπορούν να δοθούν από τα tests μέσω των
+ * {@code Function} παραμέτρων· τα προεπιλεγμένα δείγματα έχουν το κοινό αίτημα AG-1.</p>
  */
 public final class FakeAgencyGateway extends FakeSalesEventSender implements AgencyGateway {
 
@@ -62,6 +62,10 @@ public final class FakeAgencyGateway extends FakeSalesEventSender implements Age
     }
 
     private static List<AgencyRequest> defaultRequests() {
-        return List.of(new AgencyRequest(), new AgencyRequest());
+        return List.of(request("Q1"), request("Q2"));
+    }
+
+    private static AgencyRequest request(String id) {
+        return new AgencyRequest(id, null, null, null, null);
     }
 }

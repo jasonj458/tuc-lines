@@ -5,12 +5,12 @@ import gr.tuc.tuclines.model.users.AgencyRequestType;
 import java.util.Optional;
 import java.util.Set;
 
-/** 4ος κρίκος: το αίτημα ζητά θετικό αριθμό θέσεων και υπάρχουν αρκετές. Μόνο στη δέσμευση (RESERVE). */
+/** 4ος κρίκος: το αίτημα ζητά θετικό αριθμό θέσεων και υπάρχουν αρκετές. Μόνο στη δέσμευση (BOOK). */
 public class SeatsAvailableCheck extends RequestCheck {
 
     @Override
     protected Set<AgencyRequestType> appliesTo() {
-        return Set.of(AgencyRequestType.RESERVE);
+        return Set.of(AgencyRequestType.BOOK);
     }
 
     @Override

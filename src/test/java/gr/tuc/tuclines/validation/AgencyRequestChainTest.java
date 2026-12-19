@@ -29,19 +29,19 @@ class AgencyRequestChainTest {
     @Test
     void unknownAgencyIsRejectedFirst() {
         // και το δρομολόγιο είναι άκυρο, όμως ο πρώτος κρίκος που απορρίπτει δίνει τον λόγο
-        RequestFacts facts = new RequestFacts(AgencyRequestType.RESERVE, false, true, false, 2, 10, BigDecimal.ZERO, BigDecimal.ZERO);
+        RequestFacts facts = new RequestFacts(AgencyRequestType.BOOK, false, true, false, 2, 10, BigDecimal.ZERO, BigDecimal.ZERO);
         assertEquals(Optional.of("Άγνωστο πρακτορείο"), chain.check(facts));
     }
 
     @Test
     void closedTripIsRejected() {
-        RequestFacts facts = new RequestFacts(AgencyRequestType.RESERVE, true, true, false, 2, 10, BigDecimal.ZERO, BigDecimal.ZERO);
+        RequestFacts facts = new RequestFacts(AgencyRequestType.BOOK, true, true, false, 2, 10, BigDecimal.ZERO, BigDecimal.ZERO);
         assertEquals(Optional.of("Το δρομολόγιο δεν είναι διαθέσιμο"), chain.check(facts));
     }
 
     @Test
     void notEnoughSeatsRejectsAReservation() {
-        RequestFacts facts = new RequestFacts(AgencyRequestType.RESERVE, true, true, true, 11, 10, BigDecimal.ZERO, BigDecimal.ZERO);
+        RequestFacts facts = new RequestFacts(AgencyRequestType.BOOK, true, true, true, 11, 10, BigDecimal.ZERO, BigDecimal.ZERO);
         assertEquals(Optional.of("Δεν υπάρχουν αρκετές θέσεις"), chain.check(facts));
     }
 
@@ -83,7 +83,7 @@ class AgencyRequestChainTest {
 
     @Test
     void nonPositiveQuantitiesAreRejected() {
-        RequestFacts noSeats = new RequestFacts(AgencyRequestType.RESERVE, true, true, true, 0, 10, BigDecimal.ZERO, BigDecimal.ZERO);
+        RequestFacts noSeats = new RequestFacts(AgencyRequestType.BOOK, true, true, true, 0, 10, BigDecimal.ZERO, BigDecimal.ZERO);
         RequestFacts noAmount = new RequestFacts(AgencyRequestType.ISSUE, true, true, true, 2, 10, BigDecimal.ZERO, new BigDecimal("500"));
         assertEquals(Optional.of("Μη έγκυρος αριθμός θέσεων"), chain.check(noSeats));
         assertEquals(Optional.of("Μη έγκυρο ποσό"), chain.check(noAmount));
@@ -92,6 +92,6 @@ class AgencyRequestChainTest {
     @Test
     void anEmptyChainAcceptsEverything() {
         RequestCheck last = new CreditCheck();      // κρίκος χωρίς επόμενο: το τέλος της αλυσίδας
-        assertTrue(last.check(valid(AgencyRequestType.RESERVE)).isEmpty());
+        assertTrue(last.check(valid(AgencyRequestType.BOOK)).isEmpty());
     }
 }

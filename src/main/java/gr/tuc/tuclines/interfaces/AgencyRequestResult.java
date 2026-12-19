@@ -60,7 +60,7 @@ public record AgencyRequestResult(
     }
 
     /**
-     * Αποδεκτό αποτέλεσμα με τις θέσεις που δόθηκαν (RESERVE, ISSUE).
+     * Αποδεκτό αποτέλεσμα με τις θέσεις που δόθηκαν (BOOK, ISSUE).
      *
      * @param requestId     το αναγνωριστικό του αιτήματος
      * @param bookingCode   ο κωδικός κράτησης

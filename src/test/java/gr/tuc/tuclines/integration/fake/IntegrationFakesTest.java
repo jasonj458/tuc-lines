@@ -139,9 +139,9 @@ class IntegrationFakesTest {
 
     @Test
     void filtersByAgencyAndHalfOpenWindowIncludingEqualTimestamps() throws IntegrationException {
-        var a = new AgencyRequest();
-        var b = new AgencyRequest();
-        var c = new AgencyRequest();
+        var a = new AgencyRequest("Q1", null, null, null, null);
+        var b = new AgencyRequest("Q2", null, null, null, null);
+        var c = new AgencyRequest("Q3", null, null, null, null);
         var gateway = new FakeAgencyGateway(List.of(a, b, c),
                 r -> r == a ? FROM : TO, r -> r == b ? "A" : "B");
         assertEquals(List.of(b, c), gateway.fetchRequests(FROM, TO));
