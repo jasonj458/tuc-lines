@@ -85,7 +85,7 @@ public abstract class Ticket {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof Ticket)) return false;
+        if (o == null || getClass() != o.getClass()) return false;
         return ticketNumber.equals(((Ticket) o).ticketNumber);
     }
 

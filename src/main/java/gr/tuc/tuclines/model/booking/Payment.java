@@ -76,7 +76,7 @@ public class Payment {
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
-        if (!(o instanceof Payment)) return false;
+        if (o == null || getClass() != o.getClass()) return false;
         return transactionId.equals(((Payment) o).transactionId);
     }
 
