@@ -480,19 +480,32 @@ public class BookingLifecycleService implements BookingService {
         }
     }
 
-    /** Νέα τιμή του εισιτηρίου στη ζητούμενη κατηγορία, με τους ίδιους κανόνες τιμολόγησης. */
+    /**
+     * Νέα τιμή του εισιτηρίου στη ζητούμενη κατηγορία, με τους ίδιους κανόνες τιμολόγησης.
+     * Τιμολογείται όλη η κράτηση μαζί, ώστε ένα σταθερό κουπόνι να μοιραστεί όπως και αρχικά
+     * και να μη δοθεί ολόκληρο σε έναν επιβάτη.
+     */
     private PriceQuote.PassengerPrice newPrice(Booking booking, PassengerTicket ticket, SeatCategory category)
             throws BookingException {
         if (category == null) {
             throw invalid("Λείπει η νέα κατηγορία θέσης.");
         }
         BookingRequest original = tracking.get(booking.getBookingCode()).request;
-        PassengerRequest before = original.passengers().get(passengerIndex(booking, ticket));
-        PassengerRequest after = new PassengerRequest(ticket.getFullName(), before.dateOfBirth(),
-                before.category(), category, before.discountDocumentNumber(), before.specialNeeds());
+        int changed = passengerIndex(booking, ticket);
+        List<PassengerRequest> passengers = new ArrayList<>();
+        int index = 0;
+        for (Ticket t : booking.getTickets()) {
+            if (t instanceof PassengerTicket p) {
+                PassengerRequest before = original.passengers().get(index);
+                SeatCategory seat = index == changed ? category : p.getSeatCategory();
+                passengers.add(new PassengerRequest(p.getFullName(), before.dateOfBirth(), before.category(),
+                        seat, before.discountDocumentNumber(), before.specialNeeds()));
+                index++;
+            }
+        }
         PriceQuote quote = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
-                original.departureDate(), List.of(after), List.of(), original.promoCode()));
-        return quote.passengers().get(0);
+                original.departureDate(), passengers, List.of(), original.promoCode()));
+        return quote.passengers().get(changed);
     }
 
     private static int passengerIndex(Booking booking, PassengerTicket ticket) {

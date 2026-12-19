@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +25,8 @@ import gr.tuc.tuclines.interfaces.PriceDifference;
 import gr.tuc.tuclines.interfaces.VehicleRequest;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
+import gr.tuc.tuclines.model.booking.DiscountRule;
+import gr.tuc.tuclines.model.booking.DiscountType;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
 import gr.tuc.tuclines.model.booking.TransactionStatus;
 import gr.tuc.tuclines.model.network.SeatCategory;
@@ -288,5 +291,22 @@ class BookingLifecycleServiceTest {
         BookingException e = assertThrows(BookingException.class, () -> service.changeCategory(stale));
         assertEquals(Reason.PRICE_CHANGED, e.reason());
         assertEquals(1, payments.charges);                               // δεν χρεώθηκε τίποτα
+    }
+
+    @Test
+    void categoryChangeKeepsTheFixedCouponSharedAcrossTheBooking() throws BookingException {
+        var promos = Map.of("MINUS20", new DiscountRule("MINUS20",
+                DiscountType.PROMO_FIXED_AMOUNT, null, euros("20")));
+        service = new BookingLifecycleService(daos, inventory, new TariffPricingService(daos.getTripDAO(), promos),
+                payments, new StandardRefundPolicy());
+        PendingBooking pending = service.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Α"), deck("Β")), List.of(),
+                "MINUS20"));
+        pay(pending);                                   // 10 € κουπόνι στον καθένα
+
+        // Νέοι ναύλοι 40 και 50: το κουπόνι μοιράζεται 8,88 / 11,12, όχι ολόκληρο στον Β.
+        PriceDifference difference = service.quoteCategoryChange(pending.bookingCode(), "BK1-2",
+                SeatCategory.NUMBERED_SEAT);
+        assertEquals(euros("8.88"), difference.amountDue());
     }
 }
