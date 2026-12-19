@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDateTime;
@@ -30,6 +31,7 @@ import gr.tuc.tuclines.notification.SimulatedChannel;
 import gr.tuc.tuclines.notification.TripNotifier;
 import gr.tuc.tuclines.policy.StandardRefundPolicy;
 import gr.tuc.tuclines.policy.StandardWeatherPolicy;
+import gr.tuc.tuclines.policy.WeatherDecision;
 import gr.tuc.tuclines.policy.WeatherDecision.Action;
 import gr.tuc.tuclines.simulation.SystemClock;
 
@@ -78,13 +80,21 @@ class WeatherDisruptionServiceTest {
     }
 
     private WeatherBulletin wind(int beaufort) {
-        return new WeatherBulletin("B" + nextBulletin++, "CHQ", ServiceFixtures.NOW,
-                WeatherBulletinKind.WIND_FORECAST, DEPARTURE.minusHours(6), DEPARTURE.plusHours(6), beaufort, null);
+        return wind("CHQ", DEPARTURE, beaufort);
+    }
+
+    private WeatherBulletin wind(String port, LocalDateTime around, int beaufort) {
+        return new WeatherBulletin("B" + nextBulletin++, port, ServiceFixtures.NOW,
+                WeatherBulletinKind.WIND_FORECAST, around.minusHours(2), around.plusHours(2), beaufort, null);
     }
 
     private PendingBooking confirmedBooking() throws Exception {
+        return confirmedBooking("Νίκος");
+    }
+
+    private PendingBooking confirmedBooking(String passenger) throws Exception {
         PendingBooking pending = lifecycle.createBooking(new BookingRequest("T1", "R1", DEPARTURE.toLocalDate(),
-                "nikos", List.of(ServiceFixtures.adult("Νίκος", SeatCategory.DECK)), List.of(), null));
+                "nikos", List.of(ServiceFixtures.adult(passenger, SeatCategory.DECK)), List.of(), null));
         lifecycle.confirmBooking(pending.bookingCode(), new PaymentRequest(pending.bookingCode(),
                 pending.quote().totalAmount(), PaymentMethodType.CARD));
         return pending;
@@ -106,17 +116,35 @@ class WeatherDisruptionServiceTest {
 
     @Test
     void banLongerThanThreeHoursCancelsAndRefundsEveryone() throws Exception {
-        PendingBooking booking = confirmedBooking();
+        PendingBooking first = confirmedBooking("Νίκος");
+        PendingBooking second = confirmedBooking("Ελένη");
+        WeatherDisruptionService weather = service(false);
 
-        Map<String, Action> result = service(false)
-                .applyBulletin(ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(4), null));
+        Map<String, Action> result = weather.applyBulletin(
+                ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(4), null));
 
         assertEquals(Map.of("T1", Action.CANCEL), result);
         assertEquals(TripStatus.CANCELLED, trip.getStatus());
-        assertEquals(booking.quote().totalAmount(), payments.lastRefund);     // BR-020: πλήρης
-        assertEquals(BookingStatus.CANCELLED,
-                daos.getBookingDAO().findById(booking.bookingCode()).orElseThrow().getStatus());
-        assertEquals(1, inApp.sent().size());
+        assertEquals(2, payments.refunds);
+        assertEquals(first.quote().totalAmount(), payments.lastRefund);       // BR-020: πλήρης
+        for (PendingBooking booking : List.of(first, second)) {
+            assertEquals(BookingStatus.CANCELLED,
+                    daos.getBookingDAO().findById(booking.bookingCode()).orElseThrow().getStatus());
+        }
+        assertEquals(2, inApp.sent().size());
+        assertTrue(weather.getFailedRefunds().isEmpty());
+    }
+
+    @Test
+    void failedRefundIsKeptForRetry() throws Exception {
+        PendingBooking booking = confirmedBooking();
+        payments.rejectNextRefund = true;
+        WeatherDisruptionService weather = service(false);
+
+        weather.applyBulletin(ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(4), null));
+
+        assertEquals(List.of(booking.bookingCode()), weather.getFailedRefunds());
+        assertEquals(List.of(), lifecycle.refundCancelledTrip(trip));        // η νέα προσπάθεια πετυχαίνει
     }
 
     @Test
@@ -131,6 +159,49 @@ class WeatherDisruptionServiceTest {
         assertEquals(TripStatus.DELAYED, trip.getStatus());
         assertEquals(DEPARTURE.plusHours(3), trip.getDepartureDateTime());   // 3 ώρες από την αρχική ώρα
         assertEquals(2, inApp.sent().size());               // καθυστέρηση + νέα ώρα
+        assertTrue(inApp.sent().get(1).getMessage().contains("06/07 00:00"));
+    }
+
+    @Test
+    void shorterRevisionMovesTheDepartureEarlier() {
+        WeatherDisruptionService weather = service(false);
+        WeatherBulletin first = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(3), null);
+        weather.applyBulletin(first);
+
+        weather.applyBulletin(ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(1), first.getBulletinId()));
+
+        assertEquals(DEPARTURE.plusHours(1), trip.getDepartureDateTime());   // πρώτη επιτρεπτή ώρα (G306)
+    }
+
+    @Test
+    void secondBanOverTheDelayedDepartureDelaysAgain() {
+        WeatherDisruptionService weather = service(false);
+        weather.applyBulletin(ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(1), null));
+
+        // Νέο δελτίο (όχι αναθεώρηση) που δεν καλύπτει την αρχική ώρα, αλλά καλύπτει τη νέα.
+        weather.applyBulletin(ban("CHQ", DEPARTURE.plusMinutes(30), DEPARTURE.plusHours(2), null));
+
+        assertEquals(DEPARTURE.plusHours(2), trip.getDepartureDateTime());
+    }
+
+    @Test
+    void staleOrUnrelatedBulletinsDoNotChangeTheSchedule() {
+        WeatherDisruptionService weather = service(false);
+        WeatherBulletin first = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(1), null);
+        weather.applyBulletin(first);
+        WeatherBulletin revision = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(2), first.getBulletinId());
+        weather.applyBulletin(revision);
+
+        // Αναθεώρηση άλλου δελτίου που δεν αφορούσε το T1: δεν το επαναφέρει.
+        assertTrue(weather.applyBulletin(ban("CHQ", DEPARTURE.minusHours(5), DEPARTURE.minusHours(4), "X9"))
+                .isEmpty());
+        // Ένα παλιό δελτίο, ήδη αναθεωρημένο, δεν εφαρμόζεται ξανά.
+        WeatherBulletin old = new WeatherBulletin(first.getBulletinId(), "CHQ", ServiceFixtures.NOW,
+                WeatherBulletinKind.SAILING_BAN, DEPARTURE.minusHours(1), DEPARTURE.plusHours(1), null, null);
+        assertTrue(weather.applyBulletin(old).isEmpty());
+
+        assertEquals(TripStatus.DELAYED, trip.getStatus());
+        assertEquals(DEPARTURE.plusHours(2), trip.getDepartureDateTime());
     }
 
     @Test
@@ -174,9 +245,33 @@ class WeatherDisruptionServiceTest {
         WeatherDisruptionService weather = service(false);
 
         assertTrue(weather.applyBulletin(wind(7)).isEmpty());
-        assertEquals(Map.of("T1", Action.WARN), weather.applyBulletin(wind(8)));
+        WeatherBulletin strong = wind(8);
+        assertEquals(Map.of("T1", Action.WARN), weather.applyBulletin(strong));
+        assertTrue(weather.applyBulletin(strong).isEmpty());      // το ίδιο δελτίο δεν ξαναειδοποιεί
         assertEquals(TripStatus.SCHEDULED, trip.getStatus());     // η απόφαση μένει στον καπετάνιο
         assertEquals(1, inApp.sent().size());
+    }
+
+    @Test
+    void forecastAtTheArrivalPortCountsAtTheArrivalTime() throws Exception {
+        confirmedBooking();
+        WeatherDisruptionService weather = service(false);
+
+        assertTrue(weather.applyBulletin(wind("PIR", DEPARTURE, 9)).isEmpty());     // στον Πειραιά ώρα αναχώρησης
+        assertEquals(Map.of("T1", Action.WARN),
+                weather.applyBulletin(wind("PIR", trip.getArrivalDateTime(), 8)));  // ώρα άφιξης (G304)
+    }
+
+    @Test
+    void smallShipIsCancelledByAStrongForecastAtEitherPort() {
+        assertEquals(Map.of("T1", Action.CANCEL),
+                service(true).applyBulletin(wind("PIR", trip.getArrivalDateTime(), 7)));   // G144
+    }
+
+    @Test
+    void decisionsThatSendAMessageNeedAReason() {
+        assertThrows(IllegalArgumentException.class, () -> WeatherDecision.cancel(null));
+        assertThrows(IllegalArgumentException.class, () -> WeatherDecision.warn(" "));
     }
 
     @Test

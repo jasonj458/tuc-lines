@@ -1,9 +1,13 @@
 package gr.tuc.tuclines.service;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.model.network.Trip;
@@ -17,7 +21,7 @@ import gr.tuc.tuclines.policy.WeatherPolicy;
 /**
  * Εφαρμόζει τα δελτία καιρού στα δρομολόγια (L9, UC-30).
  *
- * <p>Για κάθε δρομολόγιο που φεύγει από το λιμάνι του δελτίου ρωτά την {@link WeatherPolicy}
+ * <p>Για κάθε δρομολόγιο ρωτά την {@link WeatherPolicy}
  * (Strategy) και εκτελεί την απόφαση μόνο με τις μεταβάσεις του {@link Trip}. Οι ειδοποιήσεις
  * αλλαγής κατάστασης φεύγουν μόνες τους από τον {@link TripNotifier} (Observer).</p>
  */
@@ -28,6 +32,10 @@ public class WeatherDisruptionService {
     private final TripNotifier notifier;
     private final BookingLifecycleService bookings;
     private final SystemConfig config;
+
+    private final Map<String, WeatherBulletin> applied = new HashMap<>();   // ανά κωδικό δελτίου
+    private final Set<String> supersededIds = new HashSet<>();              // παλιά δελτία που αναθεωρήθηκαν
+    private final List<String> failedRefunds = new ArrayList<>();           // κρατήσεις για νέα προσπάθεια
 
     public WeatherDisruptionService(TripDAO trips, WeatherPolicy policy, TripNotifier notifier,
             BookingLifecycleService bookings, SystemConfig config) {
@@ -48,25 +56,38 @@ public class WeatherDisruptionService {
     }
 
     /**
-     * Εφαρμόζει ένα δελτίο στα δρομολόγια του λιμανιού του.
+     * Εφαρμόζει ένα δελτίο στα δρομολόγια που φεύγουν από το λιμάνι του ή φτάνουν σε αυτό.
+     * Δελτίο που έχει ήδη εφαρμοστεί ή έχει ήδη αναθεωρηθεί (παλιό) αγνοείται.
      *
      * @return κωδικός δρομολογίου → ενέργεια, μόνο για όσα επηρεάστηκαν
      */
     public synchronized Map<String, WeatherDecision.Action> applyBulletin(WeatherBulletin bulletin) {
         Map<String, WeatherDecision.Action> decisions = new LinkedHashMap<>();
+        String id = bulletin.getBulletinId();
+        if (applied.containsKey(id) || supersededIds.contains(id)) {
+            return decisions;
+        }
+        WeatherBulletin superseded = bulletin.getSupersedes() == null ? null : applied.get(bulletin.getSupersedes());
         for (Trip trip : trips.findAll()) {
-            if (!trip.getRoute().getDeparturePort().getPortCode().equals(bulletin.getPortCode())) {
-                continue;
-            }
-            WeatherDecision decision = policy.decide(trip, bulletin);
+            WeatherDecision decision = policy.decide(trip, bulletin, superseded);
             if (decision.action() == WeatherDecision.Action.NONE) {
                 continue;
             }
+            trip.attach(notifier);      // και για δρομολόγια που μπήκαν μετά το watch (δεν διπλοεγγράφεται)
             apply(trip, decision);
             bulletin.addAffectedTrip(trip);
             decisions.put(trip.getTripCode(), decision.action());
         }
+        applied.put(id, bulletin);
+        if (bulletin.getSupersedes() != null) {
+            supersededIds.add(bulletin.getSupersedes());
+        }
         return decisions;
+    }
+
+    /** Κρατήσεις ακυρωμένων δρομολογίων που δεν επιστράφηκαν· ξαναδοκιμάζονται με {@code refundCancelledTrip}. */
+    public synchronized List<String> getFailedRefunds() {
+        return List.copyOf(failedRefunds);
     }
 
     private void apply(Trip trip, WeatherDecision decision) {
@@ -87,7 +108,7 @@ public class WeatherDisruptionService {
                 break;
             case CANCEL:
                 trip.cancel(decision.reason());
-                bookings.refundCancelledTrip(trip);     // BR-20: πλήρης επιστροφή σε όλες τις κρατήσεις
+                failedRefunds.addAll(bookings.refundCancelledTrip(trip));   // BR-20: πλήρης επιστροφή σε όλες
                 break;
             default:
                 break;

@@ -11,6 +11,10 @@ import gr.tuc.tuclines.model.operations.WeatherBulletin;
  */
 public interface WeatherPolicy {
 
-    /** Η απόφαση για το δρομολόγιο· {@link WeatherDecision#none()} αν το δελτίο δεν το αφορά. */
-    WeatherDecision decide(Trip trip, WeatherBulletin bulletin);
+    /**
+     * Η απόφαση για το δρομολόγιο· {@link WeatherDecision#none()} αν το δελτίο δεν το αφορά.
+     *
+     * @param superseded το δελτίο που αναθεωρεί το {@code bulletin}, αν έχει ήδη εφαρμοστεί· αλλιώς null
+     */
+    WeatherDecision decide(Trip trip, WeatherBulletin bulletin, WeatherBulletin superseded);
 }

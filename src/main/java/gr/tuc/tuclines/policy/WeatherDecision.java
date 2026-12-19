@@ -26,6 +26,9 @@ public record WeatherDecision(Action action, LocalDateTime newDeparture, String 
         if (action == Action.DELAY && newDeparture == null) {
             throw new IllegalArgumentException("a delay needs the new departure");
         }
+        if ((action == Action.WARN || action == Action.CANCEL) && (reason == null || reason.isBlank())) {
+            throw new IllegalArgumentException(action + " needs a reason");     // είναι το κείμενο του μηνύματος
+        }
     }
 
     public static WeatherDecision none() {

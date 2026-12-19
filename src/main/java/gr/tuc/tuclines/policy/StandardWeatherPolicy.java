@@ -13,11 +13,13 @@ import gr.tuc.tuclines.model.operations.WeatherBulletin;
  * Η πολιτική καιρού της TUC Lines (Trip.puml, BR-050 έως BR-054).
  *
  * <ul>
- *   <li>Απαγόρευση απόπλου στην αρχική ώρα αναχώρησης: καθυστέρηση ως τη λήξη της αν η συνολική
- *       καθυστέρηση είναι έως 3 ώρες, αλλιώς ακύρωση (BR-052).</li>
- *   <li>Αναθεώρηση απαγόρευσης που δεν καλύπτει πια την αρχική ώρα: επιστροφή στην αρχική ώρα (BR-054).</li>
- *   <li>Πρόγνωση ανέμου στην ώρα αναχώρησης: μικρό πλοίο (Αράδαινα) από 7 μποφόρ ακυρώνεται,
- *       συμβατικό από 8 μποφόρ προειδοποιεί τους επιβάτες (BR-051).</li>
+ *   <li>Απαγόρευση απόπλου στο λιμάνι αναχώρησης την ώρα που θα φύγει το πλοίο: καθυστέρηση ως τη
+ *       λήξη της, αν η συνολική καθυστέρηση από την αρχική ώρα είναι έως 3 ώρες, αλλιώς ακύρωση (BR-052).
+ *       Η λήξη είναι η πρώτη επιτρεπτή ώρα αναχώρησης.</li>
+ *   <li>Αναθεώρηση της απαγόρευσης που καθυστέρησε το δρομολόγιο: νέος υπολογισμός από την αρχική
+ *       ώρα, νωρίτερα ή αργότερα, ή επιστροφή στην αρχική ώρα αν δεν την καλύπτει πια (BR-054).</li>
+ *   <li>Πρόγνωση ανέμου στο λιμάνι αναχώρησης (ώρα αναχώρησης) ή άφιξης (ώρα άφιξης): μικρό πλοίο
+ *       (Αράδαινα) από 7 μποφόρ ακυρώνεται, συμβατικό από 8 μποφόρ προειδοποιεί (BR-051).</li>
  * </ul>
  */
 public class StandardWeatherPolicy implements WeatherPolicy {
@@ -32,25 +34,29 @@ public class StandardWeatherPolicy implements WeatherPolicy {
     }
 
     @Override
-    public WeatherDecision decide(Trip trip, WeatherBulletin bulletin) {
+    public WeatherDecision decide(Trip trip, WeatherBulletin bulletin, WeatherBulletin superseded) {
         if (!isBeforeDeparture(trip.getStatus())) {
             return WeatherDecision.none();          // ακυρωμένο ή ήδη αναχώρησε: η απόφαση δεν αλλάζει (BR-053)
         }
-        return bulletin.isSailingBan() ? decideBan(trip, bulletin) : decideWind(trip, bulletin);
+        return bulletin.isSailingBan() ? decideBan(trip, bulletin, superseded) : decideWind(trip, bulletin);
     }
 
-    private WeatherDecision decideBan(Trip trip, WeatherBulletin ban) {
-        LocalDateTime original = trip.getOriginalDepartureDateTime();
-        boolean coversDeparture = !original.isBefore(ban.getBanStart()) && original.isBefore(ban.getBanEnd());
-        if (!coversDeparture) {
-            // Αναθεώρηση που δεν καλύπτει πια την αρχική ώρα: το καθυστερημένο δρομολόγιο επανέρχεται.
-            boolean revision = ban.getSupersedes() != null && trip.getStatus() == TripStatus.DELAYED;
+    private WeatherDecision decideBan(Trip trip, WeatherBulletin ban, WeatherBulletin superseded) {
+        if (!ban.getPortCode().equals(departurePort(trip))) {
+            return WeatherDecision.none();          // η απαγόρευση απόπλου αφορά μόνο το λιμάνι αναχώρησης
+        }
+        // Αναθεώρηση του δελτίου που καθυστέρησε αυτό το δρομολόγιο: μετράμε ξανά από την αρχική ώρα.
+        boolean revision = superseded != null && superseded.getAffectedTrips().contains(trip)
+                && trip.getStatus() == TripStatus.DELAYED;
+        LocalDateTime checked = revision ? trip.getOriginalDepartureDateTime() : trip.getDepartureDateTime();
+        boolean covers = !checked.isBefore(ban.getBanStart()) && checked.isBefore(ban.getBanEnd());
+        if (!covers) {
             return revision ? WeatherDecision.restore("Η απαγόρευση απόπλου άρθηκε.") : WeatherDecision.none();
         }
         if (ban.getBanEnd().equals(trip.getDepartureDateTime())) {
-            return WeatherDecision.none();          // ίδιο δελτίο ξανά: έχει ήδη την ώρα λήξης της απαγόρευσης
+            return WeatherDecision.none();          // έχει ήδη αυτή την ώρα αναχώρησης
         }
-        Duration totalDelay = Duration.between(original, ban.getBanEnd());     // πάντα από την αρχική ώρα
+        Duration totalDelay = Duration.between(trip.getOriginalDepartureDateTime(), ban.getBanEnd());
         if (totalDelay.compareTo(Trip.MAX_DELAY) <= 0) {
             return WeatherDecision.delay(ban.getBanEnd(), "Απαγόρευση απόπλου");
         }
@@ -58,10 +64,16 @@ public class StandardWeatherPolicy implements WeatherPolicy {
     }
 
     private WeatherDecision decideWind(Trip trip, WeatherBulletin forecast) {
-        LocalDateTime departure = trip.getDepartureDateTime();
-        boolean coversDeparture = !departure.isBefore(forecast.getValidFrom())
-                && !departure.isAfter(forecast.getValidTo());
-        if (!coversDeparture) {
+        // Η πρόγνωση μετρά στην ώρα που το πλοίο βρίσκεται σε αυτό το λιμάνι.
+        LocalDateTime time;
+        if (forecast.getPortCode().equals(departurePort(trip))) {
+            time = trip.getDepartureDateTime();
+        } else if (forecast.getPortCode().equals(trip.getRoute().getArrivalPort().getPortCode())) {
+            time = trip.getArrivalDateTime();
+        } else {
+            return WeatherDecision.none();
+        }
+        if (time.isBefore(forecast.getValidFrom()) || time.isAfter(forecast.getValidTo())) {
             return WeatherDecision.none();
         }
         int wind = forecast.getWindBeaufort();
@@ -73,6 +85,10 @@ public class StandardWeatherPolicy implements WeatherPolicy {
         return wind >= WARNING_BEAUFORT
                 ? WeatherDecision.warn("Πιθανή διαταραχή λόγω καιρού (" + wind + " μποφόρ).")
                 : WeatherDecision.none();
+    }
+
+    private static String departurePort(Trip trip) {
+        return trip.getRoute().getDeparturePort().getPortCode();
     }
 
     private static boolean isBeforeDeparture(TripStatus status) {
