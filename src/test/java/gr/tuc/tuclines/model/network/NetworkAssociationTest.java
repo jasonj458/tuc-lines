@@ -77,7 +77,7 @@ class NetworkAssociationTest {
     @Test
     void changeShipReplacesTheShipOfTheTrip() {
         Trip trip = trip("T1", route("R1"));
-        Ship replacement = new Ship("S2", null, null);
+        Ship replacement = NetworkFixtures.bareShip("S2");
 
         trip.changeShip(replacement);
 
