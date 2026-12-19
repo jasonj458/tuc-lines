@@ -28,8 +28,10 @@ import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.DiscountRule;
 import gr.tuc.tuclines.model.booking.DiscountType;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
+import gr.tuc.tuclines.model.booking.TicketStatus;
 import gr.tuc.tuclines.model.booking.TransactionStatus;
 import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.network.VehicleCategory;
 import gr.tuc.tuclines.model.users.Customer;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
@@ -216,6 +218,9 @@ class BookingLifecycleServiceTest {
         assertEquals(BookingStatus.CONFIRMED, stored(pending.bookingCode()).getStatus());
         assertEquals(2, freeDeck());
         assertEquals(1, payments.refunds);
+        assertEquals(euros("22.00"), payments.lastRefund);
+        assertEquals(euros("43.50"), service.renamePassenger(pending.bookingCode(), "BK1-1", "Μαρία")
+                .totalAmount());                                         // σύνολο μόνο των ενεργών
     }
 
     @Test
@@ -239,6 +244,10 @@ class BookingLifecycleServiceTest {
                 () -> service.cancelBooking(pending.bookingCode(), List.of("BK1-1")));
         assertEquals(Reason.NOT_CANCELLABLE, e.reason());
         assertEquals(0, inventory.availability("T1").vehicles(VehicleCategory.CAR));
+        assertEquals(2, freeDeck());
+        stored(pending.bookingCode()).getTickets()
+                .forEach(t -> assertEquals(TicketStatus.ACTIVE, t.getStatus()));
+        assertEquals(0, payments.refunds);
     }
 
     @Test
@@ -247,6 +256,8 @@ class BookingLifecycleServiceTest {
         BookingException e = assertThrows(BookingException.class,
                 () -> service.cancelBooking(pending.bookingCode(), List.of()));
         assertEquals(Reason.NOT_CANCELLABLE, e.reason());
+        assertEquals(BookingStatus.PENDING, stored(pending.bookingCode()).getStatus());
+        assertEquals(2, freeDeck());
     }
 
     // ---------------- τροποποιήσεις ----------------
@@ -263,6 +274,7 @@ class BookingLifecycleServiceTest {
         BookingException e = assertThrows(BookingException.class,
                 () -> service.renamePassenger(pending.bookingCode(), "BK1-1", "Γιώργος Παπαδάκης"));
         assertEquals(Reason.NOT_MODIFIABLE, e.reason());
+        assertEquals("Μαρία Παπαδάκη", ticket.getFullName());
     }
 
     @Test
@@ -277,6 +289,7 @@ class BookingLifecycleServiceTest {
         var summary = service.changeCategory(difference);
         assertEquals(euros("53.50"), summary.totalAmount());
         assertEquals(2, payments.charges);
+        assertEquals(euros("10.00"), payments.lastCharge);              // μόνο η διαφορά
         assertEquals(3, freeDeck());
         assertEquals(1, inventory.availability("T1").seats(SeatCategory.NUMBERED_SEAT));
     }
@@ -291,6 +304,9 @@ class BookingLifecycleServiceTest {
         BookingException e = assertThrows(BookingException.class, () -> service.changeCategory(stale));
         assertEquals(Reason.PRICE_CHANGED, e.reason());
         assertEquals(1, payments.charges);                               // δεν χρεώθηκε τίποτα
+        PassengerTicket ticket = (PassengerTicket) stored(pending.bookingCode()).getTickets().get(0);
+        assertEquals(SeatCategory.DECK, ticket.getSeatCategory());
+        assertEquals(2, freeDeck());
     }
 
     @Test
@@ -304,9 +320,53 @@ class BookingLifecycleServiceTest {
                 "MINUS20"));
         pay(pending);                                   // 10 € κουπόνι στον καθένα
 
-        // Νέοι ναύλοι 40 και 50: το κουπόνι μοιράζεται 8,88 / 11,12, όχι ολόκληρο στον Β.
+        // Νέοι ναύλοι 40 και 50: το κουπόνι μένει 20 € για όλη την κράτηση, οπότε η διαφορά είναι 10 €
+        // (όχι 20 € κουπόνι μόνο στον Β). Μοιράζεται ξανά 8,88 / 11,12 στους δύο.
         PriceDifference difference = service.quoteCategoryChange(pending.bookingCode(), "BK1-2",
                 SeatCategory.NUMBERED_SEAT);
-        assertEquals(euros("8.88"), difference.amountDue());
+        assertEquals(euros("10.00"), difference.amountDue());
+        assertEquals(euros("77.00"), service.changeCategory(difference).totalAmount());
+        Booking booking = stored(pending.bookingCode());
+        assertEquals(euros("34.62"), booking.getTickets().get(0).getFinalPrice());
+        assertEquals(euros("42.38"), booking.getTickets().get(1).getFinalPrice());
+    }
+
+    @Test
+    void cancelledTripBlocksCustomerChanges() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+        daos.getTripDAO().findById("T1").orElseThrow().setStatus(TripStatus.CANCELLED);
+
+        BookingException e = assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of()));
+        assertEquals(Reason.NOT_CANCELLABLE, e.reason());       // η επιστροφή 100% ανήκει στη ροή ακύρωσης δρομολογίου
+    }
+
+    @Test
+    void uncertainPaymentStopsTheExpiryTimer() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        payments.crashNextCharge = true;
+        assertThrows(BookingException.class, () -> pay(pending));
+        SystemClock.getInstance().setTime(ServiceFixtures.NOW.plusMinutes(10));
+
+        // Η κράτηση δεν γίνεται EXPIRED πριν τον έλεγχο της συναλλαγής: ίσως ο πελάτης χρεώθηκε ήδη.
+        assertEquals(List.of(), service.expireOverdueBookings());
+        assertEquals(BookingStatus.PENDING, stored(pending.bookingCode()).getStatus());
+    }
+
+    @Test
+    void rejectedRefundLeavesTheBookingUnchangedAndRetryable() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+        payments.rejectNextRefund = true;
+
+        BookingException e = assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of()));
+        assertEquals(Reason.PAYMENT_FAILED, e.reason());
+        assertEquals(BookingStatus.CONFIRMED, stored(pending.bookingCode()).getStatus());
+        assertEquals(2, freeDeck());
+
+        service.cancelBooking(pending.bookingCode(), List.of());     // νέα προσπάθεια, χωρίς κλείδωμα
+        assertEquals(BookingStatus.CANCELLED, stored(pending.bookingCode()).getStatus());
     }
 }
