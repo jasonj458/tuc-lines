@@ -253,6 +253,19 @@ class MockServiceAdaptersTest {
                 () -> adapter.fetchRequests(FROM.minusDays(30), TO));
     }
 
+    @Test
+    void nonObjectRequestItemIsRecordedAsMalformedWithoutAbortingBatch() throws Exception {
+        StubClient client = new StubClient();
+        client.reply = "{\"requests\": [\"bad\", {\"requestId\": \"R1\", \"type\": \"RESERVE\", "
+                + "\"createdAt\": \"2027-07-05T09:15:00\", \"agencyCode\": \"AG1\"}]}";
+        MockAgencyAdapter adapter = new MockAgencyAdapter(client, daosWithAgency().getAgencyDAO());
+
+        List<AgencyRequest> valid = adapter.fetchRequests(FROM, TO);
+        assertEquals(1, valid.size());
+        assertEquals("R1", valid.get(0).getRequestId());
+        assertEquals(1, adapter.takeMalformed().size());
+    }
+
     // ---------------- αποτελέσματα και δηλώσεις ----------------
 
     @Test

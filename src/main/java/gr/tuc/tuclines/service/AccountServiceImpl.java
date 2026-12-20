@@ -44,6 +44,9 @@ public class AccountServiceImpl implements AccountService {
         if (request == null || isBlank(request.username()) || isBlank(request.password())) {
             throw invalid("Συμπλήρωσε όνομα χρήστη και κωδικό.");
         }
+        if (request.username().chars().anyMatch(Character::isWhitespace)) {
+            throw invalid("Το όνομα χρήστη δεν μπορεί να περιέχει κενά.");
+        }
         if (request.password().length() < MIN_PASSWORD_LENGTH) {
             throw invalid("Ο κωδικός πρέπει να έχει τουλάχιστον " + MIN_PASSWORD_LENGTH + " χαρακτήρες.");
         }
@@ -83,6 +86,7 @@ public class AccountServiceImpl implements AccountService {
         customer.setPhone(update.phone());
         customer.setBillingDetails(update.billingDetails());
         customer.setNotificationChannel(update.notificationChannel());
+        users.save(customer.getUsername(), customer);
         return profileOf(customer);
     }
 
@@ -106,6 +110,7 @@ public class AccountServiceImpl implements AccountService {
                 other.setIsDefault(other == method);        // μία προεπιλεγμένη κάθε φορά
             }
         }
+        users.save(customer.getUsername(), customer);
         return profileOf(customer);
     }
 
@@ -116,9 +121,10 @@ public class AccountServiceImpl implements AccountService {
         if (method != null) {
             customer.removePaymentMethod(method);
             List<PaymentMethod> left = customer.getPaymentMethods();
-            if (method.getIsDefault() == Boolean.TRUE && !left.isEmpty()) {
+            if (Boolean.TRUE.equals(method.getIsDefault()) && !left.isEmpty()) {
                 left.get(0).setIsDefault(true);             // να υπάρχει πάντα προεπιλογή
             }
+            users.save(customer.getUsername(), customer);
         }
         return profileOf(customer);
     }
@@ -138,7 +144,13 @@ public class AccountServiceImpl implements AccountService {
         if (user instanceof Admin) {
             return Role.ADMIN;
         }
-        return user instanceof PortStaff ? Role.PORT_STAFF : Role.CUSTOMER;
+        if (user instanceof PortStaff) {
+            return Role.PORT_STAFF;
+        }
+        if (user instanceof Customer) {
+            return Role.CUSTOMER;
+        }
+        throw new IllegalStateException("Άγνωστος τύπος χρήστη: " + user.getClass().getSimpleName());
     }
 
     private static PaymentMethod find(Customer customer, PaymentMethodType type) {
@@ -162,7 +174,7 @@ public class AccountServiceImpl implements AccountService {
             views.add(new PaymentMethodView(method.getMethodType(), method.getDetails(),
                     Boolean.TRUE.equals(method.getIsDefault())));
         }
-        return views;
+        return List.copyOf(views);
     }
 
     /** Ονοματεπώνυμο, κινητό και κανάλι ειδοποιήσεων είναι υποχρεωτικά (συνέντευξη)· το email πρέπει να μοιάζει με email. */

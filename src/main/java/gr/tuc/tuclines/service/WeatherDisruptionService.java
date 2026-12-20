@@ -48,14 +48,45 @@ public class WeatherDisruptionService {
     }
 
     /** Εφαρμόζει τα δελτία ενός βήματος της προσομοίωσης, από το παλαιότερο στο νεότερο (οι αναθεωρήσεις μετά το αρχικό). */
-    public Map<String, WeatherDecision.Action> applyBulletins(List<WeatherBulletin> bulletins) {
+    public synchronized Map<String, WeatherDecision.Action> applyBulletins(List<WeatherBulletin> bulletins) {
+        Objects.requireNonNull(bulletins, "bulletins");
         Map<String, WeatherDecision.Action> decisions = new LinkedHashMap<>();
-        List<WeatherBulletin> inOrder = new ArrayList<>(bulletins);
-        inOrder.sort(Comparator.comparing(WeatherBulletin::getIssuedAt));
+        List<WeatherBulletin> byTime = new ArrayList<>(bulletins);
+        byTime.sort(Comparator.comparing(WeatherBulletin::getIssuedAt));
+        List<WeatherBulletin> inOrder = orderBySupersedes(byTime);
         for (WeatherBulletin bulletin : inOrder) {
             decisions.putAll(applyBulletin(bulletin));
         }
         return decisions;
+    }
+
+    private static List<WeatherBulletin> orderBySupersedes(List<WeatherBulletin> byTime) {
+        Map<String, WeatherBulletin> byId = new LinkedHashMap<>();
+        for (WeatherBulletin b : byTime) {
+            byId.put(b.getBulletinId(), b);
+        }
+        List<WeatherBulletin> ordered = new ArrayList<>(byTime.size());
+        Set<String> visited = new HashSet<>();
+        Set<String> visiting = new HashSet<>();
+        for (WeatherBulletin b : byTime) {
+            visitBulletin(b, byId, visited, visiting, ordered);
+        }
+        return ordered;
+    }
+
+    private static void visitBulletin(WeatherBulletin bulletin, Map<String, WeatherBulletin> byId,
+            Set<String> visited, Set<String> visiting, List<WeatherBulletin> ordered) {
+        String id = bulletin.getBulletinId();
+        if (visited.contains(id) || !visiting.add(id)) {
+            return;
+        }
+        String prevId = bulletin.getSupersedes();
+        if (prevId != null && byId.containsKey(prevId)) {
+            visitBulletin(byId.get(prevId), byId, visited, visiting, ordered);
+        }
+        visiting.remove(id);
+        visited.add(id);
+        ordered.add(bulletin);
     }
 
     /**
@@ -68,6 +99,9 @@ public class WeatherDisruptionService {
         Map<String, WeatherDecision.Action> decisions = new LinkedHashMap<>();
         String id = bulletin.getBulletinId();
         if (applied.containsKey(id) || supersededIds.contains(id)) {
+            if (supersededIds.contains(id) && bulletin.getSupersedes() != null) {
+                supersededIds.add(bulletin.getSupersedes());
+            }
             return decisions;
         }
         String supersededId = bulletin.getSupersedes();

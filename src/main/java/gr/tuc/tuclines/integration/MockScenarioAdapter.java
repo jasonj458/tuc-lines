@@ -40,11 +40,16 @@ public class MockScenarioAdapter implements ScenarioService {
         }
         try {
             Object parsed = SimpleJson.parse(json);
-            if (!(parsed instanceof List)) {
+            List<?> items;
+            if (parsed instanceof List<?> list) {
+                items = list;
+            } else if (parsed instanceof Map<?, ?> map) {
+                items = MockReplies.list(map, "scenarios");
+            } else {
                 throw new IllegalArgumentException("αναμενόταν λίστα σεναρίων");
             }
             List<ScenarioInfo> scenarios = new ArrayList<>();
-            for (Object item : (List<?>) parsed) {
+            for (Object item : items) {
                 scenarios.add(toInfo(item));
             }
             return scenarios;
@@ -55,7 +60,9 @@ public class MockScenarioAdapter implements ScenarioService {
 
     @Override
     public void selectScenario(String scenarioId, LocalDate anchor) throws IntegrationException {
-        Objects.requireNonNull(scenarioId, "scenarioId");
+        if (Objects.requireNonNull(scenarioId, "scenarioId").isBlank()) {
+            throw new IllegalArgumentException("scenarioId must not be blank");
+        }
         try {
             client.setSession(scenarioId, anchor == null ? null : anchor.toString());     // yyyy-MM-dd
         } catch (MockServerException e) {
@@ -87,7 +94,7 @@ public class MockScenarioAdapter implements ScenarioService {
     private static String firstText(Map<?, ?> map, String... fields) {
         for (String field : fields) {
             String value = MockReplies.text(map, field);
-            if (value != null) {
+            if (value != null && !value.isBlank()) {
                 return value;
             }
         }

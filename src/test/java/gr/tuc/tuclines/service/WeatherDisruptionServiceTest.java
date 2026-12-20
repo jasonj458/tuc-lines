@@ -342,4 +342,18 @@ class WeatherDisruptionServiceTest {
                 .isEmpty());
         assertEquals(TripStatus.CANCELLED, trip.getStatus());
     }
+
+    @Test
+    void equalTimestampSupersedeChainLeavesNoPhantomBan() {
+        WeatherDisruptionService weather = service(false);
+        WeatherBulletin b1 = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(2), null);
+        weather.applyBulletin(b1);
+
+        WeatherBulletin b2 = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(1), b1.getBulletinId());
+        WeatherBulletin b3 = ban("CHQ", DEPARTURE.minusHours(3), DEPARTURE.minusHours(1), b2.getBulletinId());
+        weather.applyBulletins(List.of(b3, b2));
+
+        assertEquals(TripStatus.SCHEDULED, trip.getStatus());
+        assertEquals(DEPARTURE, trip.getDepartureDateTime());
+    }
 }

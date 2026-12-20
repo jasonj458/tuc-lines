@@ -1,11 +1,13 @@
 package gr.tuc.tuclines.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,5 +61,39 @@ class TimetableGeneratorTest {
         assertEquals(34, first);
         assertEquals(first + again, daos.getTripDAO().findAll().size());
         assertEquals(0, generator.createTrips(LocalDate.of(2027, 7, 5), LocalDate.of(2027, 7, 12)));
+    }
+
+    @Test
+    void rollsBackRouteTripWhenTripDaoSaveFails() {
+        gr.tuc.tuclines.interfaces.TripDAO failingTrips = new gr.tuc.tuclines.interfaces.TripDAO() {
+            @Override
+            public void save(String id, gr.tuc.tuclines.model.network.Trip entity) {
+                throw new IllegalStateException("disk full");
+            }
+
+            @Override
+            public java.util.Optional<gr.tuc.tuclines.model.network.Trip> findById(String id) {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public List<gr.tuc.tuclines.model.network.Trip> findAll() {
+                return List.of();
+            }
+
+            @Override
+            public void delete(String id) {
+            }
+
+            @Override
+            public List<gr.tuc.tuclines.model.network.Trip> findByRouteAndDate(
+                    String routeCode, LocalDate date) {
+                return List.of();
+            }
+        };
+        var failingGenerator = new TimetableGenerator(daos.getRouteDAO(), failingTrips);
+        assertThrows(IllegalStateException.class,
+                () -> failingGenerator.createTrips(LocalDate.of(2027, 7, 6), LocalDate.of(2027, 7, 6)));
+        assertTrue(daos.getRouteDAO().findById("T101").orElseThrow().getTrips().isEmpty());
     }
 }

@@ -204,4 +204,10 @@ class SimulationRunnerTest {
         assertFalse(SystemClock.getInstance().isSimulated());
         assertThrows(IllegalStateException.class, () -> runner.step());
     }
+
+    @Test
+    void nullStartTimeDoesNotSelectScenario() {
+        assertThrows(NullPointerException.class, () -> runner.start("S1", null, null));
+        assertFalse(SystemClock.getInstance().isSimulated());
+    }
 }

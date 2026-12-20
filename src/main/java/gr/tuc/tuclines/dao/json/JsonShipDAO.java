@@ -25,6 +25,11 @@ final class JsonShipDAO extends JsonDAO<Ship> implements ShipDAO {
 
     /** Ίδιος κανόνας με το in-memory DAO: πλοίο χωρίς χωρητικότητες δεν αποθηκεύεται. */
     @Override
+    protected String entityId(Ship ship) {
+        return ship.getShipId();
+    }
+
+    @Override
     protected void check(Ship ship) {
         ship.validate();
     }
@@ -50,8 +55,12 @@ final class JsonShipDAO extends JsonDAO<Ship> implements ShipDAO {
 
     @Override
     protected Ship fromJson(Map<String, Object> json) {
+        int readyMinutes = integer(json, "gettingReadyMinutes");
+        if (readyMinutes < 0) {
+            throw new IllegalArgumentException("το 'gettingReadyMinutes' δεν μπορεί να είναι αρνητικό");
+        }
         Ship ship = new Ship(text(json, "shipId"), text(json, "name"),
-                Duration.ofMinutes(integer(json, "gettingReadyMinutes")));
+                Duration.ofMinutes(readyMinutes));
         Map<String, Object> seats = object(json.get("seats"), "seats");
         for (String category : seats.keySet()) {
             ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.valueOf(category), integer(seats, category)));

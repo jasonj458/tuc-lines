@@ -231,4 +231,29 @@ class AccountServicesTest {
         session = "ghost";
         assertFalse(history.myNotifications().iterator().hasNext());
     }
+
+    @Test
+    void profileAndPaymentMethodChangesPersistAcrossJsonDaoReload(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var firstFactory = new gr.tuc.tuclines.dao.json.JsonDAOFactory(dir);
+        String[] active = {null};
+        AccountServiceImpl svc1 = new AccountServiceImpl(firstFactory.getUserDAO(), () -> active[0]);
+        svc1.register(registration("maria"));
+        active[0] = "maria";
+        svc1.updateProfile(new AccountService.ProfileUpdate(
+                "Μαρία Νέα", "new@example.com", "6999999999", "ΑΦΜ 999", ChannelType.EMAIL));
+        svc1.savePaymentMethod(PaymentMethodType.CARD, "•••• 4321", true);
+
+        var reloadedFactory = new gr.tuc.tuclines.dao.json.JsonDAOFactory(dir);
+        AccountServiceImpl svc2 = new AccountServiceImpl(reloadedFactory.getUserDAO(), () -> "maria");
+        AccountService.Profile reloaded = svc2.profile();
+        assertEquals("Μαρία Νέα", reloaded.fullName());
+        assertEquals(1, reloaded.paymentMethods().size());
+        assertEquals("•••• 4321", reloaded.paymentMethods().get(0).details());
+
+        svc2.removePaymentMethod(PaymentMethodType.CARD);
+        var finalFactory = new gr.tuc.tuclines.dao.json.JsonDAOFactory(dir);
+        AccountServiceImpl svc3 = new AccountServiceImpl(finalFactory.getUserDAO(), () -> "maria");
+        assertTrue(svc3.profile().paymentMethods().isEmpty());
+    }
 }
