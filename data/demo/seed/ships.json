@@ -1,0 +1,6 @@
+{
+  "KYD": {"shipId":"KYD","name":"ΚΎΔΩΝ","gettingReadyMinutes":60,"seats":{"DECK":800,"NUMBERED_SEAT":300,"CABIN_4_BED":30,"CABIN_2_BED":10},"vehicles":{"CAR":150,"MOTORCYCLE":60,"TRUCK":25}},
+  "ELY": {"shipId":"ELY","name":"ΕΛΎΡΟΣ","gettingReadyMinutes":60,"seats":{"DECK":550,"NUMBERED_SEAT":250,"CABIN_4_BED":14,"CABIN_2_BED":6},"vehicles":{"CAR":100,"MOTORCYCLE":40,"TRUCK":15}},
+  "ARA": {"shipId":"ARA","name":"ΑΡΆΔΑΙΝΑ","gettingReadyMinutes":60,"seats":{"NUMBERED_SEAT":450},"vehicles":{"CAR":60,"MOTORCYCLE":30}},
+  "ITA": {"shipId":"ITA","name":"ΊΤΑΝΟΣ","gettingReadyMinutes":60,"seats":{"DECK":450,"NUMBERED_SEAT":200,"CABIN_4_BED":6,"CABIN_2_BED":4},"vehicles":{"CAR":70,"MOTORCYCLE":30,"TRUCK":10}}
+}
