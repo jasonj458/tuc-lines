@@ -1,0 +1,484 @@
+package gr.tuc.tuclines.view;
+
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Component;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.GridLayout;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.AbstractCellEditor;
+import javax.swing.BorderFactory;
+import javax.swing.DefaultCellEditor;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTable;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableCellEditor;
+
+import gr.tuc.tuclines.interfaces.BookingConfirmation;
+import gr.tuc.tuclines.interfaces.PassengerRequest;
+import gr.tuc.tuclines.interfaces.PendingBooking;
+import gr.tuc.tuclines.interfaces.VehicleRequest;
+import gr.tuc.tuclines.model.booking.PassengerCategory;
+import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.model.users.PaymentMethodType;
+
+/** Φόρμα κράτησης, κλειδωμένη τιμή και αποτέλεσμα έκδοσης. */
+public final class BookingPanel extends JPanel {
+    private static final String FORM = "form";
+    private static final String PAYMENT = "payment";
+    private static final String ISSUED = "issued";
+    private static final DateTimeFormatter DEADLINE = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss");
+    private static final Map<PassengerCategory, String> PASSENGER_LABELS = Map.of(
+            PassengerCategory.ADULT, "Ενήλικας",
+            PassengerCategory.INFANT, "Βρέφος",
+            PassengerCategory.CHILD, "Παιδί",
+            PassengerCategory.STUDENT, "Φοιτητής",
+            PassengerCategory.ISLAND_RESIDENT, "Νησιώτης",
+            PassengerCategory.LARGE_FAMILY, "Πολύτεκνος",
+            PassengerCategory.DISABLED, "ΑμεΑ",
+            PassengerCategory.DISABLED_COMPANION, "Συνοδός ΑμεΑ");
+
+    private final CardLayout layout = new CardLayout();
+    private final JPanel stages = new JPanel(layout);
+    private final JLabel trip = new JLabel();
+    private final JLabel status = new JLabel(" ");
+    private final JLabel stepForm = new JLabel("1. Στοιχεία επιβατών");
+    private final JLabel stepPayment = new JLabel("2. Κλειδωμένη τιμή & πληρωμή");
+    private final JLabel stepIssued = new JLabel("3. Έκδοση εισιτηρίων");
+    private final JButton back = UiTheme.secondaryButton("Αποτελέσματα αναζήτησης");
+    private final JButton reserve = UiTheme.primaryButton("Δέσμευση θέσεων");
+    private final JButton pay = UiTheme.primaryButton("Πληρωμή και έκδοση");
+    private final JButton newSearchAfterIssue = UiTheme.secondaryButton("Νέα αναζήτηση");
+    private final JButton viewMyBookingsAfterIssue = UiTheme.primaryButton("Οι κρατήσεις μου");
+    private final JComboBox<String> method = UiTheme.styleComboBox(new JComboBox<>(new String[] {"Κάρτα", "IRIS"}));
+    private final JTextArea paymentDetails = summaryArea();
+    private final JTextArea issuedDetails = summaryArea();
+    private final DefaultTableModel passengers = new DefaultTableModel(
+            new String[] {"Ονοματεπώνυμο", "Γέννηση (ΗΗ/ΜΜ/ΕΕΕΕ)", "Κατηγορία", "Θέση"}, 0);
+    private final DefaultTableModel vehicles = new DefaultTableModel(
+            new String[] {"Κατηγορία", "Πινακίδα", "Αριθμός επιβάτη-οδηγού"}, 0);
+    private final JTable passengerTable = new JTable(passengers);
+    private final JTable vehicleTable = new JTable(vehicles);
+    private final List<JButton> rowButtons = new ArrayList<>();
+    private Runnable backAction = () -> { };
+    private Runnable openMyBookingsAction = () -> { };
+    private boolean paymentAvailable;
+
+    public BookingPanel() {
+        super(new BorderLayout(0, 12));
+        setName("bookingPanel");
+        setBackground(UiTheme.BACKGROUND);
+        setBorder(BorderFactory.createEmptyBorder(14, 20, 18, 20));
+        trip.setName("bookingTrip");
+        trip.setFont(trip.getFont().deriveFont(Font.BOLD, 16f));
+        trip.setForeground(UiTheme.TEXT);
+        status.setName("bookingStatus");
+        status.setForeground(UiTheme.TEXT_SECONDARY);
+        back.setName("returnToResults");
+        reserve.setName("reserveBooking");
+        pay.setName("confirmBooking");
+        newSearchAfterIssue.setName("newSearchAfterIssue");
+        viewMyBookingsAfterIssue.setName("viewMyBookingsAfterIssue");
+        method.setName("paymentMethod");
+        paymentDetails.setName("lockedQuote");
+        issuedDetails.setName("issuedTickets");
+        passengerTable.setName("bookingPassengers");
+        vehicleTable.setName("bookingVehicles");
+        UiTheme.styleTable(passengerTable);
+        UiTheme.styleTable(vehicleTable);
+
+        passengerTable.getColumnModel().getColumn(0).setCellEditor(textCellEditor());
+        passengerTable.getColumnModel().getColumn(1).setCellEditor(new DatePickerCellEditor(passengerTable));
+        choices(passengerTable, 2, PassengerCategory.values());
+        choices(passengerTable, 3, SeatCategory.values());
+        passengerTable.getColumnModel().getColumn(0).setPreferredWidth(220);
+        passengerTable.getColumnModel().getColumn(1).setPreferredWidth(180);
+        passengerTable.getColumnModel().getColumn(2).setPreferredWidth(150);
+        passengerTable.getColumnModel().getColumn(3).setPreferredWidth(160);
+
+        choices(vehicleTable, 0, VehicleCategory.values());
+        vehicleTable.getColumnModel().getColumn(1).setCellEditor(textCellEditor());
+        vehicleTable.getColumnModel().getColumn(2).setCellEditor(textCellEditor());
+        vehicleTable.getColumnModel().getColumn(0).setPreferredWidth(160);
+        vehicleTable.getColumnModel().getColumn(1).setPreferredWidth(160);
+        vehicleTable.getColumnModel().getColumn(2).setPreferredWidth(200);
+
+        var topBar = new JPanel(new BorderLayout(12, 0));
+        topBar.setOpaque(false);
+        topBar.add(back, BorderLayout.WEST);
+        topBar.add(trip, BorderLayout.CENTER);
+
+        var stepsBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 4));
+        stepsBar.setBackground(UiTheme.PANEL_BG);
+        stepsBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
+                BorderFactory.createEmptyBorder(6, 12, 6, 12)));
+        stepsBar.add(stepForm);
+        stepsBar.add(UiTheme.hintLabel("→"));
+        stepsBar.add(stepPayment);
+        stepsBar.add(UiTheme.hintLabel("→"));
+        stepsBar.add(stepIssued);
+
+        var header = new JPanel(new BorderLayout(0, 10));
+        header.setOpaque(false);
+        header.add(topBar, BorderLayout.NORTH);
+        header.add(stepsBar, BorderLayout.SOUTH);
+        add(header, BorderLayout.NORTH);
+
+        stages.setOpaque(false);
+        var form = new JPanel(new BorderLayout(0, 10));
+        form.setOpaque(false);
+        var lists = new JPanel(new GridLayout(2, 1, 0, 10));
+        lists.setOpaque(false);
+        lists.add(rows("Επιβάτες", passengerTable, passengers,
+                () -> new Object[] {"", "", PassengerCategory.ADULT, SeatCategory.DECK}, 1, "Passenger"));
+        lists.add(rows("Οχήματα (προαιρετικά)", vehicleTable, vehicles,
+                () -> new Object[] {VehicleCategory.CAR, "", 1}, 0, "Vehicle"));
+        form.add(lists, BorderLayout.CENTER);
+        form.add(actions(reserve), BorderLayout.SOUTH);
+        stages.add(form, FORM);
+
+        var payment = UiTheme.cardPanel();
+        payment.setLayout(new BorderLayout(0, 12));
+        payment.add(UiTheme.sectionLabel("Κλειδωμένη προσφορά"), BorderLayout.NORTH);
+        var paymentScroll = UiTheme.styleScrollPane(new JScrollPane(paymentDetails));
+        payment.add(paymentScroll, BorderLayout.CENTER);
+        var methodLabel = UiTheme.hintLabel("Δοκιμαστικός τρόπος πληρωμής");
+        methodLabel.setLabelFor(method);
+        payment.add(actions(methodLabel, method, pay), BorderLayout.SOUTH);
+        stages.add(payment, PAYMENT);
+
+        var issuedCard = UiTheme.cardPanel();
+        issuedCard.setLayout(new BorderLayout(0, 12));
+        var issuedHeading = UiTheme.sectionLabel("Η κράτηση ολοκληρώθηκε");
+        issuedHeading.setForeground(UiTheme.SUCCESS);
+        issuedCard.add(issuedHeading, BorderLayout.NORTH);
+        issuedCard.add(UiTheme.styleScrollPane(new JScrollPane(issuedDetails)), BorderLayout.CENTER);
+        back.addActionListener(event -> backAction.run());
+        newSearchAfterIssue.addActionListener(event -> backAction.run());
+        viewMyBookingsAfterIssue.addActionListener(event -> openMyBookingsAction.run());
+        issuedCard.add(actions(newSearchAfterIssue, viewMyBookingsAfterIssue), BorderLayout.SOUTH);
+        stages.add(issuedCard, ISSUED);
+
+        add(stages, BorderLayout.CENTER);
+        add(status, BorderLayout.SOUTH);
+        setActiveStep(FORM);
+    }
+
+    public void onReserve(BiConsumer<List<PassengerRequest>, List<VehicleRequest>> action) {
+        reserve.addActionListener(event -> {
+            if (!finishEditing(passengerTable) || !finishEditing(vehicleTable)) {
+                showMessage("Ολοκλήρωσε την επεξεργασία των στοιχείων.");
+                return;
+            }
+            var people = new ArrayList<PassengerRequest>();
+            var cars = new ArrayList<VehicleRequest>();
+            try {
+                for (int i = 0; i < passengers.getRowCount(); i++) {
+                    people.add(new PassengerRequest(cellText(passengers, i, 0),
+                            LocalDate.parse(cellText(passengers, i, 1), DatePickerField.DATE_FORMAT),
+                            (PassengerCategory) passengers.getValueAt(i, 2),
+                            (SeatCategory) passengers.getValueAt(i, 3), null, null));
+                }
+            } catch (IllegalArgumentException | DateTimeParseException invalid) {
+                showMessage("Συμπλήρωσε όνομα και έγκυρη ημερομηνία γέννησης για κάθε επιβάτη.");
+                return;
+            }
+            try {
+                for (int i = 0; i < vehicles.getRowCount(); i++) {
+                    int driver = Integer.parseInt(cellText(vehicles, i, 2));
+                    if (driver < 1 || driver > people.size()) {
+                        throw new IllegalArgumentException("Invalid driver row");
+                    }
+                    cars.add(new VehicleRequest((VehicleCategory) vehicles.getValueAt(i, 0),
+                            cellText(vehicles, i, 1), driver - 1));
+                }
+            } catch (IllegalArgumentException invalid) {
+                showMessage("Συμπλήρωσε πινακίδα και αριθμό επιβάτη-οδηγού για κάθε όχημα.");
+                return;
+            }
+            action.accept(people, cars);
+        });
+    }
+
+    public void onPay(Consumer<PaymentMethodType> action) {
+        pay.addActionListener(event -> action.accept(method.getSelectedIndex() == 0
+                ? PaymentMethodType.CARD : PaymentMethodType.IRIS));
+    }
+
+    public void onBack(Runnable action) {
+        this.backAction = action;
+    }
+
+    public void onOpenMyBookings(Runnable action) {
+        this.openMyBookingsAction = action;
+    }
+
+    public void open(TripSearchPanel.Selection selection) {
+        finishEditing(passengerTable);
+        finishEditing(vehicleTable);
+        passengers.setRowCount(0);
+        passengers.addRow(new Object[] {"Μαρία Παππά", "01/01/1990", PassengerCategory.ADULT, SeatCategory.DECK});
+        vehicles.setRowCount(0);
+        method.setSelectedIndex(0);
+        trip.setText(selection.tripCode() + " · " + selection.origin() + " → " + selection.destination()
+                + " · " + DatePickerField.DATE_FORMAT.format(selection.departureDate()));
+        showForm(" ");
+    }
+
+    public void showForm(String message) {
+        paymentAvailable = false;
+        setActiveStep(FORM);
+        layout.show(stages, FORM);
+        showMessage(message);
+    }
+
+    public void showQuote(PendingBooking pending) {
+        var quote = pending.quote();
+        var deadline = pending.hold().expiresAt();
+        if (quote.validUntil().isBefore(deadline)) {
+            deadline = quote.validUntil();
+        }
+        var details = new StringBuilder("Κράτηση ").append(pending.bookingCode())
+                .append("\nΚλειδωμένη τιμή: ").append(UiTheme.formatCurrency(quote.totalAmount()))
+                .append("\nΛήξη δέσμευσης: ").append(DEADLINE.format(deadline)).append("\n\n");
+        quote.passengers().forEach(person -> details.append(person.fullName()).append(" · ")
+                .append(UiTheme.formatCurrency(person.finalPrice())).append('\n'));
+        quote.vehicles().forEach(vehicle -> details.append(vehicle.licensePlate()).append(" · ")
+                .append(UiTheme.formatCurrency(vehicle.fare())).append('\n'));
+        paymentDetails.setText(details.toString());
+        paymentDetails.setCaretPosition(0);
+        paymentAvailable = true;
+        setActiveStep(PAYMENT);
+        layout.show(stages, PAYMENT);
+        showMessage(" ");
+    }
+
+    public void showIssued(BookingConfirmation confirmation) {
+        paymentAvailable = false;
+        issuedDetails.setText("Τα εισιτήρια εκδόθηκαν.\n\nΚράτηση: " + confirmation.bookingCode()
+                + "\nΧρεώθηκε: " + UiTheme.formatCurrency(confirmation.totalAmount())
+                + "\n\nΑριθμοί εισιτηρίων\n" + String.join("\n", confirmation.ticketNumbers()));
+        issuedDetails.setCaretPosition(0);
+        setActiveStep(ISSUED);
+        layout.show(stages, ISSUED);
+        showMessage(" ");
+    }
+
+    public void showPaymentUnresolved() {
+        paymentAvailable = false;
+        showMessage("Η κατάσταση πληρωμής είναι άγνωστη. Μην επαναλάβεις τη χρέωση.");
+    }
+
+    public void showAlreadyIssued() {
+        paymentAvailable = false;
+        showMessage("Τα εισιτήρια αυτής της κράτησης έχουν ήδη εκδοθεί.");
+    }
+
+    public void showBusy(String message) {
+        status.setText(message);
+        setBusy(true);
+    }
+
+    public void showMessage(String message) {
+        status.setText(message);
+        setBusy(false);
+    }
+
+    private void setBusy(boolean busy) {
+        back.setEnabled(!busy);
+        reserve.setEnabled(!busy);
+        pay.setEnabled(!busy && paymentAvailable);
+        method.setEnabled(!busy && paymentAvailable);
+        passengerTable.setEnabled(!busy);
+        vehicleTable.setEnabled(!busy);
+        rowButtons.forEach(button -> button.setEnabled(!busy));
+    }
+
+    private JPanel rows(String title, JTable table, DefaultTableModel model,
+            Supplier<Object[]> newRow, int minimumRows, String name) {
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        var add = UiTheme.secondaryButton("Προσθήκη");
+        add.setName("add" + name);
+        add.addActionListener(event -> model.addRow(newRow.get()));
+        var remove = UiTheme.secondaryButton("Αφαίρεση τελευταίου");
+        remove.setName("remove" + name);
+        remove.addActionListener(event -> {
+            if (finishEditing(table) && model.getRowCount() > minimumRows) {
+                model.removeRow(model.getRowCount() - 1);
+            }
+        });
+        rowButtons.add(add);
+        rowButtons.add(remove);
+        var section = UiTheme.cardPanel();
+        section.setLayout(new BorderLayout(0, 8));
+        section.add(UiTheme.sectionLabel(title), BorderLayout.NORTH);
+        var scroll = UiTheme.styleScrollPane(new JScrollPane(table));
+        section.add(scroll, BorderLayout.CENTER);
+        section.add(actions(add, remove), BorderLayout.SOUTH);
+        return section;
+    }
+
+    private void setActiveStep(String activeStage) {
+        styleStepLabel(stepForm, FORM.equals(activeStage));
+        styleStepLabel(stepPayment, PAYMENT.equals(activeStage));
+        styleStepLabel(stepIssued, ISSUED.equals(activeStage));
+    }
+
+    private static void styleStepLabel(JLabel label, boolean active) {
+        label.setForeground(active ? UiTheme.PRIMARY : UiTheme.TEXT_SECONDARY);
+        label.setFont(label.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN, 12.5f));
+    }
+
+    private static DefaultCellEditor textCellEditor() {
+        var editor = new DefaultCellEditor(UiTheme.styleCompactTextField(new JTextField()));
+        editor.setClickCountToStart(1);
+        return editor;
+    }
+
+    private static final class DatePickerCellEditor extends AbstractCellEditor implements TableCellEditor {
+        private final JTable owner;
+        private final DatePickerField picker = new DatePickerField(LocalDate.of(1990, 1, 1), true);
+
+        DatePickerCellEditor(JTable owner) {
+            this.owner = owner;
+            picker.setYearRange(1920, LocalDate.now().getYear());
+            picker.addActionListener(event -> {
+                if (owner.isEditing() && owner.getCellEditor() == this) {
+                    stopCellEditing();
+                }
+            });
+            picker.addDatePickedListener(() -> SwingUtilities.invokeLater(() -> {
+                if (owner.isEditing() && owner.getCellEditor() == DatePickerCellEditor.this) {
+                    stopCellEditing();
+                }
+            }));
+            picker.popup().addPopupMenuListener(new PopupMenuListener() {
+                @Override
+                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.FALSE);
+                }
+
+                @Override
+                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+                }
+
+                @Override
+                public void popupMenuCanceled(PopupMenuEvent e) {
+                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+                }
+            });
+        }
+
+        @Override
+        public Object getCellEditorValue() {
+            return picker.getText();
+        }
+
+        @Override
+        public Component getTableCellEditorComponent(JTable table, Object value,
+                boolean isSelected, int row, int column) {
+            picker.setText(value == null ? "" : value.toString());
+            return picker;
+        }
+
+        @Override
+        public boolean stopCellEditing() {
+            picker.popup().setVisible(false);
+            owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+            return super.stopCellEditing();
+        }
+
+        @Override
+        public void cancelCellEditing() {
+            picker.popup().setVisible(false);
+            owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+            super.cancelCellEditing();
+        }
+    }
+
+    private static JPanel actions(Component... components) {
+        var panel = new JPanel();
+        panel.setOpaque(false);
+        for (Component component : components) {
+            panel.add(component);
+        }
+        return panel;
+    }
+
+    private static String optionLabel(Object value) {
+        if (value instanceof PassengerCategory passenger) {
+            return PASSENGER_LABELS.getOrDefault(passenger, "");
+        }
+        if (value instanceof SeatCategory seat) {
+            return UiTheme.seatCategoryLabel(seat);
+        }
+        if (value instanceof VehicleCategory vehicle) {
+            return UiTheme.vehicleCategoryLabel(vehicle);
+        }
+        return "";
+    }
+
+    private static void choices(JTable table, int column, Object[] options) {
+        var choices = new JComboBox<>(options);
+        choices.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value,
+                    int index, boolean selected, boolean focus) {
+                return super.getListCellRendererComponent(list,
+                        optionLabel(value), index, selected, focus);
+            }
+        });
+        var tableColumn = table.getColumnModel().getColumn(column);
+        tableColumn.setCellEditor(new DefaultCellEditor(choices));
+        tableColumn.setCellRenderer(new DefaultTableCellRenderer() {
+            @Override
+            protected void setValue(Object value) {
+                super.setValue(optionLabel(value));
+                setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+            }
+        });
+    }
+
+    private static boolean finishEditing(JTable table) {
+        return !table.isEditing() || table.getCellEditor().stopCellEditing();
+    }
+
+    private static String cellText(DefaultTableModel model, int row, int column) {
+        return Objects.toString(model.getValueAt(row, column), "").strip();
+    }
+
+    private static JTextArea summaryArea() {
+        var area = UiTheme.styleTextArea(new JTextArea());
+        area.setEditable(false);
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        return area;
+    }
+}

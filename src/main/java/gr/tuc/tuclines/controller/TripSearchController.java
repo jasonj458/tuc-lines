@@ -75,7 +75,7 @@ public final class TripSearchController {
                 }
                 activeSearch = null;
                 try {
-                    view.showResults(get());
+                    view.showResults(get(), departureDate);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     view.showSearchError();
