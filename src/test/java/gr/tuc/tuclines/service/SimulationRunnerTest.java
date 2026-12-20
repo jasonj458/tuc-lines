@@ -176,6 +176,26 @@ class SimulationRunnerTest {
     }
 
     @Test
+    void customerSalesAreDeclaredAtTheEndOfTheStep() throws Exception {
+        gr.tuc.tuclines.integration.fake.FakeSalesEventSender sender =
+                new gr.tuc.tuclines.integration.fake.FakeSalesEventSender();
+        runner.setSalesReporter(new SalesEventReporter(daos.getBookingDAO(), sender,
+                gr.tuc.tuclines.interfaces.SalesEvent.Channel.WEB));
+        runner.start("S1", null, START);
+        PendingBooking pending = lifecycle.createBooking(new BookingRequest("T1", "R1", START.toLocalDate(),
+                "nikos", List.of(ServiceFixtures.adult("Νίκος", SeatCategory.DECK)), List.of(), null));
+        lifecycle.confirmBooking(pending.bookingCode(), new gr.tuc.tuclines.interfaces.PaymentRequest(
+                pending.bookingCode(), pending.quote().totalAmount(),
+                gr.tuc.tuclines.model.users.PaymentMethodType.CARD));
+
+        List<String> events = runner.step();
+
+        assertTrue(events.contains("Δηλώθηκαν 1 γεγονότα πωλήσεων"));
+        assertEquals(List.of("SOLD"), sender.postedSalesEvents().stream()
+                .map(gr.tuc.tuclines.interfaces.SalesEvent::type).toList());
+    }
+
+    @Test
     void weatherServiceFailureDoesNotStopTheSimulationAndIsRetried() throws Exception {
         runner.start("S1", null, START);
         weatherFeed.failWith(new IntegrationException("mock server down", true));
