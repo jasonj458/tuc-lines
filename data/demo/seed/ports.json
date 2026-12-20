@@ -1,0 +1,7 @@
+{
+  "CHQ": {"portCode":"CHQ","name":"ΧΑΝΙΆ (ΣΟΎΔΑ)","location":"ΚΡΉΤΗ","portFee":"0.00"},
+  "PIR": {"portCode":"PIR","name":"ΠΕΙΡΑΙΆΣ","location":"ΠΕΙΡΑΙΆΣ","portFee":"0.00"},
+  "HER": {"portCode":"HER","name":"ΗΡΆΚΛΕΙΟ","location":"ΚΡΉΤΗ","portFee":"0.00"},
+  "JTR": {"portCode":"JTR","name":"ΣΑΝΤΟΡΊΝΗ","location":"ΣΑΝΤΟΡΊΝΗ","portFee":"0.00"},
+  "MLO": {"portCode":"MLO","name":"ΜΉΛΟΣ","location":"ΜΉΛΟΣ","portFee":"0.00"}
+}

@@ -1,0 +1,5 @@
+{
+  "AEGH": {"agencyCode":"AEGH","name":"Aegean Holidays Α.Ε.","taxId":"094512367","agencyServiceCode":"AEGH","commissionRate":"8.00","isActive":true,"currentDebt":"0.00","creditLimit":"10000.00"},
+  "MINT": {"agencyCode":"MINT","name":"Minoan Travel Α.Ε.","taxId":"099876512","agencyServiceCode":"MINT","commissionRate":"10.00","isActive":true,"currentDebt":"0.00","creditLimit":"20000.00"},
+  "KYDT": {"agencyCode":"KYDT","name":"Kydon Tours Ο.Ε.","taxId":"801234567","agencyServiceCode":"KYDT","commissionRate":"8.00","isActive":true,"currentDebt":"0.00","creditLimit":"2500.00"}
+}

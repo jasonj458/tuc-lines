@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -46,10 +47,12 @@ public class WeatherDisruptionService {
         this.config = Objects.requireNonNull(config, "config");
     }
 
-    /** Εφαρμόζει με τη σειρά τα δελτία ενός βήματος της προσομοίωσης. */
+    /** Εφαρμόζει τα δελτία ενός βήματος της προσομοίωσης, από το παλαιότερο στο νεότερο (οι αναθεωρήσεις μετά το αρχικό). */
     public Map<String, WeatherDecision.Action> applyBulletins(List<WeatherBulletin> bulletins) {
         Map<String, WeatherDecision.Action> decisions = new LinkedHashMap<>();
-        for (WeatherBulletin bulletin : bulletins) {
+        List<WeatherBulletin> inOrder = new ArrayList<>(bulletins);
+        inOrder.sort(Comparator.comparing(WeatherBulletin::getIssuedAt));
+        for (WeatherBulletin bulletin : inOrder) {
             decisions.putAll(applyBulletin(bulletin));
         }
         return decisions;
@@ -89,6 +92,13 @@ public class WeatherDisruptionService {
             supersededIds.add(bulletin.getSupersedes());
         }
         return decisions;
+    }
+
+    /** Νέα εκτέλεση προσομοίωσης: ξεχνά τα δελτία που εφαρμόστηκαν, ώστε να ξαναεφαρμοστούν. */
+    public synchronized void reset() {
+        applied.clear();
+        supersededIds.clear();
+        failedRefunds.clear();
     }
 
     /** Κρατήσεις ακυρωμένων δρομολογίων που δεν επιστράφηκαν· ξαναδοκιμάζονται με {@code refundCancelledTrip}. */

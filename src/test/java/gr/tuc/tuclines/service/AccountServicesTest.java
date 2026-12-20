@@ -1,0 +1,234 @@
+package gr.tuc.tuclines.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
+import gr.tuc.tuclines.interfaces.AccountException;
+import gr.tuc.tuclines.interfaces.AccountException.Reason;
+import gr.tuc.tuclines.interfaces.AccountService;
+import gr.tuc.tuclines.interfaces.AccountService.AccountInfo;
+import gr.tuc.tuclines.interfaces.AccountService.PaymentMethodView;
+import gr.tuc.tuclines.interfaces.AccountService.Profile;
+import gr.tuc.tuclines.interfaces.AccountService.ProfileUpdate;
+import gr.tuc.tuclines.interfaces.AccountService.RegistrationRequest;
+import gr.tuc.tuclines.interfaces.AccountService.Role;
+import gr.tuc.tuclines.interfaces.NotificationQueryService.NotificationView;
+import gr.tuc.tuclines.model.network.Port;
+import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.operations.Notification;
+import gr.tuc.tuclines.model.operations.NotificationStatus;
+import gr.tuc.tuclines.model.users.Admin;
+import gr.tuc.tuclines.model.users.Customer;
+import gr.tuc.tuclines.model.users.PaymentMethodType;
+import gr.tuc.tuclines.model.users.PortStaff;
+
+/** #41: εγγραφή, σύνδεση, προφίλ και ιστορικό ειδοποιήσεων. */
+class AccountServicesTest {
+
+    private InMemoryDAOFactory daos;
+    private String session;                 // το όνομα του συνδεδεμένου χρήστη, όπως θα το έδινε η συνεδρία
+    private AccountService accounts;
+    private NotificationQueryServiceImpl history;
+
+    @BeforeEach
+    void setUp() {
+        daos = new InMemoryDAOFactory();
+        session = null;
+        accounts = new AccountServiceImpl(daos.getUserDAO(), () -> session);
+        history = new NotificationQueryServiceImpl(() -> session, daos.getUserDAO());
+    }
+
+    private static RegistrationRequest registration(String username) {
+        return new RegistrationRequest(username, "secret1", "Μαρία Παπά", "maria@example.com", "6900000000",
+                ChannelType.EMAIL);
+    }
+
+    // ---------------- εγγραφή και σύνδεση ----------------
+
+    @Test
+    void registeredCustomerCanLogIn() throws Exception {
+        AccountInfo created = accounts.register(registration("maria"));
+        AccountInfo loggedIn = accounts.login("maria", "secret1");
+
+        assertEquals(new AccountInfo("maria", Role.CUSTOMER), created);
+        assertEquals(created, loggedIn);
+        Customer stored = (Customer) daos.getUserDAO().findById("maria").orElseThrow();
+        assertEquals(ChannelType.EMAIL, stored.getNotificationChannel());
+    }
+
+    @Test
+    void duplicateUsernameIsRejected() throws Exception {
+        accounts.register(registration("maria"));
+
+        AccountException failure = assertThrows(AccountException.class, () -> accounts.register(registration("maria")));
+
+        assertEquals(Reason.USERNAME_TAKEN, failure.reason());
+    }
+
+    @Test
+    void invalidRegistrationsAreRejected() {
+        List<RegistrationRequest> bad = List.of(
+                new RegistrationRequest("", "secret1", "Μαρία", "m@x.gr", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "123", "Μαρία", "m@x.gr", "69", ChannelType.SMS),       // κοντός κωδικός
+                new RegistrationRequest("m", "secret1", " ", "m@x.gr", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "χωρίς-παπάκι", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "@", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "a@b", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "a b@c.gr", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "m@x.gr", null, ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "m@x.gr", "69", null));
+        for (RegistrationRequest request : bad) {
+            assertEquals(Reason.INVALID_DETAILS,
+                    assertThrows(AccountException.class, () -> accounts.register(request)).reason());
+        }
+        assertTrue(daos.getUserDAO().findAll().isEmpty());
+    }
+
+    @Test
+    void wrongPasswordOrUnknownUserGiveTheSameFailure() throws Exception {
+        accounts.register(registration("maria"));
+
+        assertEquals(Reason.BAD_CREDENTIALS,
+                assertThrows(AccountException.class, () -> accounts.login("maria", "wrong")).reason());
+        assertEquals(Reason.BAD_CREDENTIALS,
+                assertThrows(AccountException.class, () -> accounts.login("nobody", "secret1")).reason());
+        assertEquals(Reason.BAD_CREDENTIALS,
+                assertThrows(AccountException.class, () -> accounts.login(null, null)).reason());
+    }
+
+    @Test
+    void loginReturnsTheRoleOfStaffAndAdmins() throws Exception {
+        daos.getUserDAO().save("admin", new Admin("admin", "adminpw", "A1"));
+        daos.getUserDAO().save("staff", new PortStaff("staff", "staffpw", "S1",
+                new Port("CHQ", "Σούδα", "Χανιά", java.math.BigDecimal.ONE)));
+
+        assertEquals(Role.ADMIN, accounts.login("admin", "adminpw").role());
+        assertEquals(Role.PORT_STAFF, accounts.login("staff", "staffpw").role());
+    }
+
+    // ---------------- προφίλ ----------------
+
+    @Test
+    void profileRequiresACustomerSession() throws Exception {
+        assertEquals(Reason.NOT_LOGGED_IN, assertThrows(AccountException.class, () -> accounts.profile()).reason());
+
+        daos.getUserDAO().save("admin", new Admin("admin", "adminpw", "A1"));
+        session = "admin";
+        assertEquals(Reason.NOT_LOGGED_IN, assertThrows(AccountException.class, () -> accounts.profile()).reason());
+    }
+
+    @Test
+    void customerUpdatesOnlyHisOwnProfile() throws Exception {
+        accounts.register(registration("maria"));
+        accounts.register(registration("nikos"));
+        session = "maria";
+
+        Profile updated = accounts.updateProfile(new ProfileUpdate("Μαρία Νέα", "new@example.com", "6911111111",
+                "ΑΦΜ 123", ChannelType.SMS));
+
+        assertEquals("Μαρία Νέα", updated.fullName());
+        assertEquals(ChannelType.SMS, accounts.profile().notificationChannel());
+        session = "nikos";
+        assertEquals("Μαρία Παπά", accounts.profile().fullName());          // ο άλλος λογαριασμός δεν άλλαξε
+        assertThrows(AccountException.class, () -> accounts.updateProfile(
+                new ProfileUpdate("Νίκος", "bad", "69", null, ChannelType.EMAIL)));
+        assertEquals("Μαρία Παπά", accounts.profile().fullName());
+    }
+
+    @Test
+    void paymentMethodsKeepExactlyOneDefault() throws Exception {
+        accounts.register(registration("maria"));
+        session = "maria";
+
+        Profile first = accounts.savePaymentMethod(PaymentMethodType.CARD, "**** 1111", false);
+        assertTrue(first.paymentMethods().get(0).isDefault());          // η πρώτη γίνεται προεπιλογή
+
+        Profile second = accounts.savePaymentMethod(PaymentMethodType.IRIS, "maria@iris", true);
+        assertEquals(2, second.paymentMethods().size());
+        assertEquals(1, second.paymentMethods().stream().filter(PaymentMethodView::isDefault).count());
+        assertEquals(PaymentMethodType.IRIS, second.paymentMethods().stream()
+                .filter(PaymentMethodView::isDefault).findFirst().orElseThrow().type());
+
+        Profile changed = accounts.savePaymentMethod(PaymentMethodType.CARD, "**** 2222", false);
+        assertEquals(2, changed.paymentMethods().size());                  // αλλαγή στοιχείων, όχι δεύτερη κάρτα
+
+        Profile removed = accounts.removePaymentMethod(PaymentMethodType.IRIS);   // έφυγε η προεπιλεγμένη
+        assertEquals(1, removed.paymentMethods().size());
+        assertTrue(removed.paymentMethods().get(0).isDefault());
+        assertEquals(Reason.INVALID_DETAILS, assertThrows(AccountException.class,
+                () -> accounts.savePaymentMethod(PaymentMethodType.CARD, " ", false)).reason());
+    }
+
+    // ---------------- ιστορικό ειδοποιήσεων ----------------
+
+    private void notify(String username, String id, LocalDateTime sentAt) {
+        Customer customer = (Customer) daos.getUserDAO().findById(username).orElseThrow();
+        Notification notification = new Notification(id, ChannelType.IN_APP, "μήνυμα " + id,
+                sentAt == null ? NotificationStatus.PENDING : NotificationStatus.SENT);
+        notification.setSentAt(sentAt);
+        notification.setCustomer(customer);
+        daos.getNotificationDAO().save(id, notification);
+    }
+
+    @Test
+    void historyHasOnlyMyNotificationsNewestFirst() throws Exception {
+        accounts.register(registration("maria"));
+        accounts.register(registration("nikos"));
+        notify("maria", "N1", LocalDateTime.of(2027, 7, 5, 9, 0));
+        notify("maria", "N2", LocalDateTime.of(2027, 7, 5, 11, 0));
+        notify("nikos", "N3", LocalDateTime.of(2027, 7, 5, 10, 0));
+        notify("maria", "N4", null);                                        // σε αναμονή
+
+        session = "maria";
+        List<String> ids = history.myNotifications().stream().map(NotificationView::id).toList();
+
+        assertEquals(List.of("N4", "N2", "N1"), ids);
+        session = "nikos";
+        assertEquals(List.of("N3"), history.myNotifications().stream().map(NotificationView::id).toList());
+    }
+
+    @Test
+    void blankUsernamesGetAccountErrorsInsteadOfCrashing() {
+        assertEquals(Reason.BAD_CREDENTIALS,
+                assertThrows(AccountException.class, () -> accounts.login("  ", "secret1")).reason());
+        session = " ";
+        assertEquals(Reason.NOT_LOGGED_IN, assertThrows(AccountException.class, () -> accounts.profile()).reason());
+        assertTrue(history.myNotifications().isEmpty());
+    }
+
+    @Test
+    void historyViewsHideTheTripAndOtherPassengers() throws Exception {
+        accounts.register(registration("maria"));
+        notify("maria", "N1", LocalDateTime.of(2027, 7, 5, 9, 0));
+        Customer maria = (Customer) daos.getUserDAO().findById("maria").orElseThrow();
+        maria.getNotifications().get(0).setTrip(ServiceFixtures.daos().getTripDAO().findById("T1").orElseThrow());
+        session = "maria";
+
+        NotificationView view = history.myNotifications().get(0);
+
+        assertEquals("T1", view.tripCode());
+        assertEquals("μήνυμα N1", view.message());
+    }
+
+    @Test
+    void historyIsEmptyWithoutACustomerSession() throws Exception {
+        accounts.register(registration("maria"));
+        notify("maria", "N1", LocalDateTime.of(2027, 7, 5, 9, 0));
+        daos.getUserDAO().save("admin", new Admin("admin", "adminpw", "A1"));
+
+        assertTrue(history.myNotifications().isEmpty());                    // δεν υπάρχει συνεδρία
+        session = "admin";
+        assertTrue(history.myNotifications().isEmpty());                    // ο διαχειριστής δεν έχει ιστορικό
+        session = "ghost";
+        assertFalse(history.myNotifications().iterator().hasNext());
+    }
+}
