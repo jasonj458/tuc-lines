@@ -372,6 +372,86 @@ class AgencyRequestServiceTest {
         assertEquals(Status.ACCEPTED, results.get(1).status());              // με την εξόφληση χωρά
     }
 
+    // ---------------- διορθώσεις μετά το review ----------------
+
+    @Test
+    void theSameTicketTwiceInOneCancelIsRejectedAndCreditedOnlyOnce() {
+        run(reserve("AEGH-0001"));
+        run(issue("AEGH-0001"));
+
+        assertEquals(Status.REJECTED, run(cancel("AEGH-0001", List.of(1, 1), null)).status());
+        assertEquals(new BigDecimal("247.20"), agency.getWallet().getCurrentDebt());     // καμία πίστωση
+    }
+
+    @Test
+    void requestsWithoutTimeOrTypeDoNotStopTheBatch() {
+        AgencyRequest noTime = new AgencyRequest("NT", AgencyRequestType.BOOK, null, null, AgencyRequestStatus.RECEIVED);
+        agency.addRequest(noTime);
+        noTime.setDetails(reserve("AEGH-0009").getDetails());
+        AgencyRequest noType = request((AgencyRequestType) null, reserve("AEGH-0008").getDetails());
+        AgencyRequest normal = reserve("AEGH-0001");
+
+        for (var policy : List.of(new ArrivalOrderPolicy(), new SettlementsFirstPolicy())) {
+            service.reset();
+            service.setPriorityPolicy(policy);
+            List<AgencyRequestResult> results = service.process(List.of(noTime, noType, normal));
+            assertEquals(3, results.size());
+        }
+    }
+
+    @Test
+    void settlementsFirstKeepsReserveBeforeIssueOfTheSameBooking() {
+        service.setPriorityPolicy(new SettlementsFirstPolicy());
+        AgencyRequest reserve = reserve("AEGH-0001");
+        AgencyRequest issue = issue("AEGH-0001");
+        issue.setReceivedAt(reserve.getReceivedAt().plusMinutes(5));
+
+        List<AgencyRequestResult> results = service.process(List.of(issue, reserve));
+
+        assertEquals(List.of(Status.ACCEPTED, Status.ACCEPTED), results.stream().map(AgencyRequestResult::status).toList());
+    }
+
+    @Test
+    void aSeatlessInfantCannotBeLeftAlone() {
+        AgencyRequest withInfant = request(AgencyRequestType.BOOK, new AgencyRequestDetails("AEGH-0001", "T1",
+                List.of(new Accommodation(SeatCategory.DECK, 1, 1)), null, 1, null, null, null, null, null, null, null));
+        run(withInfant);
+        Passenger infant = new Passenger(2, "Βρέφος", LocalDate.of(2026, 6, 1), "B2", PassengerCategory.INFANT,
+                null, null, null);
+        run(request(AgencyRequestType.ISSUE, new AgencyRequestDetails("AEGH-0001", null, null, null, 0,
+                List.of(passenger(1, 0, null), infant), null, null, null, null, null, null)));
+
+        assertEquals(Status.REJECTED, run(cancel("AEGH-0001", List.of(1), null)).status());
+        assertEquals(Status.ACCEPTED, run(cancel("AEGH-0001", List.of(1, 2), null)).status());
+    }
+
+    @Test
+    void duplicateVehicleIndexAndImpossibleCabinsAreRejected() {
+        run(reserve("AEGH-0001"));
+        AgencyRequest twoCars = request(AgencyRequestType.ISSUE, new AgencyRequestDetails("AEGH-0001", null, null,
+                null, 0, List.of(passenger(1, 0, null), passenger(2, 0, null)),
+                List.of(new Vehicle(1, VehicleCategory.CAR, "A-1", 1), new Vehicle(1, VehicleCategory.CAR, "A-2", 2)),
+                null, null, null, null, null));
+        assertEquals(Status.REJECTED, run(twoCars).status());
+
+        AgencyRequest crowded = request(AgencyRequestType.BOOK, new AgencyRequestDetails("AEGH-0002", "T1",
+                List.of(new Accommodation(SeatCategory.CABIN_2_BED, 1, 3)), null, 0, null, null, null, null, null,
+                null, null));
+        assertEquals(Status.REJECTED, run(crowded).status());
+    }
+
+    @Test
+    void anExpiredReservationCannotBeCancelledOrIssued() {
+        run(reserve("AEGH-0001"));
+        SystemClock.getInstance().setTime(ServiceFixtures.NOW.plusHours(25));
+
+        AgencyRequestResult cancelled = run(cancel("AEGH-0001", null, null));
+
+        assertEquals(Status.REJECTED, cancelled.status());
+        assertEquals("Η δέσμευση έληξε", cancelled.reason());
+        assertEquals(Status.REJECTED, run(issue("AEGH-0001")).status());          // δεν υπάρχει πια
+    }
+
     private AgencyRequest deck(String ref, LocalDateTime receivedAt) {
         AgencyRequest request = new AgencyRequest("D-" + ref, AgencyRequestType.BOOK, null, receivedAt,
                 AgencyRequestStatus.RECEIVED);

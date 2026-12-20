@@ -105,7 +105,8 @@ public final class StubInventoryService implements InventoryService {
     public synchronized Hold hold(String tripCode, InventoryRequest request, Duration duration,
             LocalDateTime latestExpiry) throws BookingException {
         requireText(tripCode, "tripCode");
-        if (request == null || duration == null || latestExpiry == null) {
+        if (request == null || duration == null || duration.isNegative() || duration.isZero()
+                || latestExpiry == null) {
             throw new BookingException("Λείπει η δέσμευση ή το χρονικό όριο.",
                     BookingException.Reason.INVALID_REQUEST);
         }
