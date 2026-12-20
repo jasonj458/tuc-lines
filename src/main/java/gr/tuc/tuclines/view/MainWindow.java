@@ -9,6 +9,7 @@ import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -41,7 +42,7 @@ public final class MainWindow extends JFrame {
                 null, () -> { }, () -> { },
                 null, () -> { }, () -> { },
                 null, () -> { }, () -> { },
-                () -> { });
+                () -> { }, () -> true);
     }
 
     public MainWindow(TripSearchPanel search, Runnable openSearch, Runnable closeSearch,
@@ -51,13 +52,28 @@ public final class MainWindow extends JFrame {
             ProfilePanel profile, Runnable openProfile, Runnable closeProfile,
             NotificationsPanel notifications, Runnable openNotifications, Runnable closeNotifications,
             Runnable onLogout) {
+        this(search, openSearch, closeSearch, booking, openBooking,
+                myBookings, openMyBookings, closeMyBookings,
+                auth, openAuth, closeAuth,
+                profile, openProfile, closeProfile,
+                notifications, openNotifications, closeNotifications,
+                onLogout, null);
+    }
+
+    public MainWindow(TripSearchPanel search, Runnable openSearch, Runnable closeSearch,
+            BookingPanel booking, Consumer<TripSearchPanel.Selection> openBooking,
+            MyBookingsPanel myBookings, Runnable openMyBookings, Runnable closeMyBookings,
+            AuthPanel auth, Runnable openAuth, Runnable closeAuth,
+            ProfilePanel profile, Runnable openProfile, Runnable closeProfile,
+            NotificationsPanel notifications, Runnable openNotifications, Runnable closeNotifications,
+            Runnable onLogout, BooleanSupplier bookingAuthorizer) {
         super("TUC Lines");
         this.shell = new Shell(search, openSearch, closeSearch, booking, openBooking,
                 myBookings, openMyBookings, closeMyBookings,
                 auth, openAuth, closeAuth,
                 profile, openProfile, closeProfile,
                 notifications, openNotifications, closeNotifications,
-                onLogout);
+                onLogout, bookingAuthorizer);
         setName("mainWindow");
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
 
@@ -86,6 +102,10 @@ public final class MainWindow extends JFrame {
         shell.onLeaveProfile(guard);
     }
 
+    public void onLeaveAuth(Consumer<Runnable> guard) {
+        shell.onLeaveAuth(guard);
+    }
+
     public void setSession(AccountInfo session) {
         shell.setSession(session);
     }
@@ -104,6 +124,10 @@ public final class MainWindow extends JFrame {
 
     public void showAuth() {
         shell.showAuth();
+    }
+
+    public void showAuth(String promptMessage) {
+        shell.showAuth(promptMessage);
     }
 
     public void showProfile() {
@@ -152,6 +176,7 @@ public final class MainWindow extends JFrame {
         private Consumer<Runnable> leaveBookingGuard = Runnable::run;
         private Consumer<Runnable> leaveMyBookingsGuard = Runnable::run;
         private Consumer<Runnable> leaveProfileGuard = Runnable::run;
+        private Consumer<Runnable> leaveAuthGuard = Runnable::run;
 
         Shell(TripSearchPanel search, Runnable openSearch, Runnable closeSearch,
                 BookingPanel booking, Consumer<TripSearchPanel.Selection> openBooking,
@@ -161,7 +186,7 @@ public final class MainWindow extends JFrame {
                     null, () -> { }, () -> { },
                     null, () -> { }, () -> { },
                     null, () -> { }, () -> { },
-                    () -> { });
+                    () -> { }, () -> true);
         }
 
         Shell(TripSearchPanel search, Runnable openSearch, Runnable closeSearch,
@@ -171,6 +196,21 @@ public final class MainWindow extends JFrame {
                 ProfilePanel profile, Runnable openProfile, Runnable closeProfile,
                 NotificationsPanel notifications, Runnable openNotifications, Runnable closeNotifications,
                 Runnable onLogout) {
+            this(search, openSearch, closeSearch, booking, openBooking,
+                    myBookings, openMyBookings, closeMyBookings,
+                    auth, openAuth, closeAuth,
+                    profile, openProfile, closeProfile,
+                    notifications, openNotifications, closeNotifications,
+                    onLogout, null);
+        }
+
+        Shell(TripSearchPanel search, Runnable openSearch, Runnable closeSearch,
+                BookingPanel booking, Consumer<TripSearchPanel.Selection> openBooking,
+                MyBookingsPanel myBookings, Runnable openMyBookings, Runnable closeMyBookings,
+                AuthPanel auth, Runnable openAuth, Runnable closeAuth,
+                ProfilePanel profile, Runnable openProfile, Runnable closeProfile,
+                NotificationsPanel notifications, Runnable openNotifications, Runnable closeNotifications,
+                Runnable onLogout, BooleanSupplier bookingAuthorizer) {
             super(new BorderLayout());
             this.openSearch = openSearch;
             this.closeSearch = closeSearch;
@@ -220,11 +260,9 @@ public final class MainWindow extends JFrame {
             searchScreen.add(search, BorderLayout.CENTER);
 
             search.onBooking(selection -> {
-                if (authEnabled && (currentSession == null || currentSession.role() != Role.CUSTOMER)) {
+                if (authEnabled && bookingAuthorizer != null && !bookingAuthorizer.getAsBoolean()) {
                     closeSearch.run();
-                    setActiveScreen(AUTH);
-                    this.openAuth.run();
-                    this.authPanel.showInfo("Συνδεθείτε ως πελάτης για να ολοκληρώσετε κράτηση.");
+                    showAuth("Συνδεθείτε ως πελάτης για να ολοκληρώσετε κράτηση.");
                     return;
                 }
                 openBooking.accept(selection);
@@ -515,6 +553,10 @@ public final class MainWindow extends JFrame {
             this.leaveProfileGuard = guard == null ? Runnable::run : guard;
         }
 
+        void onLeaveAuth(Consumer<Runnable> guard) {
+            this.leaveAuthGuard = guard == null ? Runnable::run : guard;
+        }
+
         private void navigateTo(Runnable transition) {
             if (BOOKING.equals(activeScreen)) {
                 leaveBookingGuard.accept(transition);
@@ -526,6 +568,10 @@ public final class MainWindow extends JFrame {
             }
             if (PROFILE.equals(activeScreen)) {
                 leaveProfileGuard.accept(transition);
+                return;
+            }
+            if (AUTH.equals(activeScreen)) {
+                leaveAuthGuard.accept(transition);
                 return;
             }
             transition.run();
@@ -560,12 +606,21 @@ public final class MainWindow extends JFrame {
         }
 
         void showAuth() {
-            if (!authEnabled || AUTH.equals(activeScreen)) {
+            showAuth(null);
+        }
+
+        void showAuth(String promptMessage) {
+            if (!authEnabled) {
                 return;
             }
-            leaveCurrentNonBookingScreen();
-            setActiveScreen(AUTH);
-            openAuth.run();
+            if (!AUTH.equals(activeScreen)) {
+                leaveCurrentNonBookingScreen();
+                setActiveScreen(AUTH);
+                openAuth.run();
+            }
+            if (promptMessage != null && !promptMessage.isBlank()) {
+                authPanel.showInfo(promptMessage);
+            }
         }
 
         void showProfile() {

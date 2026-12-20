@@ -25,6 +25,7 @@ public final class NotificationsController {
 
     public void open() {
         closed = false;
+        view.clear();
         refresh();
     }
 
@@ -73,5 +74,6 @@ public final class NotificationsController {
             activeWorker = null;
         }
         view.setBusy(false);
+        view.clear();
     }
 }

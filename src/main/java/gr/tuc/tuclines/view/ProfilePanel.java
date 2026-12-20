@@ -274,6 +274,9 @@ public final class ProfilePanel extends JPanel {
     }
 
     private void syncMethodSelection() {
+        if (busy) {
+            return;
+        }
         PaymentMethodView selected = selectedMethod();
         if (selected != null) {
             methodTypeCombo.setSelectedItem(selected.type());
@@ -337,6 +340,22 @@ public final class ProfilePanel extends JPanel {
         syncMethodSelection();
     }
 
+    public void clear() {
+        profileUsername.setText(" ");
+        fullNameField.setText("");
+        emailField.setText("");
+        phoneField.setText("");
+        billingField.setText("");
+        channelCombo.setSelectedItem(ChannelType.EMAIL);
+        displayedMethods = List.of();
+        methodsModel.setRowCount(0);
+        methodDetailsField.setText("");
+        methodDefaultCheck.setSelected(false);
+        removeMethodButton.setEnabled(false);
+        profileStatus.setForeground(UiTheme.TEXT_SECONDARY);
+        profileStatus.setText(" ");
+    }
+
     public void showSuccess(String message) {
         profileStatus.setForeground(UiTheme.SUCCESS);
         profileStatus.setText(message == null || message.isBlank() ? " " : message);
@@ -361,6 +380,7 @@ public final class ProfilePanel extends JPanel {
         methodDetailsField.setEnabled(!busy);
         methodDefaultCheck.setEnabled(!busy);
         saveMethodButton.setEnabled(!busy);
+        methodsTable.setEnabled(!busy);
         removeMethodButton.setEnabled(!busy && selectedMethod() != null);
     }
 }

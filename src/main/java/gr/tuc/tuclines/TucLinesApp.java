@@ -8,6 +8,7 @@ import gr.tuc.tuclines.controller.MyBookingsController;
 import gr.tuc.tuclines.controller.NotificationsController;
 import gr.tuc.tuclines.controller.ProfileController;
 import gr.tuc.tuclines.controller.TripSearchController;
+import gr.tuc.tuclines.interfaces.AccountService.Role;
 import gr.tuc.tuclines.model.network.TripStatusEvents;
 import gr.tuc.tuclines.view.AuthPanel;
 import gr.tuc.tuclines.view.BookingPanel;
@@ -36,8 +37,8 @@ public final class TucLinesApp {
             searchPanel.onSearch(search::search);
 
             var bookingPanel = new BookingPanel();
-            var booking = new BookingController(bookingPanel, demo.bookingService, demo::abandonPendingBooking,
-                    demo.routeCodeLookup, demo::getCurrentUser);
+            var booking = BookingController.withCustomerSupplier(bookingPanel, demo.bookingService,
+                    demo::abandonPendingBooking, demo.routeCodeLookup, demo::getCurrentUser);
             bookingPanel.onReserve(booking::reserve);
             bookingPanel.onPay(booking::confirm);
 
@@ -63,8 +64,10 @@ public final class TucLinesApp {
             notificationsPanel.onRefresh(notifications::refresh);
 
             MainWindow[] holder = new MainWindow[1];
+            Role[] currentRole = { null };
             var auth = new AuthController(authPanel, demo.accountService, account -> {
                 demo.setCurrentUser(account.username());
+                currentRole[0] = account.role();
                 holder[0].setSession(account);
                 holder[0].showHome();
             });
@@ -80,9 +83,14 @@ public final class TucLinesApp {
                     notificationsPanel, notifications::open, notifications::close,
                     () -> {
                         demo.setCurrentUser(null);
+                        currentRole[0] = null;
+                        profilePanel.clear();
+                        notificationsPanel.clear();
+                        myBookingsPanel.clear();
                         holder[0].setSession(null);
                         holder[0].showHome();
-                    });
+                    },
+                    () -> currentRole[0] == Role.CUSTOMER);
             holder[0] = window;
             window.setSession(null);
 
@@ -92,16 +100,9 @@ public final class TucLinesApp {
             }));
             bookingPanel.onOpenMyBookings(window::showMyBookings);
             window.onLeaveBooking(next -> booking.back(ignored -> next.run()));
-            window.onLeaveMyBookings(next -> {
-                if (!myBookings.isMutating()) {
-                    next.run();
-                }
-            });
-            window.onLeaveProfile(next -> {
-                if (!profile.isMutating()) {
-                    next.run();
-                }
-            });
+            window.onLeaveMyBookings(myBookings::requestLeave);
+            window.onLeaveProfile(profile::requestLeave);
+            window.onLeaveAuth(auth::requestLeave);
             window.setVisible(true);
         });
     }

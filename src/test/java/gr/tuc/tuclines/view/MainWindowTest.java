@@ -96,6 +96,12 @@ class MainWindowTest {
             assertFalse(edt(() -> named(shell, "navLogout").isVisible()));
 
             edt(() -> {
+                ((JButton) named(shell, "navAuth")).doClick(0);
+                return null;
+            });
+            assertEquals(1, authOpened.get());
+
+            edt(() -> {
                 shell.setSession(new AccountInfo("maria", Role.CUSTOMER));
                 return null;
             });
@@ -110,6 +116,7 @@ class MainWindowTest {
                 ((JButton) named(shell, "navProfile")).doClick(0);
                 return null;
             });
+            assertEquals(1, authClosed.get());
             assertEquals(1, profileOpened.get());
 
             edt(() -> {
@@ -130,11 +137,30 @@ class MainWindowTest {
                 shell.setSession(new AccountInfo("staff1", Role.PORT_STAFF));
                 return null;
             });
+            assertFalse(edt(() -> named(shell, "navAuth").isVisible()));
             assertFalse(edt(() -> named(shell, "navMyBookings").isVisible()));
             assertFalse(edt(() -> named(shell, "navProfile").isVisible()));
             assertFalse(edt(() -> named(shell, "navNotifications").isVisible()));
             assertTrue(edt(() -> named(shell, "navLogout").isVisible()));
             assertTrue(edt(() -> ((JLabel) named(shell, "sessionBadge")).getText().contains("Προσωπικό Λιμένα")));
+
+            edt(() -> {
+                shell.setSession(new AccountInfo("admin1", Role.ADMIN));
+                return null;
+            });
+            assertFalse(edt(() -> named(shell, "navAuth").isVisible()));
+            assertFalse(edt(() -> named(shell, "navMyBookings").isVisible()));
+            assertFalse(edt(() -> named(shell, "navProfile").isVisible()));
+            assertFalse(edt(() -> named(shell, "navNotifications").isVisible()));
+            assertTrue(edt(() -> named(shell, "navLogout").isVisible()));
+            assertTrue(edt(() -> ((JLabel) named(shell, "sessionBadge")).getText().contains("Διαχειριστής")));
+
+            edt(() -> {
+                shell.setSession(null);
+                return null;
+            });
+            assertTrue(edt(() -> named(shell, "navAuth").isVisible()));
+            assertFalse(edt(() -> named(shell, "navLogout").isVisible()));
         } finally {
             edt(() -> {
                 shell.onWindowClosed();

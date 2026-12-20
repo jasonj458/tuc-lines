@@ -21,6 +21,8 @@ public final class ProfileController {
     private SwingWorker<?, ?> activeWorker;
     private boolean mutating;
     private boolean closed;
+    private boolean refreshPending;
+    private Runnable pendingLeave;
 
     public ProfileController(ProfilePanel view, AccountService accounts) {
         this.view = Objects.requireNonNull(view, "view");
@@ -29,6 +31,14 @@ public final class ProfileController {
 
     public void open() {
         closed = false;
+        pendingLeave = null;
+        view.clear();
+        if (activeWorker != null) {
+            refreshPending = true;
+            view.setBusy(true);
+            view.showLoading("Φόρτωση προφίλ…");
+            return;
+        }
         refresh();
     }
 
@@ -36,20 +46,36 @@ public final class ProfileController {
         if (activeWorker != null) {
             return;
         }
+        refreshPending = false;
         runTask(false, "Φόρτωση προφίλ…", accounts::profile, null, "Αποτυχία φόρτωσης προφίλ.");
     }
 
     public void close() {
         closed = true;
+        refreshPending = false;
+        pendingLeave = null;
         if (activeWorker != null && !mutating) {
             activeWorker.cancel(true);
             activeWorker = null;
             view.setBusy(false);
         }
+        view.clear();
     }
 
     public boolean isMutating() {
         return mutating && activeWorker != null;
+    }
+
+    public void requestLeave(Runnable next) {
+        if (next == null) {
+            return;
+        }
+        if (isMutating()) {
+            pendingLeave = next;
+            view.showLoading("Ολοκλήρωση ενέργειας…");
+            return;
+        }
+        next.run();
     }
 
     public void updateProfile(ProfileUpdate update) {
@@ -101,13 +127,22 @@ public final class ProfileController {
                 if (activeWorker == this) {
                     activeWorker = null;
                     mutating = false;
+                    view.setBusy(false);
                 }
                 if (closed || isCancelled()) {
+                    if (refreshPending && !closed && activeWorker == null) {
+                        refreshPending = false;
+                        refresh();
+                    }
                     return;
                 }
-                view.setBusy(false);
                 try {
                     Profile profile = get();
+                    if (refreshPending) {
+                        refreshPending = false;
+                        refresh();
+                        return;
+                    }
                     view.showProfile(profile);
                     if (successMessage != null) {
                         view.showSuccess(successMessage);
@@ -115,6 +150,7 @@ public final class ProfileController {
                         view.showLoading(" ");
                     }
                 } catch (ExecutionException failure) {
+                    refreshPending = false;
                     Throwable cause = failure.getCause();
                     if (cause instanceof AccountException ae) {
                         view.showError(ae.getMessage());
@@ -122,7 +158,13 @@ public final class ProfileController {
                         view.showError(fallbackError);
                     }
                 } catch (InterruptedException interrupted) {
+                    refreshPending = false;
                     Thread.currentThread().interrupt();
+                }
+                if (pendingLeave != null) {
+                    Runnable next = pendingLeave;
+                    pendingLeave = null;
+                    next.run();
                 }
             }
         };

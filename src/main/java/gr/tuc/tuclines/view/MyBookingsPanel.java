@@ -827,6 +827,26 @@ public final class MyBookingsPanel extends JPanel {
         finishCancelButton.setEnabled(enabled);
     }
 
+    public void clear() {
+        currentTickets = List.of();
+        currentBookingStatus = null;
+        hasCategoryQuote = false;
+        bookingsModel.setRowCount(0);
+        ticketsModel.setRowCount(0);
+        cancelTicketsModel.setRowCount(0);
+        detailSummaryLabel.setText(" ");
+        categoryTicketLabel.setText(" ");
+        categoryQuoteLabel.setText(" ");
+        currentNameLabel.setText(" ");
+        newNameField.setText("");
+        cancelBookingHeaderLabel.setText(" ");
+        cancelResultLabel.setText(" ");
+        statusLabel.setForeground(UiTheme.TEXT_SECONDARY);
+        statusLabel.setText(" ");
+        stageLayout.show(stages, STAGE_LIST);
+        updateButtonStates();
+    }
+
     private static DefaultTableModel nonEditableModel(String... columns) {
         return new DefaultTableModel(columns, 0) {
             @Override

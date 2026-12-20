@@ -13,7 +13,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -29,8 +31,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
+import gr.tuc.tuclines.interfaces.AccountException;
+import gr.tuc.tuclines.interfaces.AccountService;
 import gr.tuc.tuclines.interfaces.AccountService.AccountInfo;
 import gr.tuc.tuclines.interfaces.AccountService.Role;
+import gr.tuc.tuclines.interfaces.BookingRequest;
+import gr.tuc.tuclines.interfaces.BookingService;
 import gr.tuc.tuclines.interfaces.NotificationQueryService;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.operations.ChannelType;
@@ -43,13 +49,14 @@ import gr.tuc.tuclines.model.users.PortStaff;
 import gr.tuc.tuclines.service.AccountServiceImpl;
 import gr.tuc.tuclines.service.NotificationQueryServiceImpl;
 import gr.tuc.tuclines.view.AuthPanel;
+import gr.tuc.tuclines.view.BookingPanel;
 import gr.tuc.tuclines.view.NotificationsPanel;
 import gr.tuc.tuclines.view.ProfilePanel;
 
 class AccountUiControllersTest {
 
     private InMemoryDAOFactory daos;
-    private String session;
+    private volatile String session;
     private AccountServiceImpl accounts;
     private NotificationQueryServiceImpl notificationService;
 
@@ -153,6 +160,17 @@ class AccountUiControllersTest {
         waitUntil(() -> authenticated.get() != null);
         assertEquals(new AccountInfo("nikos", Role.CUSTOMER), authenticated.get());
         assertTrue(daos.getUserDAO().findById("nikos").isPresent());
+
+        authenticated.set(null);
+        edt(() -> {
+            ((JTextField) named(authPanel, "regUsername")).setText("maria");
+            ((JPasswordField) named(authPanel, "regPassword")).setText("secret1");
+            ((JPasswordField) named(authPanel, "regConfirmPassword")).setText("secret1");
+            ((JButton) named(authPanel, "registerSubmit")).doClick(0);
+            return null;
+        });
+        waitUntil(() -> edt(() -> ((JLabel) named(authPanel, "authStatus")).getText().contains("χρησιμοποιείται")));
+        assertNull(authenticated.get());
     }
 
     @Test
@@ -180,6 +198,7 @@ class AccountUiControllersTest {
         });
         waitUntil(() -> edt(() -> ((JLabel) named(profilePanel, "profileStatus")).getText().contains("ενημερώθηκε")));
         assertEquals("Μαρία Ενημερωμένη", accounts.profile().fullName());
+        assertEquals("new@example.com", accounts.profile().email());
         assertEquals(ChannelType.IN_APP, accounts.profile().notificationChannel());
 
         edt(() -> {
@@ -199,6 +218,73 @@ class AccountUiControllersTest {
         });
         waitUntil(() -> edt(() -> ((JTable) named(profilePanel, "paymentMethodsTable")).getRowCount() == 0));
         assertTrue(accounts.profile().paymentMethods().isEmpty());
+
+        edt(() -> {
+            controller.close();
+            return null;
+        });
+        assertEquals("", edt(() -> ((JTextField) named(profilePanel, "profileFullName")).getText()));
+    }
+
+    @Test
+    void closingProfileDuringMutationDoesNotLeavePanelLocked() throws Exception {
+        session = "maria";
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        AccountService slowAccounts = new AccountService() {
+            @Override
+            public AccountInfo register(RegistrationRequest request) throws AccountException {
+                return accounts.register(request);
+            }
+
+            @Override
+            public AccountInfo login(String username, String password) throws AccountException {
+                return accounts.login(username, password);
+            }
+
+            @Override
+            public Profile profile() throws AccountException {
+                return accounts.profile();
+            }
+
+            @Override
+            public Profile updateProfile(ProfileUpdate update) throws AccountException {
+                started.countDown();
+                try {
+                    release.await(3, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return accounts.updateProfile(update);
+            }
+
+            @Override
+            public Profile savePaymentMethod(PaymentMethodType type, String details, boolean makeDefault)
+                    throws AccountException {
+                return accounts.savePaymentMethod(type, details, makeDefault);
+            }
+
+            @Override
+            public Profile removePaymentMethod(PaymentMethodType type) throws AccountException {
+                return accounts.removePaymentMethod(type);
+            }
+        };
+
+        var profilePanel = edt(ProfilePanel::new);
+        var controller = new ProfileController(profilePanel, slowAccounts);
+        edt(() -> {
+            controller.updateProfile(new AccountService.ProfileUpdate(
+                    "Μαρία Νέα", "maria@example.com", "6900000000", "ΑΦΜ", ChannelType.EMAIL));
+            return null;
+        });
+        assertTrue(started.await(2, TimeUnit.SECONDS));
+        edt(() -> {
+            controller.close();
+            return null;
+        });
+        release.countDown();
+        waitUntil(() -> !edt(controller::isMutating));
+        assertTrue(edt(() -> named(profilePanel, "saveProfileButton").isEnabled()));
     }
 
     @Test
@@ -221,7 +307,21 @@ class AccountUiControllersTest {
             return null;
         });
         waitUntil(() -> edt(() -> ((JTable) named(panel, "notificationsTable")).getRowCount() == 2));
+        assertTrue(edt(() -> ((JTable) named(panel, "notificationsTable")).getValueAt(0, 4).toString()
+                .contains("Νεότερη ειδοποίηση")));
         assertTrue(edt(() -> ((JTextArea) named(panel, "notificationDetail")).getText().contains("Νεότερη ειδοποίηση")));
+
+        edt(() -> {
+            ((JTable) named(panel, "notificationsTable")).setRowSelectionInterval(1, 1);
+            return null;
+        });
+        assertTrue(edt(() -> ((JTextArea) named(panel, "notificationDetail")).getText().contains("Παλιά ειδοποίηση")));
+
+        edt(() -> {
+            ((JTable) named(panel, "notificationsTable")).clearSelection();
+            return null;
+        });
+        assertTrue(edt(() -> ((JTextArea) named(panel, "notificationDetail")).getText().contains("Επιλέξτε ειδοποίηση")));
 
         session = null;
         edt(() -> {
@@ -241,8 +341,24 @@ class AccountUiControllersTest {
             return null;
         });
         waitUntil(() -> edt(() -> ((JLabel) named(failingPanel, "notificationsStatus")).getText().contains("Αποτυχία")));
-        assertNotNull(named(failingPanel, "notificationsTable"));
-        assertFalse(edt(() -> ((JLabel) named(failingPanel, "notificationsStatus")).getText()).isBlank());
+        assertTrue(edt(() -> ((JLabel) named(failingPanel, "notificationsStatus")).getText()
+                .contains("Βάση εκτός λειτουργίας")));
+        assertEquals(0, edt(() -> ((JTable) named(failingPanel, "notificationsTable")).getRowCount()));
+    }
+
+    @Test
+    void bookingControllerNullCustomerRemainsUnambiguous() throws Exception {
+        BookingPanel bookingPanel = edt(BookingPanel::new);
+        BookingService stubBookings = (BookingService) java.lang.reflect.Proxy.newProxyInstance(
+                BookingService.class.getClassLoader(),
+                new Class<?>[] { BookingService.class },
+                (proxy, method, args) -> {
+                    throw new UnsupportedOperationException();
+                });
+        assertNotNull(new BookingController(bookingPanel, stubBookings,
+                (BookingController.PendingReleaser) null, code -> "R1", null));
+        assertNotNull(BookingController.withCustomerSupplier(bookingPanel, stubBookings, null, code -> "R1",
+                () -> session));
     }
 
     private static <T> T edt(Callable<T> task) throws Exception {

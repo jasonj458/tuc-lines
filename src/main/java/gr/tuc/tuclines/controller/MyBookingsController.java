@@ -28,6 +28,7 @@ public final class MyBookingsController {
 
     private SwingWorker<?, ?> activeWorker;
     private boolean mutating;
+    private Runnable pendingLeave;
     private String selectedBookingCode;
     private String selectedTicketNumber;
     private SeatCategory requestedCategory;
@@ -48,6 +49,17 @@ public final class MyBookingsController {
         return activeWorker != null && mutating;
     }
 
+    public void requestLeave(Runnable next) {
+        if (next == null) {
+            return;
+        }
+        if (isMutating()) {
+            pendingLeave = next;
+            return;
+        }
+        next.run();
+    }
+
     public void refresh() {
         if (activeWorker != null) {
             return;
@@ -65,6 +77,7 @@ public final class MyBookingsController {
     }
 
     public void close() {
+        pendingLeave = null;
         SwingWorker<?, ?> current = activeWorker;
         if (current != null && !mutating) {
             activeWorker = null;
@@ -73,6 +86,7 @@ public final class MyBookingsController {
         }
         selectedBookingCode = null;
         clearModificationState();
+        view.clear();
     }
 
     public void openBooking(String bookingCode) {
@@ -260,6 +274,11 @@ public final class MyBookingsController {
                     } else {
                         unexpectedFailure.run();
                     }
+                }
+                if (pendingLeave != null) {
+                    Runnable next = pendingLeave;
+                    pendingLeave = null;
+                    next.run();
                 }
             }
         };

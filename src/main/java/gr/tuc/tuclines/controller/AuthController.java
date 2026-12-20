@@ -21,7 +21,9 @@ public final class AuthController {
     private final Consumer<AccountInfo> onAuthenticated;
 
     private SwingWorker<?, ?> activeWorker;
+    private boolean mutating;
     private boolean closed;
+    private Runnable pendingLeave;
 
     public AuthController(AuthPanel view, AccountService accounts, Consumer<AccountInfo> onAuthenticated) {
         this.view = Objects.requireNonNull(view, "view");
@@ -35,6 +37,7 @@ public final class AuthController {
 
     public void openLogin(String promptMessage) {
         closed = false;
+        pendingLeave = null;
         view.clearPasswords();
         view.showLogin();
         if (promptMessage != null && !promptMessage.isBlank()) {
@@ -44,18 +47,36 @@ public final class AuthController {
 
     public void openRegister() {
         closed = false;
+        pendingLeave = null;
         view.clearPasswords();
         view.showRegister();
     }
 
+    public boolean isMutating() {
+        return mutating && activeWorker != null;
+    }
+
+    public void requestLeave(Runnable next) {
+        if (next == null) {
+            return;
+        }
+        if (isMutating()) {
+            pendingLeave = next;
+            view.showInfo("Ολοκλήρωση εγγραφής…");
+            return;
+        }
+        next.run();
+    }
+
     public void close() {
         closed = true;
-        if (activeWorker != null) {
+        pendingLeave = null;
+        if (activeWorker != null && !mutating) {
             activeWorker.cancel(true);
             activeWorker = null;
+            view.setBusy(false);
         }
         view.clearPasswords();
-        view.setBusy(false);
     }
 
     public void login(String username, String password) {
@@ -67,7 +88,8 @@ public final class AuthController {
             view.showError("Συμπληρώστε όνομα χρήστη και κωδικό πρόσβασης.");
             return;
         }
-        runAuth("Έλεγχος στοιχείων…", () -> accounts.login(cleanUser, password), "Αποτυχία σύνδεσης. Δοκιμάστε ξανά.");
+        runAuth(false, "Έλεγχος στοιχείων…", () -> accounts.login(cleanUser, password),
+                "Αποτυχία σύνδεσης. Δοκιμάστε ξανά.");
     }
 
     public void register(RegistrationForm form) {
@@ -89,10 +111,13 @@ public final class AuthController {
                 safeStrip(form.email()),
                 safeStrip(form.phone()),
                 form.channel());
-        runAuth("Δημιουργία λογαριασμού…", () -> accounts.register(request), "Αποτυχία εγγραφής. Δοκιμάστε ξανά.");
+        runAuth(true, "Δημιουργία λογαριασμού…", () -> accounts.register(request),
+                "Αποτυχία εγγραφής. Δοκιμάστε ξανά.");
     }
 
-    private void runAuth(String statusMessage, Callable<AccountInfo> work, String fallbackError) {
+    private void runAuth(boolean isMutation, String statusMessage, Callable<AccountInfo> work,
+            String fallbackError) {
+        mutating = isMutation;
         view.setBusy(true);
         view.showInfo(statusMessage);
         SwingWorker<AccountInfo, Void> worker = new SwingWorker<>() {
@@ -103,27 +128,42 @@ public final class AuthController {
 
             @Override
             protected void done() {
+                boolean wasMutation = mutating;
                 if (activeWorker == this) {
                     activeWorker = null;
+                    mutating = false;
+                    view.setBusy(false);
                 }
-                if (closed || isCancelled()) {
+                if (isCancelled() && !wasMutation) {
                     return;
                 }
-                view.setBusy(false);
                 try {
                     AccountInfo info = get();
                     view.clearPasswords();
-                    view.showInfo(" ");
-                    onAuthenticated.accept(info);
+                    if (!closed) {
+                        view.showInfo(" ");
+                    }
+                    // Η εγγραφή αποθηκεύει τον λογαριασμό, οπότε δεν καταπίνουμε την επιβεβαίωση.
+                    if (!closed || wasMutation) {
+                        pendingLeave = null;
+                        onAuthenticated.accept(info);
+                    }
                 } catch (ExecutionException failure) {
-                    Throwable cause = failure.getCause();
-                    if (cause instanceof AccountException ae) {
-                        view.showError(ae.getMessage());
-                    } else {
-                        view.showError(fallbackError);
+                    if (!closed) {
+                        Throwable cause = failure.getCause();
+                        if (cause instanceof AccountException ae) {
+                            view.showError(ae.getMessage());
+                        } else {
+                            view.showError(fallbackError);
+                        }
                     }
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
+                }
+                if (pendingLeave != null) {
+                    Runnable next = pendingLeave;
+                    pendingLeave = null;
+                    next.run();
                 }
             }
         };

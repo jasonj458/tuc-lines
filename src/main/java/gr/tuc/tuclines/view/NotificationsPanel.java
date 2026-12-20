@@ -73,7 +73,11 @@ public final class NotificationsPanel extends JPanel {
                 refreshAction.run();
             }
         });
-        backHomeButton.addActionListener(e -> backHomeAction.run());
+        backHomeButton.addActionListener(e -> {
+            if (!busy) {
+                backHomeAction.run();
+            }
+        });
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 updateSelectedDetail();
@@ -133,6 +137,10 @@ public final class NotificationsPanel extends JPanel {
     private void updateSelectedDetail() {
         int row = table.getSelectedRow();
         if (row < 0 || row >= displayed.size()) {
+            detailArea.setText(displayed.isEmpty()
+                    ? "Δεν υπάρχουν ειδοποιήσεις για τον λογαριασμό σας."
+                    : "Επιλέξτε ειδοποίηση για πλήρη προβολή του μηνύματος.");
+            detailArea.setCaretPosition(0);
             return;
         }
         NotificationView item = displayed.get(row);
@@ -185,6 +193,16 @@ public final class NotificationsPanel extends JPanel {
         }
     }
 
+    public void clear() {
+        displayed = List.of();
+        model.setRowCount(0);
+        countLabel.setText(" ");
+        statusLabel.setForeground(UiTheme.TEXT_SECONDARY);
+        statusLabel.setText(" ");
+        detailArea.setText("Επιλέξτε ειδοποίηση για πλήρη προβολή του μηνύματος.");
+        detailArea.setCaretPosition(0);
+    }
+
     public void showError(String message) {
         statusLabel.setForeground(UiTheme.DANGER);
         statusLabel.setText(message == null || message.isBlank() ? " " : message);
@@ -193,5 +211,6 @@ public final class NotificationsPanel extends JPanel {
     public void setBusy(boolean busy) {
         this.busy = busy;
         refreshButton.setEnabled(!busy);
+        backHomeButton.setEnabled(!busy);
     }
 }

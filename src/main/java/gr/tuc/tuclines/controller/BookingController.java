@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.controller;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
@@ -35,6 +36,7 @@ public final class BookingController {
     private TripSearchPanel.Selection trip;
     private PendingBooking pending;
     private boolean busy;
+    private Runnable pendingBack;
 
     public BookingController(BookingPanel view, BookingService bookings,
             Function<String, String> routeCode, String customer) {
@@ -54,16 +56,22 @@ public final class BookingController {
 
     public BookingController(BookingPanel view, BookingService bookings, PendingReleaser pendingReleaser,
             Function<String, String> routeCode, String customer) {
-        this(view, bookings, pendingReleaser, routeCode, () -> customer);
+        this(view, bookings, pendingReleaser, routeCode, () -> customer, true);
     }
 
-    public BookingController(BookingPanel view, BookingService bookings, PendingReleaser pendingReleaser,
-            Function<String, String> routeCode, Supplier<String> customerSupplier) {
-        this.view = view;
-        this.bookings = bookings;
+    private BookingController(BookingPanel view, BookingService bookings, PendingReleaser pendingReleaser,
+            Function<String, String> routeCode, Supplier<String> customerSupplier, boolean internal) {
+        this.view = Objects.requireNonNull(view, "view");
+        this.bookings = Objects.requireNonNull(bookings, "bookings");
         this.pendingReleaser = pendingReleaser;
-        this.routeCode = routeCode;
-        this.customerSupplier = customerSupplier;
+        this.routeCode = Objects.requireNonNull(routeCode, "routeCode");
+        this.customerSupplier = Objects.requireNonNull(customerSupplier, "customerSupplier");
+    }
+
+    /** Δημιουργεί controller με δυναμικό αναγνωριστικό συνδεδεμένου πελάτη. */
+    public static BookingController withCustomerSupplier(BookingPanel view, BookingService bookings,
+            PendingReleaser pendingReleaser, Function<String, String> routeCode, Supplier<String> customerSupplier) {
+        return new BookingController(view, bookings, pendingReleaser, routeCode, customerSupplier, true);
     }
 
     public void open(TripSearchPanel.Selection selection) {
@@ -75,7 +83,7 @@ public final class BookingController {
     }
 
     public void reserve(List<PassengerRequest> passengers, List<VehicleRequest> vehicles) {
-        if (busy || pending != null) {
+        if (busy || pending != null || trip == null) {
             return;
         }
         String currentCustomer = customerSupplier == null ? null : customerSupplier.get();
@@ -112,6 +120,7 @@ public final class BookingController {
 
     public void back(Consumer<TripSearchPanel.Selection> returnToResults) {
         if (busy) {
+            pendingBack = () -> back(returnToResults);
             return;
         }
         if (pending == null) {
@@ -199,6 +208,11 @@ public final class BookingController {
                     } else {
                         unexpectedFailure.run();
                     }
+                }
+                if (pendingBack != null) {
+                    Runnable next = pendingBack;
+                    pendingBack = null;
+                    next.run();
                 }
             }
         }.execute();

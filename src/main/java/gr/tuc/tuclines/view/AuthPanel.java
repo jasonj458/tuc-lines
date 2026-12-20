@@ -102,8 +102,8 @@ public final class AuthPanel extends JPanel {
         centerColumn.setOpaque(false);
         centerColumn.setLayout(new BoxLayout(centerColumn, BoxLayout.Y_AXIS));
         centerColumn.setBorder(BorderFactory.createEmptyBorder(24, 24, 24, 24));
-        centerColumn.setPreferredSize(new Dimension(560, 520));
         centerColumn.setMaximumSize(new Dimension(560, Integer.MAX_VALUE));
+        cards.setPreferredSize(new Dimension(512, cards.getPreferredSize().height));
 
         var statusWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         statusWrap.setOpaque(false);
@@ -254,11 +254,13 @@ public final class AuthPanel extends JPanel {
     public void showLogin() {
         cardLayout.show(cards, LOGIN_CARD);
         showInfo(" ");
+        loginUsername.requestFocusInWindow();
     }
 
     public void showRegister() {
         cardLayout.show(cards, REGISTER_CARD);
         showInfo(" ");
+        regUsername.requestFocusInWindow();
     }
 
     public void showInfo(String message) {
