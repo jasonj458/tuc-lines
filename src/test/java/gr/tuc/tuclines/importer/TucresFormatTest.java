@@ -36,4 +36,16 @@ class TucresFormatTest {
         assertThrows(IllegalArgumentException.class, () -> TucresFormat.date("2027-07-06"));
         assertThrows(IllegalArgumentException.class, () -> TucresFormat.yesNo("N"));
     }
+
+    @Test
+    void parsesCountsTimesAndWeekdayMasks() {
+        assertEquals(540, TucresFormat.count("540"));
+        assertThrows(IllegalArgumentException.class, () -> TucresFormat.count("-1"));
+        assertEquals(java.time.LocalTime.of(7, 30), TucresFormat.time("0730"));
+        assertThrows(IllegalArgumentException.class, () -> TucresFormat.time("2500"));
+        assertEquals("MON,WED,FRI,SUN", TucresFormat.weekdays("1010101"));
+        assertEquals("TUE,THU,SAT", TucresFormat.weekdays("0101010"));
+        assertThrows(IllegalArgumentException.class, () -> TucresFormat.weekdays("0000000"));
+        assertThrows(IllegalArgumentException.class, () -> TucresFormat.weekdays("10101"));
+    }
 }

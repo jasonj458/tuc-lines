@@ -1,0 +1,63 @@
+package gr.tuc.tuclines.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
+import gr.tuc.tuclines.importer.LegacyImporter;
+import gr.tuc.tuclines.model.network.Trip;
+import gr.tuc.tuclines.model.network.TripStatus;
+
+/** Δρομολόγια από τα πρότυπα του PROGRAMMA.DAT, όπως τα δίνει και το getTimetable του mock server. */
+class TimetableGeneratorTest {
+
+    private final InMemoryDAOFactory daos = new InMemoryDAOFactory();
+    private TimetableGenerator generator;
+
+    @BeforeEach
+    void importLegacyData() {
+        assertTrue(new LegacyImporter(daos).importFolder(Path.of("data/demo/legacy")).succeeded());
+        generator = new TimetableGenerator(daos.getRouteDAO(), daos.getTripDAO());
+    }
+
+    @Test
+    void sameSailingsAsTheMockServerTimetable() {
+        // Το παράδειγμα του ReadMe: getTimetable("2027-07-05", "2027-07-09") δίνει count 34.
+        assertEquals(34, generator.createTrips(LocalDate.of(2027, 7, 5), LocalDate.of(2027, 7, 9)));
+
+        Trip trip = daos.getTripDAO().findById("T101-20270706").orElseThrow();
+        assertEquals("CHQ", trip.getRoute().getDeparturePort().getPortCode());
+        assertEquals("PIR", trip.getRoute().getArrivalPort().getPortCode());
+        assertEquals(LocalDateTime.of(2027, 7, 6, 21, 0), trip.getDepartureDateTime());
+        assertEquals(LocalDateTime.of(2027, 7, 7, 6, 0), trip.getArrivalDateTime());
+        assertEquals("KYD", trip.getShip().getShipId());
+        assertEquals(TripStatus.SCHEDULED, trip.getStatus());
+    }
+
+    @Test
+    void followsWeekdaysAndValidity() {
+        // Τετάρτη 11/11/2026: ισχύουν μόνο τα T103/T104 (Δ-Τ-Π-Κ) από 1/11 και όχι τα T401/T402 (Τ-Π-Σ).
+        assertEquals(2, generator.createTrips(LocalDate.of(2026, 11, 11), LocalDate.of(2026, 11, 11)));
+        assertTrue(daos.getTripDAO().findById("T103-20261111").isPresent());
+        assertTrue(daos.getTripDAO().findById("T104-20261111").isPresent());
+        // Πριν την 1/11/2026 δεν ισχύει κανένα πρότυπο.
+        assertEquals(0, generator.createTrips(LocalDate.of(2026, 10, 25), LocalDate.of(2026, 10, 31)));
+    }
+
+    @Test
+    void runningAgainDoesNotDuplicateTrips() {
+        int first = generator.createTrips(LocalDate.of(2027, 7, 5), LocalDate.of(2027, 7, 9));
+        int again = generator.createTrips(LocalDate.of(2027, 7, 7), LocalDate.of(2027, 7, 12));
+
+        assertEquals(34, first);
+        assertEquals(first + again, daos.getTripDAO().findAll().size());
+        assertEquals(0, generator.createTrips(LocalDate.of(2027, 7, 5), LocalDate.of(2027, 7, 12)));
+    }
+}

@@ -1,7 +1,9 @@
 package gr.tuc.tuclines.importer;
 
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 
@@ -18,6 +20,7 @@ public final class TucresFormat {
     public static final String SEPARATOR = ";";
     public static final String EOF_MARKER = "#EOF";
     public static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu");
+    public static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HHmm");
 
     private TucresFormat() {
     }
@@ -61,5 +64,41 @@ public final class TucresFormat {
             case "Ο" -> false;
             default -> throw new IllegalArgumentException("Άκυρη τιμή Ν/Ο: '" + value + "'");
         };
+    }
+
+    /** Μη αρνητικός ακέραιος, π.χ. χωρητικότητα ή διάρκεια σε λεπτά. */
+    public static int count(String value) {
+        String v = value.strip();
+        if (!v.matches("\\d{1,9}")) {
+            throw new IllegalArgumentException("Άκυρος ακέραιος TUCRES: '" + value + "'");
+        }
+        return Integer.parseInt(v);
+    }
+
+    /** Ώρα ΩΩΛΛ, π.χ. {@code 2100} → 21:00. */
+    public static LocalTime time(String value) {
+        try {
+            return LocalTime.parse(value.strip(), TIME);
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("Άκυρη ώρα TUCRES: '" + value + "'", e);
+        }
+    }
+
+    /**
+     * Μάσκα ημερών Δευτέρα→Κυριακή, π.χ. {@code 1010101} → {@code "MON,WED,FRI,SUN"}
+     * (η μορφή του {@code Route.daysOfWeek}).
+     */
+    public static String weekdays(String mask) {
+        String m = mask.strip();
+        if (!m.matches("[01]{7}") || !m.contains("1")) {
+            throw new IllegalArgumentException("Άκυρη μάσκα ημερών TUCRES: '" + mask + "'");
+        }
+        StringBuilder days = new StringBuilder();
+        for (DayOfWeek day : DayOfWeek.values()) {          // MONDAY ... SUNDAY, όπως η μάσκα
+            if (m.charAt(day.ordinal()) == '1') {
+                days.append(days.length() == 0 ? "" : ",").append(day.name(), 0, 3);
+            }
+        }
+        return days.toString();
     }
 }
