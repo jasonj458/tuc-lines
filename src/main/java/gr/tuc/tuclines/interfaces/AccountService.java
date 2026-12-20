@@ -3,7 +3,6 @@ package gr.tuc.tuclines.interfaces;
 import java.util.List;
 
 import gr.tuc.tuclines.model.operations.ChannelType;
-import gr.tuc.tuclines.model.users.PaymentMethod;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 
 /**
@@ -28,9 +27,12 @@ public interface AccountService {
     record ProfileUpdate(String fullName, String email, String phone, String billingDetails,
             ChannelType notificationChannel) { }
 
-    /** Το προφίλ όπως το βλέπει το GUI· χωρίς τον κωδικό. */
+    /** Μέθοδος πληρωμής όπως τη βλέπει το GUI: αντίγραφο, όχι το αντικείμενο του μοντέλου. */
+    record PaymentMethodView(PaymentMethodType type, String details, boolean isDefault) { }
+
+    /** Το προφίλ όπως το βλέπει το GUI· χωρίς τον κωδικό και χωρίς αντικείμενα του μοντέλου. */
     record Profile(String username, String fullName, String email, String phone, String billingDetails,
-            ChannelType notificationChannel, List<PaymentMethod> paymentMethods) { }
+            ChannelType notificationChannel, List<PaymentMethodView> paymentMethods) { }
 
     /** Δημιουργεί λογαριασμό πελάτη. */
     AccountInfo register(RegistrationRequest request) throws AccountException;

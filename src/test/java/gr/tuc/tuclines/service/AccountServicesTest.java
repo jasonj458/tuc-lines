@@ -16,10 +16,12 @@ import gr.tuc.tuclines.interfaces.AccountException;
 import gr.tuc.tuclines.interfaces.AccountException.Reason;
 import gr.tuc.tuclines.interfaces.AccountService;
 import gr.tuc.tuclines.interfaces.AccountService.AccountInfo;
+import gr.tuc.tuclines.interfaces.AccountService.PaymentMethodView;
 import gr.tuc.tuclines.interfaces.AccountService.Profile;
 import gr.tuc.tuclines.interfaces.AccountService.ProfileUpdate;
 import gr.tuc.tuclines.interfaces.AccountService.RegistrationRequest;
 import gr.tuc.tuclines.interfaces.AccountService.Role;
+import gr.tuc.tuclines.interfaces.NotificationQueryService.NotificationView;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.operations.ChannelType;
 import gr.tuc.tuclines.model.operations.Notification;
@@ -79,6 +81,9 @@ class AccountServicesTest {
                 new RegistrationRequest("m", "123", "Μαρία", "m@x.gr", "69", ChannelType.SMS),       // κοντός κωδικός
                 new RegistrationRequest("m", "secret1", " ", "m@x.gr", "69", ChannelType.SMS),
                 new RegistrationRequest("m", "secret1", "Μαρία", "χωρίς-παπάκι", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "@", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "a@b", "69", ChannelType.SMS),
+                new RegistrationRequest("m", "secret1", "Μαρία", "a b@c.gr", "69", ChannelType.SMS),
                 new RegistrationRequest("m", "secret1", "Μαρία", "m@x.gr", null, ChannelType.SMS),
                 new RegistrationRequest("m", "secret1", "Μαρία", "m@x.gr", "69", null));
         for (RegistrationRequest request : bad) {
@@ -145,20 +150,20 @@ class AccountServicesTest {
         session = "maria";
 
         Profile first = accounts.savePaymentMethod(PaymentMethodType.CARD, "**** 1111", false);
-        assertTrue(first.paymentMethods().get(0).getIsDefault());          // η πρώτη γίνεται προεπιλογή
+        assertTrue(first.paymentMethods().get(0).isDefault());          // η πρώτη γίνεται προεπιλογή
 
         Profile second = accounts.savePaymentMethod(PaymentMethodType.IRIS, "maria@iris", true);
         assertEquals(2, second.paymentMethods().size());
-        assertEquals(1, second.paymentMethods().stream().filter(m -> m.getIsDefault()).count());
+        assertEquals(1, second.paymentMethods().stream().filter(PaymentMethodView::isDefault).count());
         assertEquals(PaymentMethodType.IRIS, second.paymentMethods().stream()
-                .filter(m -> m.getIsDefault()).findFirst().orElseThrow().getMethodType());
+                .filter(PaymentMethodView::isDefault).findFirst().orElseThrow().type());
 
         Profile changed = accounts.savePaymentMethod(PaymentMethodType.CARD, "**** 2222", false);
         assertEquals(2, changed.paymentMethods().size());                  // αλλαγή στοιχείων, όχι δεύτερη κάρτα
 
         Profile removed = accounts.removePaymentMethod(PaymentMethodType.IRIS);   // έφυγε η προεπιλεγμένη
         assertEquals(1, removed.paymentMethods().size());
-        assertTrue(removed.paymentMethods().get(0).getIsDefault());
+        assertTrue(removed.paymentMethods().get(0).isDefault());
         assertEquals(Reason.INVALID_DETAILS, assertThrows(AccountException.class,
                 () -> accounts.savePaymentMethod(PaymentMethodType.CARD, " ", false)).reason());
     }
@@ -184,11 +189,34 @@ class AccountServicesTest {
         notify("maria", "N4", null);                                        // σε αναμονή
 
         session = "maria";
-        List<String> ids = history.myNotifications().stream().map(Notification::getNotificationId).toList();
+        List<String> ids = history.myNotifications().stream().map(NotificationView::id).toList();
 
         assertEquals(List.of("N4", "N2", "N1"), ids);
         session = "nikos";
-        assertEquals(List.of("N3"), history.myNotifications().stream().map(Notification::getNotificationId).toList());
+        assertEquals(List.of("N3"), history.myNotifications().stream().map(NotificationView::id).toList());
+    }
+
+    @Test
+    void blankUsernamesGetAccountErrorsInsteadOfCrashing() {
+        assertEquals(Reason.BAD_CREDENTIALS,
+                assertThrows(AccountException.class, () -> accounts.login("  ", "secret1")).reason());
+        session = " ";
+        assertEquals(Reason.NOT_LOGGED_IN, assertThrows(AccountException.class, () -> accounts.profile()).reason());
+        assertTrue(history.myNotifications().isEmpty());
+    }
+
+    @Test
+    void historyViewsHideTheTripAndOtherPassengers() throws Exception {
+        accounts.register(registration("maria"));
+        notify("maria", "N1", LocalDateTime.of(2027, 7, 5, 9, 0));
+        Customer maria = (Customer) daos.getUserDAO().findById("maria").orElseThrow();
+        maria.getNotifications().get(0).setTrip(ServiceFixtures.daos().getTripDAO().findById("T1").orElseThrow());
+        session = "maria";
+
+        NotificationView view = history.myNotifications().get(0);
+
+        assertEquals("T1", view.tripCode());
+        assertEquals("μήνυμα N1", view.message());
     }
 
     @Test

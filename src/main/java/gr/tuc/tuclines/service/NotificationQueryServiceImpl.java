@@ -25,18 +25,25 @@ public class NotificationQueryServiceImpl implements NotificationQueryService {
 
     /** Οι πιο πρόσφατες πρώτες· όσες δεν έχουν ώρα αποστολής (σε αναμονή) πρώτες από όλες. Κενή λίστα χωρίς συνεδρία πελάτη. */
     @Override
-    public List<Notification> myNotifications() {
+    public List<NotificationView> myNotifications() {
         String username = currentUsername.get();
-        if (username == null) {
+        if (username == null || username.isBlank()) {
             return List.of();
         }
-        List<Notification> mine = users.findById(username)
+        List<NotificationView> views = new ArrayList<>();
+        Customer customer = users.findById(username)
                 .filter(user -> user instanceof Customer)
-                .map(user -> new ArrayList<>(((Customer) user).getNotifications()))
-                .orElseGet(ArrayList::new);
-        Comparator<Notification> newestFirst = Comparator.comparing(
-                (Notification n) -> n.getSentAt() == null ? LocalDateTime.MAX : n.getSentAt()).reversed();
-        mine.sort(newestFirst);
-        return mine;
+                .map(user -> (Customer) user)
+                .orElse(null);
+        if (customer != null) {
+            // Αντιγράφουμε τα στοιχεία μία φορά (snapshot): η ταξινόμηση δεν επηρεάζεται αν στείλει κάτι η προσομοίωση.
+            for (Notification n : customer.getNotifications()) {
+                views.add(new NotificationView(n.getNotificationId(), n.getChannel(), n.getMessage(),
+                        n.getSentAt(), n.getStatus(), n.getTrip() == null ? null : n.getTrip().getTripCode()));
+            }
+        }
+        views.sort(Comparator.comparing(
+                (NotificationView v) -> v.sentAt() == null ? LocalDateTime.MAX : v.sentAt()).reversed());
+        return views;
     }
 }

@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 
 import gr.tuc.tuclines.interfaces.AccountException;
 import gr.tuc.tuclines.interfaces.AccountException.Reason;
@@ -27,6 +28,8 @@ import gr.tuc.tuclines.model.users.User;
 public class AccountServiceImpl implements AccountService {
 
     static final int MIN_PASSWORD_LENGTH = 6;
+    // Απλός έλεγχος μορφής: κάτι@κάτι.κάτι χωρίς κενά.
+    private static final Pattern EMAIL = Pattern.compile("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
 
     private final UserDAO users;
     private final Supplier<String> currentUsername;
@@ -56,7 +59,7 @@ public class AccountServiceImpl implements AccountService {
 
     @Override
     public synchronized AccountInfo login(String username, String password) throws AccountException {
-        User user = username == null ? null : users.findById(username).orElse(null);
+        User user = isBlank(username) ? null : users.findById(username).orElse(null);
         if (user == null || password == null || !password.equals(user.getPassword())) {
             throw new AccountException("Λάθος όνομα χρήστη ή κωδικός.", Reason.BAD_CREDENTIALS);
         }
@@ -124,7 +127,7 @@ public class AccountServiceImpl implements AccountService {
 
     private Customer currentCustomer() throws AccountException {
         String username = currentUsername.get();
-        User user = username == null ? null : users.findById(username).orElse(null);
+        User user = isBlank(username) ? null : users.findById(username).orElse(null);
         if (!(user instanceof Customer)) {
             throw new AccountException("Δεν υπάρχει συνδεδεμένος πελάτης.", Reason.NOT_LOGGED_IN);
         }
@@ -150,7 +153,16 @@ public class AccountServiceImpl implements AccountService {
     private static Profile profileOf(Customer customer) {
         return new Profile(customer.getUsername(), customer.getFullName(), customer.getEmail(),
                 customer.getPhone(), customer.getBillingDetails(), customer.getNotificationChannel(),
-                new ArrayList<>(customer.getPaymentMethods()));
+                views(customer.getPaymentMethods()));
+    }
+
+    private static List<PaymentMethodView> views(List<PaymentMethod> methods) {
+        List<PaymentMethodView> views = new ArrayList<>();
+        for (PaymentMethod method : methods) {
+            views.add(new PaymentMethodView(method.getMethodType(), method.getDetails(),
+                    Boolean.TRUE.equals(method.getIsDefault())));
+        }
+        return views;
     }
 
     /** Ονοματεπώνυμο, κινητό και κανάλι ειδοποιήσεων είναι υποχρεωτικά (συνέντευξη)· το email πρέπει να μοιάζει με email. */
@@ -159,7 +171,7 @@ public class AccountServiceImpl implements AccountService {
         if (isBlank(fullName) || isBlank(phone) || channel == null) {
             throw invalid("Συμπλήρωσε ονοματεπώνυμο, κινητό και προτίμηση ειδοποιήσεων.");
         }
-        if (isBlank(email) || !email.contains("@")) {
+        if (isBlank(email) || !EMAIL.matcher(email).matches()) {
             throw invalid("Το email δεν είναι έγκυρο.");
         }
     }
