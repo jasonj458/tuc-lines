@@ -1,0 +1,174 @@
+package gr.tuc.tuclines.service;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+import gr.tuc.tuclines.interfaces.AccountException;
+import gr.tuc.tuclines.interfaces.AccountException.Reason;
+import gr.tuc.tuclines.interfaces.AccountService;
+import gr.tuc.tuclines.interfaces.UserDAO;
+import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.users.Admin;
+import gr.tuc.tuclines.model.users.Customer;
+import gr.tuc.tuclines.model.users.PaymentMethod;
+import gr.tuc.tuclines.model.users.PaymentMethodType;
+import gr.tuc.tuclines.model.users.PortStaff;
+import gr.tuc.tuclines.model.users.User;
+
+/**
+ * Εγγραφή, σύνδεση και προφίλ πελάτη (UC-05, UC-06, UC-02).
+ *
+ * <p>Παραδοχές: ο κωδικός έχει τουλάχιστον {@value #MIN_PASSWORD_LENGTH} χαρακτήρες και αποθηκεύεται όπως
+ * δίνεται (το μοντέλο {@code User} έχει απλό πεδίο password, και η εφαρμογή είναι εκπαιδευτική).
+ * Το όνομα του συνδεδεμένου χρήστη δίνεται από τη συνεδρία, π.χ. {@code session::username}.</p>
+ */
+public class AccountServiceImpl implements AccountService {
+
+    static final int MIN_PASSWORD_LENGTH = 6;
+
+    private final UserDAO users;
+    private final Supplier<String> currentUsername;
+
+    public AccountServiceImpl(UserDAO users, Supplier<String> currentUsername) {
+        this.users = Objects.requireNonNull(users, "users");
+        this.currentUsername = Objects.requireNonNull(currentUsername, "currentUsername");
+    }
+
+    @Override
+    public synchronized AccountInfo register(RegistrationRequest request) throws AccountException {
+        if (request == null || isBlank(request.username()) || isBlank(request.password())) {
+            throw invalid("Συμπλήρωσε όνομα χρήστη και κωδικό.");
+        }
+        if (request.password().length() < MIN_PASSWORD_LENGTH) {
+            throw invalid("Ο κωδικός πρέπει να έχει τουλάχιστον " + MIN_PASSWORD_LENGTH + " χαρακτήρες.");
+        }
+        checkContactDetails(request.fullName(), request.email(), request.phone(), request.notificationChannel());
+        if (users.findById(request.username()).isPresent()) {
+            throw new AccountException("Το όνομα χρήστη χρησιμοποιείται ήδη.", Reason.USERNAME_TAKEN);
+        }
+        Customer customer = new Customer(request.username(), request.password(), request.fullName(),
+                request.email(), request.phone(), null, request.notificationChannel());
+        users.save(customer.getUsername(), customer);
+        return new AccountInfo(customer.getUsername(), Role.CUSTOMER);
+    }
+
+    @Override
+    public synchronized AccountInfo login(String username, String password) throws AccountException {
+        User user = username == null ? null : users.findById(username).orElse(null);
+        if (user == null || password == null || !password.equals(user.getPassword())) {
+            throw new AccountException("Λάθος όνομα χρήστη ή κωδικός.", Reason.BAD_CREDENTIALS);
+        }
+        return new AccountInfo(user.getUsername(), roleOf(user));
+    }
+
+    @Override
+    public synchronized Profile profile() throws AccountException {
+        return profileOf(currentCustomer());
+    }
+
+    @Override
+    public synchronized Profile updateProfile(ProfileUpdate update) throws AccountException {
+        Customer customer = currentCustomer();
+        if (update == null) {
+            throw invalid("Λείπουν τα στοιχεία του προφίλ.");
+        }
+        checkContactDetails(update.fullName(), update.email(), update.phone(), update.notificationChannel());
+        customer.setFullName(update.fullName());
+        customer.setEmail(update.email());
+        customer.setPhone(update.phone());
+        customer.setBillingDetails(update.billingDetails());
+        customer.setNotificationChannel(update.notificationChannel());
+        return profileOf(customer);
+    }
+
+    @Override
+    public synchronized Profile savePaymentMethod(PaymentMethodType type, String details, boolean makeDefault)
+            throws AccountException {
+        Customer customer = currentCustomer();
+        if (type == null || isBlank(details)) {
+            throw invalid("Συμπλήρωσε τον τύπο και τα στοιχεία της μεθόδου πληρωμής.");
+        }
+        PaymentMethod method = find(customer, type);
+        if (method == null) {
+            // Η πρώτη μέθοδος γίνεται αυτόματα προεπιλεγμένη.
+            method = new PaymentMethod(type, details, makeDefault || customer.getPaymentMethods().isEmpty());
+            customer.addPaymentMethod(method);
+        } else {
+            method.setDetails(details);
+        }
+        if (makeDefault) {
+            for (PaymentMethod other : customer.getPaymentMethods()) {
+                other.setIsDefault(other == method);        // μία προεπιλεγμένη κάθε φορά
+            }
+        }
+        return profileOf(customer);
+    }
+
+    @Override
+    public synchronized Profile removePaymentMethod(PaymentMethodType type) throws AccountException {
+        Customer customer = currentCustomer();
+        PaymentMethod method = type == null ? null : find(customer, type);
+        if (method != null) {
+            customer.removePaymentMethod(method);
+            List<PaymentMethod> left = customer.getPaymentMethods();
+            if (method.getIsDefault() == Boolean.TRUE && !left.isEmpty()) {
+                left.get(0).setIsDefault(true);             // να υπάρχει πάντα προεπιλογή
+            }
+        }
+        return profileOf(customer);
+    }
+
+    // ---------------- βοηθητικά ----------------
+
+    private Customer currentCustomer() throws AccountException {
+        String username = currentUsername.get();
+        User user = username == null ? null : users.findById(username).orElse(null);
+        if (!(user instanceof Customer)) {
+            throw new AccountException("Δεν υπάρχει συνδεδεμένος πελάτης.", Reason.NOT_LOGGED_IN);
+        }
+        return (Customer) user;
+    }
+
+    private static Role roleOf(User user) {
+        if (user instanceof Admin) {
+            return Role.ADMIN;
+        }
+        return user instanceof PortStaff ? Role.PORT_STAFF : Role.CUSTOMER;
+    }
+
+    private static PaymentMethod find(Customer customer, PaymentMethodType type) {
+        for (PaymentMethod method : customer.getPaymentMethods()) {
+            if (method.getMethodType() == type) {
+                return method;
+            }
+        }
+        return null;
+    }
+
+    private static Profile profileOf(Customer customer) {
+        return new Profile(customer.getUsername(), customer.getFullName(), customer.getEmail(),
+                customer.getPhone(), customer.getBillingDetails(), customer.getNotificationChannel(),
+                new ArrayList<>(customer.getPaymentMethods()));
+    }
+
+    /** Ονοματεπώνυμο, κινητό και κανάλι ειδοποιήσεων είναι υποχρεωτικά (συνέντευξη)· το email πρέπει να μοιάζει με email. */
+    private static void checkContactDetails(String fullName, String email, String phone,
+            ChannelType channel) throws AccountException {
+        if (isBlank(fullName) || isBlank(phone) || channel == null) {
+            throw invalid("Συμπλήρωσε ονοματεπώνυμο, κινητό και προτίμηση ειδοποιήσεων.");
+        }
+        if (isBlank(email) || !email.contains("@")) {
+            throw invalid("Το email δεν είναι έγκυρο.");
+        }
+    }
+
+    private static boolean isBlank(String text) {
+        return text == null || text.isBlank();
+    }
+
+    private static AccountException invalid(String message) {
+        return new AccountException(message, Reason.INVALID_DETAILS);
+    }
+}
