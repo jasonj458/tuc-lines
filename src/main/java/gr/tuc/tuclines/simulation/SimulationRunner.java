@@ -88,9 +88,6 @@ public class SimulationRunner {
         scenarios.selectScenario(scenarioId, anchor);
         weather.reset();                // τα δελτία μιας νέας εκτέλεσης δεν είναι «διπλά» της προηγούμενης
         resetAgencies();
-        if (salesReporter != null) {
-            salesReporter.reset();
-        }
         clock.setTime(Objects.requireNonNull(startTime, "startTime"));
         lastWeatherFetch = startTime;
         lastAgencyFetch = startTime;
@@ -211,11 +208,15 @@ public class SimulationRunner {
         }
     }
 
+    /** Στην αρχή και στο τέλος κάθε εκτέλεσης: πρακτορεία και δηλώσεις πωλήσεων ξεκινούν από την αρχή. */
     private void resetAgencies() {
         if (agencyRequests != null) {
             agencyRequests.reset();
         }
         outbox.clear();
+        if (salesReporter != null) {
+            salesReporter.reset();
+        }
     }
 
     private void expireBookings(List<String> events) {
