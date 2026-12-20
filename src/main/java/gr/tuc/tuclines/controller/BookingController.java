@@ -5,6 +5,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.SwingWorker;
 
 import gr.tuc.tuclines.interfaces.BookingException;
@@ -30,7 +31,7 @@ public final class BookingController {
     private final BookingService bookings;
     private final PendingReleaser pendingReleaser;
     private final Function<String, String> routeCode;
-    private final String customer;
+    private final Supplier<String> customerSupplier;
     private TripSearchPanel.Selection trip;
     private PendingBooking pending;
     private boolean busy;
@@ -53,11 +54,16 @@ public final class BookingController {
 
     public BookingController(BookingPanel view, BookingService bookings, PendingReleaser pendingReleaser,
             Function<String, String> routeCode, String customer) {
+        this(view, bookings, pendingReleaser, routeCode, () -> customer);
+    }
+
+    public BookingController(BookingPanel view, BookingService bookings, PendingReleaser pendingReleaser,
+            Function<String, String> routeCode, Supplier<String> customerSupplier) {
         this.view = view;
         this.bookings = bookings;
         this.pendingReleaser = pendingReleaser;
         this.routeCode = routeCode;
-        this.customer = customer;
+        this.customerSupplier = customerSupplier;
     }
 
     public void open(TripSearchPanel.Selection selection) {
@@ -72,10 +78,15 @@ public final class BookingController {
         if (busy || pending != null) {
             return;
         }
+        String currentCustomer = customerSupplier == null ? null : customerSupplier.get();
+        if (currentCustomer == null || currentCustomer.isBlank()) {
+            view.showMessage("Πρέπει να συνδεθείτε ως πελάτης για να ολοκληρώσετε κράτηση.");
+            return;
+        }
         var selection = trip;
         run("Δέσμευση θέσεων…",
                 () -> bookings.createBooking(new BookingRequest(selection.tripCode(),
-                        routeCode.apply(selection.tripCode()), selection.departureDate(), customer,
+                        routeCode.apply(selection.tripCode()), selection.departureDate(), currentCustomer,
                         passengers, vehicles, null)),
                 booking -> {
                     pending = booking;

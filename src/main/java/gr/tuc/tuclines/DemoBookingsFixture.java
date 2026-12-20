@@ -10,15 +10,18 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
+import gr.tuc.tuclines.interfaces.AccountService;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.BookingException.Reason;
 import gr.tuc.tuclines.interfaces.BookingQueryService;
 import gr.tuc.tuclines.interfaces.BookingRequest;
 import gr.tuc.tuclines.interfaces.BookingService;
 import gr.tuc.tuclines.interfaces.InventoryService;
+import gr.tuc.tuclines.interfaces.NotificationQueryService;
 import gr.tuc.tuclines.interfaces.PassengerRequest;
 import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.PendingBooking;
@@ -38,11 +41,18 @@ import gr.tuc.tuclines.model.network.TariffCategoryType;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.VehicleCategory;
 import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.operations.Notification;
+import gr.tuc.tuclines.model.operations.NotificationStatus;
+import gr.tuc.tuclines.model.users.Admin;
 import gr.tuc.tuclines.model.users.Customer;
+import gr.tuc.tuclines.model.users.PaymentMethod;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
+import gr.tuc.tuclines.model.users.PortStaff;
 import gr.tuc.tuclines.policy.StandardRefundPolicy;
+import gr.tuc.tuclines.service.AccountServiceImpl;
 import gr.tuc.tuclines.service.BookingLifecycleService;
 import gr.tuc.tuclines.service.BookingQueryServiceImpl;
+import gr.tuc.tuclines.service.NotificationQueryServiceImpl;
 import gr.tuc.tuclines.service.TariffPricingService;
 import gr.tuc.tuclines.service.TripInventoryService;
 import gr.tuc.tuclines.service.TripSearchServiceImpl;
@@ -67,10 +77,13 @@ public final class DemoBookingsFixture {
     public final InventoryService inventoryService;
     public final BookingService bookingService;
     public final BookingQueryService queryService;
+    public final AccountService accountService;
+    public final NotificationQueryService notificationQueryService;
     public final Function<String, String> routeCodeLookup;
     public final List<String> portNames;
     public final LocalDate defaultSearchDate;
     public final Set<LocalDate> scheduledDates;
+    private final AtomicReference<String> sessionUser;
 
     private DemoBookingsFixture(
             InMemoryDAOFactory daos,
@@ -78,19 +91,33 @@ public final class DemoBookingsFixture {
             InventoryService inventoryService,
             BookingService bookingService,
             BookingQueryService queryService,
+            AccountService accountService,
+            NotificationQueryService notificationQueryService,
             Function<String, String> routeCodeLookup,
             List<String> portNames,
             LocalDate defaultSearchDate,
-            Set<LocalDate> scheduledDates) {
+            Set<LocalDate> scheduledDates,
+            AtomicReference<String> sessionUser) {
         this.daos = daos;
         this.tripSearchService = tripSearchService;
         this.inventoryService = inventoryService;
         this.bookingService = bookingService;
         this.queryService = queryService;
+        this.accountService = accountService;
+        this.notificationQueryService = notificationQueryService;
         this.routeCodeLookup = routeCodeLookup;
         this.portNames = portNames;
         this.defaultSearchDate = defaultSearchDate;
         this.scheduledDates = scheduledDates;
+        this.sessionUser = sessionUser;
+    }
+
+    public String getCurrentUser() {
+        return sessionUser.get();
+    }
+
+    public void setCurrentUser(String username) {
+        sessionUser.set(username);
     }
 
     public static DemoBookingsFixture create() {
@@ -167,15 +194,18 @@ public final class DemoBookingsFixture {
             }
         }
 
-        daos.getUserDAO().save(CUSTOMER_ID, new Customer(
-                CUSTOMER_ID, "demo", "Μαρία Παππά", "maria@tuclines.example", "6900000000",
-                "Κάρτα •••• 1234", ChannelType.EMAIL));
+        var demoCustomer = new Customer(
+                CUSTOMER_ID, "demo123", "Μαρία Παππά", "maria@tuclines.example", "6900000000",
+                "ΑΦΜ 123456789", ChannelType.EMAIL);
+        demoCustomer.addPaymentMethod(new PaymentMethod(PaymentMethodType.CARD, "•••• 1234", true));
+        daos.getUserDAO().save(CUSTOMER_ID, demoCustomer);
+        daos.getUserDAO().save("port-staff", new PortStaff("port-staff", "staff123", "PS-CHQ-01", chania));
+        daos.getUserDAO().save("admin", new Admin("admin", "admin123", "ADM-01"));
 
         var inventory = new TripInventoryService(daos.getTripDAO());
         var pricing = new TariffPricingService(daos.getTripDAO());
         var payments = new StubPaymentService(SystemClock.getInstance().asClock());
         var lifecycle = new BookingLifecycleService(daos, inventory, pricing, payments, new StandardRefundPolicy());
-        var queries = new BookingQueryServiceImpl(() -> CUSTOMER_ID, daos.getUserDAO(), daos.getBookingDAO());
         var rawSearch = new TripSearchServiceImpl(daos.getRouteDAO(), daos.getTripDAO());
         TripSearchService searchService = (originPort, destinationPort, departureDate) ->
                 rawSearch.findTripCodes(resolvePortCode(originPort), resolvePortCode(destinationPort), departureDate);
@@ -193,17 +223,28 @@ public final class DemoBookingsFixture {
                         PassengerCategory.ADULT, SeatCategory.NUMBERED_SEAT, null, null)),
                 List.of());
 
+        seedNotification(daos, demoCustomer, "NTF-1", ChannelType.EMAIL,
+                "Η κράτηση για το δρομολόγιο TL101 επιβεβαιώθηκε.",
+                SystemClock.getInstance().now().minusHours(6), "TL101");
+        seedNotification(daos, demoCustomer, "NTF-2", ChannelType.IN_APP,
+                "Υπενθύμιση check-in 3 ώρες πριν την αναχώρηση του δρομολογίου TL204.",
+                SystemClock.getInstance().now().minusHours(1), "TL204");
+
         List<String> names = ports.stream().map(Port::getLocation).toList();
+        var sessionUser = new AtomicReference<>(CUSTOMER_ID);
         return new DemoBookingsFixture(
                 daos,
                 searchService,
                 inventory,
                 lifecycle,
-                queries,
+                new BookingQueryServiceImpl(sessionUser::get, daos.getUserDAO(), daos.getBookingDAO()),
+                new AccountServiceImpl(daos.getUserDAO(), sessionUser::get),
+                new NotificationQueryServiceImpl(sessionUser::get, daos.getUserDAO()),
                 tripCode -> tripToRoute.getOrDefault(tripCode, ""),
                 names,
                 baseDate,
-                Set.copyOf(dates));
+                Set.copyOf(dates),
+                sessionUser);
     }
 
     public void abandonPendingBooking(String bookingCode, String holdId) throws BookingException {
@@ -285,6 +326,15 @@ public final class DemoBookingsFixture {
                     season, new BigDecimal("140.00").add(boost), null));
         }
         return route;
+    }
+
+    private static void seedNotification(InMemoryDAOFactory daos, Customer customer, String id,
+            ChannelType channel, String message, LocalDateTime sentAt, String tripCode) {
+        var notification = new Notification(id, channel, message, NotificationStatus.SENT);
+        notification.setSentAt(sentAt);
+        notification.setCustomer(customer);
+        daos.getTripDAO().findById(tripCode).ifPresent(notification::setTrip);
+        daos.getNotificationDAO().save(id, notification);
     }
 
     private static void seedConfirmedBooking(BookingService lifecycle, String tripCode, String routeCode,

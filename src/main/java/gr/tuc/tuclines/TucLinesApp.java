@@ -2,13 +2,19 @@ package gr.tuc.tuclines;
 
 import javax.swing.SwingUtilities;
 
+import gr.tuc.tuclines.controller.AuthController;
 import gr.tuc.tuclines.controller.BookingController;
 import gr.tuc.tuclines.controller.MyBookingsController;
+import gr.tuc.tuclines.controller.NotificationsController;
+import gr.tuc.tuclines.controller.ProfileController;
 import gr.tuc.tuclines.controller.TripSearchController;
 import gr.tuc.tuclines.model.network.TripStatusEvents;
+import gr.tuc.tuclines.view.AuthPanel;
 import gr.tuc.tuclines.view.BookingPanel;
 import gr.tuc.tuclines.view.MainWindow;
 import gr.tuc.tuclines.view.MyBookingsPanel;
+import gr.tuc.tuclines.view.NotificationsPanel;
+import gr.tuc.tuclines.view.ProfilePanel;
 import gr.tuc.tuclines.view.TripSearchPanel;
 import gr.tuc.tuclines.view.UiTheme;
 
@@ -22,6 +28,7 @@ public final class TucLinesApp {
         SwingUtilities.invokeLater(() -> {
             UiTheme.installLookAndFeel();
             var demo = DemoBookingsFixture.create();
+            demo.setCurrentUser(null);
 
             var searchPanel = new TripSearchPanel(demo.portNames, demo.defaultSearchDate, demo.scheduledDates);
             var search = new TripSearchController(searchPanel, demo.tripSearchService,
@@ -30,7 +37,7 @@ public final class TucLinesApp {
 
             var bookingPanel = new BookingPanel();
             var booking = new BookingController(bookingPanel, demo.bookingService, demo::abandonPendingBooking,
-                    demo.routeCodeLookup, DemoBookingsFixture.CUSTOMER_ID);
+                    demo.routeCodeLookup, demo::getCurrentUser);
             bookingPanel.onReserve(booking::reserve);
             bookingPanel.onPay(booking::confirm);
 
@@ -43,8 +50,42 @@ public final class TucLinesApp {
             myBookingsPanel.onConfirmRename(myBookings::confirmRename);
             myBookingsPanel.onConfirmCancellation(myBookings::confirmCancellation);
 
-            var window = new MainWindow(searchPanel, search::open, search::close, bookingPanel, booking::open,
-                    myBookingsPanel, myBookings::open, myBookings::close);
+            var authPanel = new AuthPanel();
+            var profilePanel = new ProfilePanel();
+            var profile = new ProfileController(profilePanel, demo.accountService);
+            profilePanel.onRefresh(profile::refresh);
+            profilePanel.onSaveProfile(profile::updateProfile);
+            profilePanel.onSavePaymentMethod(profile::savePaymentMethod);
+            profilePanel.onRemovePaymentMethod(profile::removePaymentMethod);
+
+            var notificationsPanel = new NotificationsPanel();
+            var notifications = new NotificationsController(notificationsPanel, demo.notificationQueryService);
+            notificationsPanel.onRefresh(notifications::refresh);
+
+            MainWindow[] holder = new MainWindow[1];
+            var auth = new AuthController(authPanel, demo.accountService, account -> {
+                demo.setCurrentUser(account.username());
+                holder[0].setSession(account);
+                holder[0].showHome();
+            });
+            authPanel.onLogin(auth::login);
+            authPanel.onRegister(auth::register);
+
+            var window = new MainWindow(
+                    searchPanel, search::open, search::close,
+                    bookingPanel, booking::open,
+                    myBookingsPanel, myBookings::open, myBookings::close,
+                    authPanel, auth::openLogin, auth::close,
+                    profilePanel, profile::open, profile::close,
+                    notificationsPanel, notifications::open, notifications::close,
+                    () -> {
+                        demo.setCurrentUser(null);
+                        holder[0].setSession(null);
+                        holder[0].showHome();
+                    });
+            holder[0] = window;
+            window.setSession(null);
+
             bookingPanel.onBack(() -> booking.back(selection -> {
                 window.showSearch();
                 search.search(selection.origin(), selection.destination(), selection.departureDate());
@@ -53,6 +94,11 @@ public final class TucLinesApp {
             window.onLeaveBooking(next -> booking.back(ignored -> next.run()));
             window.onLeaveMyBookings(next -> {
                 if (!myBookings.isMutating()) {
+                    next.run();
+                }
+            });
+            window.onLeaveProfile(next -> {
+                if (!profile.isMutating()) {
                     next.run();
                 }
             });
