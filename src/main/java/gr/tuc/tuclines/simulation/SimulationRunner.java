@@ -22,6 +22,7 @@ import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.policy.WeatherDecision;
 import gr.tuc.tuclines.service.AgencyRequestService;
 import gr.tuc.tuclines.service.BookingLifecycleService;
+import gr.tuc.tuclines.service.SalesEventReporter;
 import gr.tuc.tuclines.service.WeatherDisruptionService;
 
 /**
@@ -31,7 +32,8 @@ import gr.tuc.tuclines.service.WeatherDisruptionService;
  *   <li>φέρνει τα νέα δελτία καιρού και τα εφαρμόζει στα δρομολόγια (ακύρωση: και στις κρατήσεις πρακτορείων),</li>
  *   <li>φέρνει τα νέα αιτήματα πρακτορείων, τα εκτελεί και στέλνει ένα αποτέλεσμα ανά αίτημα,</li>
  *   <li>ανοίγει/κλείνει το check-in και κάνει αναχώρηση/άφιξη όταν έρθει η ώρα,</li>
- *   <li>λήγει τις κρατήσεις που πέρασαν τα 5 λεπτά.</li>
+ *   <li>λήγει τις κρατήσεις που πέρασαν τα 5 λεπτά,</li>
+ *   <li>δηλώνει στο Agency Service τις πωλήσεις και ακυρώσεις πελατών (αν έχει οριστεί reporter).</li>
  * </ol>
  * Όλα διαβάζουν το ίδιο ρολόι, άρα και η ένδειξη ώρας του GUI (SystemClock.now()) συμφωνεί.
  */
@@ -47,6 +49,7 @@ public class SimulationRunner {
 
     private final AgencyGateway agencyGateway;            // null: προσομοίωση χωρίς πρακτορεία
     private final AgencyRequestService agencyRequests;
+    private SalesEventReporter salesReporter;                // προαιρετικός: δήλωση πωλήσεων εκτός πρακτορείων
 
     private LocalDateTime lastWeatherFetch;      // τα δελτία φέρνονται στο (τελευταία φορά, τώρα]
     private LocalDateTime lastAgencyFetch;       // το ίδιο για τα αιτήματα πρακτορείων
@@ -91,6 +94,11 @@ public class SimulationRunner {
         lastAgencyFetch = startTime;
     }
 
+    /** Ενεργοποιεί τη δήλωση των πωλήσεων και ακυρώσεων πελατών στο τέλος κάθε βήματος. */
+    public synchronized void setSalesReporter(SalesEventReporter salesReporter) {
+        this.salesReporter = salesReporter;
+    }
+
     /** Τέλος εκτέλεσης: ο mock server ξεκινά από την αρχή και το ρολόι επιστρέφει στον πραγματικό χρόνο. */
     public synchronized void reset() throws IntegrationException {
         try {
@@ -119,6 +127,9 @@ public class SimulationRunner {
             advanceTrip(trip, now, weatherKnown, events);
         }
         expireBookings(events);
+        if (salesReporter != null) {
+            events.addAll(salesReporter.report());         // μετά τις λήξεις, ώστε να δηλωθούν κι αυτές
+        }
         return events;
     }
 
@@ -200,11 +211,15 @@ public class SimulationRunner {
         }
     }
 
+    /** Στην αρχή και στο τέλος κάθε εκτέλεσης: πρακτορεία και δηλώσεις πωλήσεων ξεκινούν από την αρχή. */
     private void resetAgencies() {
         if (agencyRequests != null) {
             agencyRequests.reset();
         }
         outbox.clear();
+        if (salesReporter != null) {
+            salesReporter.reset();
+        }
     }
 
     private void expireBookings(List<String> events) {
