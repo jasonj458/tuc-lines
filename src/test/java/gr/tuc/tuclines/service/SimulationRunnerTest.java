@@ -148,6 +148,55 @@ class SimulationRunnerTest {
     }
 
     @Test
+    void noTripDepartsWhileTheWeatherIsUnknown() throws Exception {
+        runner.start("S1", null, START);
+        // Ως τις 20:00 καθυστερημένο· έπειτα ο καιρός δεν διαθέσιμος τη στιγμή της αναχώρησης (22:00).
+        for (int hour = 0; hour < 10; hour++) {
+            runner.step();
+        }
+        assertEquals(TripStatus.DELAYED, trip.getStatus());
+        weatherFeed.failWith(new IntegrationException("mock server down", true));
+
+        List<String> events = new ArrayList<>();
+        events.addAll(runner.step());                                  // 21:00
+        events.addAll(runner.step());                                  // 22:00: η ώρα αναχώρησης
+        assertEquals(TripStatus.CHECK_IN_CLOSED, trip.getStatus());
+        assertTrue(events.stream().anyMatch(e -> e.contains("αναχώρηση σε αναμονή")));
+
+        weatherFeed.clearFailure();
+        runner.step();
+        assertEquals(TripStatus.DEPARTED, trip.getStatus());
+    }
+
+    @Test
+    void resetRestoresRealTimeEvenWhenTheScenarioServerFails() throws Exception {
+        runner.start("S1", null, START);
+        scenarios.failWith(new IntegrationException("mock server down", true));
+
+        assertThrows(IntegrationException.class, () -> runner.reset());
+
+        assertFalse(SystemClock.getInstance().isSimulated());
+    }
+
+    @Test
+    void secondRunAppliesTheSameBulletinsAgain() throws Exception {
+        runner.start("S1", null, START);
+        for (int hour = 0; hour < 9; hour++) {
+            runner.step();
+        }
+        assertEquals(TripStatus.DELAYED, trip.getStatus());
+        runner.reset();
+
+        trip.restoreSchedule(new SystemConfig(5, 3, 30));              // το δρομολόγιο ξαναγίνεται αρχικό
+        assertEquals(TripStatus.SCHEDULED, trip.getStatus());
+        runner.start("S1", null, START);
+        for (int hour = 0; hour < 9; hour++) {
+            runner.step();
+        }
+        assertEquals(TripStatus.DELAYED, trip.getStatus());
+    }
+
+    @Test
     void resetReturnsToRealTime() throws Exception {
         runner.start("S1", null, START);
         runner.reset();
