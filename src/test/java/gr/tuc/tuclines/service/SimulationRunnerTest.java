@@ -209,5 +209,7 @@ class SimulationRunnerTest {
     void nullStartTimeDoesNotSelectScenario() {
         assertThrows(NullPointerException.class, () -> runner.start("S1", null, null));
         assertFalse(SystemClock.getInstance().isSimulated());
+        assertEquals(null, scenarios.selectedScenario());
+        assertTrue(scenarios.selections().isEmpty());
     }
 }

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,7 @@ import gr.tuc.tuclines.interfaces.AccountService.ProfileUpdate;
 import gr.tuc.tuclines.interfaces.AccountService.RegistrationRequest;
 import gr.tuc.tuclines.interfaces.AccountService.Role;
 import gr.tuc.tuclines.interfaces.NotificationQueryService.NotificationView;
+import gr.tuc.tuclines.interfaces.UserDAO;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.operations.ChannelType;
 import gr.tuc.tuclines.model.operations.Notification;
@@ -242,6 +244,11 @@ class AccountServicesTest {
         active[0] = "maria";
         svc1.updateProfile(new AccountService.ProfileUpdate(
                 "Μαρία Νέα", "new@example.com", "6999999999", "ΑΦΜ 999", ChannelType.EMAIL));
+
+        var afterProfileFactory = new gr.tuc.tuclines.dao.json.JsonDAOFactory(dir);
+        AccountServiceImpl afterProfileSvc = new AccountServiceImpl(afterProfileFactory.getUserDAO(), () -> "maria");
+        assertEquals("Μαρία Νέα", afterProfileSvc.profile().fullName());
+
         svc1.savePaymentMethod(PaymentMethodType.CARD, "•••• 4321", true);
 
         var reloadedFactory = new gr.tuc.tuclines.dao.json.JsonDAOFactory(dir);
@@ -255,5 +262,65 @@ class AccountServicesTest {
         var finalFactory = new gr.tuc.tuclines.dao.json.JsonDAOFactory(dir);
         AccountServiceImpl svc3 = new AccountServiceImpl(finalFactory.getUserDAO(), () -> "maria");
         assertTrue(svc3.profile().paymentMethods().isEmpty());
+    }
+
+    @Test
+    void registerRejectsUnicodeSpacingCharactersInUsername() {
+        for (String bad : List.of("\u00A0", "maria\u00A01")) {
+            AccountException ex = assertThrows(AccountException.class, () -> accounts.register(registration(bad)));
+            assertEquals(Reason.INVALID_DETAILS, ex.reason());
+        }
+    }
+
+    @Test
+    void failedSaveRollsBackProfileAndPaymentMethodMutations() throws Exception {
+        UserDAO delegate = daos.getUserDAO();
+        boolean[] failSave = {false};
+        UserDAO failingDao = new UserDAO() {
+            @Override
+            public void save(String id, gr.tuc.tuclines.model.users.User entity) {
+                if (failSave[0]) {
+                    throw new RuntimeException("disk full");
+                }
+                delegate.save(id, entity);
+            }
+
+            @Override
+            public Optional<gr.tuc.tuclines.model.users.User> findById(String id) {
+                return delegate.findById(id);
+            }
+
+            @Override
+            public List<gr.tuc.tuclines.model.users.User> findAll() {
+                return delegate.findAll();
+            }
+
+            @Override
+            public void delete(String id) {
+                delegate.delete(id);
+            }
+        };
+        AccountServiceImpl guarded = new AccountServiceImpl(failingDao, () -> session);
+        guarded.register(registration("maria"));
+        session = "maria";
+        guarded.savePaymentMethod(PaymentMethodType.CARD, "•••• 1111", true);
+
+        failSave[0] = true;
+        assertThrows(RuntimeException.class, () -> guarded.updateProfile(new ProfileUpdate(
+                "Άλλο Όνομα", "other@example.com", "6911111111", "ΑΦΜ 1", ChannelType.IN_APP)));
+        assertThrows(RuntimeException.class,
+                () -> guarded.savePaymentMethod(PaymentMethodType.CARD, "•••• 9999", false));
+        assertThrows(RuntimeException.class,
+                () -> guarded.savePaymentMethod(PaymentMethodType.IRIS, "6900000000", true));
+        assertThrows(RuntimeException.class, () -> guarded.removePaymentMethod(PaymentMethodType.CARD));
+
+        failSave[0] = false;
+        Profile current = guarded.profile();
+        assertEquals("Μαρία Παπά", current.fullName());
+        assertEquals("maria@example.com", current.email());
+        assertEquals(1, current.paymentMethods().size());
+        assertEquals(PaymentMethodType.CARD, current.paymentMethods().get(0).type());
+        assertEquals("•••• 1111", current.paymentMethods().get(0).details());
+        assertTrue(current.paymentMethods().get(0).isDefault());
     }
 }

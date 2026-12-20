@@ -1,7 +1,9 @@
 package gr.tuc.tuclines.service;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -44,7 +46,7 @@ public class AccountServiceImpl implements AccountService {
         if (request == null || isBlank(request.username()) || isBlank(request.password())) {
             throw invalid("Συμπλήρωσε όνομα χρήστη και κωδικό.");
         }
-        if (request.username().chars().anyMatch(Character::isWhitespace)) {
+        if (hasAnySpace(request.username())) {
             throw invalid("Το όνομα χρήστη δεν μπορεί να περιέχει κενά.");
         }
         if (request.password().length() < MIN_PASSWORD_LENGTH) {
@@ -81,12 +83,26 @@ public class AccountServiceImpl implements AccountService {
             throw invalid("Λείπουν τα στοιχεία του προφίλ.");
         }
         checkContactDetails(update.fullName(), update.email(), update.phone(), update.notificationChannel());
+        String prevFullName = customer.getFullName();
+        String prevEmail = customer.getEmail();
+        String prevPhone = customer.getPhone();
+        String prevBillingDetails = customer.getBillingDetails();
+        ChannelType prevChannel = customer.getNotificationChannel();
         customer.setFullName(update.fullName());
         customer.setEmail(update.email());
         customer.setPhone(update.phone());
         customer.setBillingDetails(update.billingDetails());
         customer.setNotificationChannel(update.notificationChannel());
-        users.save(customer.getUsername(), customer);
+        try {
+            users.save(customer.getUsername(), customer);
+        } catch (RuntimeException | Error e) {
+            customer.setFullName(prevFullName);
+            customer.setEmail(prevEmail);
+            customer.setPhone(prevPhone);
+            customer.setBillingDetails(prevBillingDetails);
+            customer.setNotificationChannel(prevChannel);
+            throw e;
+        }
         return profileOf(customer);
     }
 
@@ -98,7 +114,13 @@ public class AccountServiceImpl implements AccountService {
             throw invalid("Συμπλήρωσε τον τύπο και τα στοιχεία της μεθόδου πληρωμής.");
         }
         PaymentMethod method = find(customer, type);
-        if (method == null) {
+        boolean added = method == null;
+        String prevDetails = added ? null : method.getDetails();
+        Map<PaymentMethod, Boolean> prevDefaults = new IdentityHashMap<>();
+        for (PaymentMethod existing : customer.getPaymentMethods()) {
+            prevDefaults.put(existing, existing.getIsDefault());
+        }
+        if (added) {
             // Η πρώτη μέθοδος γίνεται αυτόματα προεπιλεγμένη.
             method = new PaymentMethod(type, details, makeDefault || customer.getPaymentMethods().isEmpty());
             customer.addPaymentMethod(method);
@@ -110,7 +132,19 @@ public class AccountServiceImpl implements AccountService {
                 other.setIsDefault(other == method);        // μία προεπιλεγμένη κάθε φορά
             }
         }
-        users.save(customer.getUsername(), customer);
+        try {
+            users.save(customer.getUsername(), customer);
+        } catch (RuntimeException | Error e) {
+            if (added) {
+                customer.removePaymentMethod(method);
+            } else {
+                method.setDetails(prevDetails);
+            }
+            for (Map.Entry<PaymentMethod, Boolean> entry : prevDefaults.entrySet()) {
+                entry.getKey().setIsDefault(entry.getValue());
+            }
+            throw e;
+        }
         return profileOf(customer);
     }
 
@@ -119,12 +153,30 @@ public class AccountServiceImpl implements AccountService {
         Customer customer = currentCustomer();
         PaymentMethod method = type == null ? null : find(customer, type);
         if (method != null) {
+            List<PaymentMethod> prevOrder = new ArrayList<>(customer.getPaymentMethods());
+            Map<PaymentMethod, Boolean> prevDefaults = new IdentityHashMap<>();
+            for (PaymentMethod existing : prevOrder) {
+                prevDefaults.put(existing, existing.getIsDefault());
+            }
             customer.removePaymentMethod(method);
             List<PaymentMethod> left = customer.getPaymentMethods();
             if (Boolean.TRUE.equals(method.getIsDefault()) && !left.isEmpty()) {
                 left.get(0).setIsDefault(true);             // να υπάρχει πάντα προεπιλογή
             }
-            users.save(customer.getUsername(), customer);
+            try {
+                users.save(customer.getUsername(), customer);
+            } catch (RuntimeException | Error e) {
+                for (PaymentMethod remaining : new ArrayList<>(customer.getPaymentMethods())) {
+                    customer.removePaymentMethod(remaining);
+                }
+                for (PaymentMethod original : prevOrder) {
+                    customer.addPaymentMethod(original);
+                }
+                for (Map.Entry<PaymentMethod, Boolean> entry : prevDefaults.entrySet()) {
+                    entry.getKey().setIsDefault(entry.getValue());
+                }
+                throw e;
+            }
         }
         return profileOf(customer);
     }
@@ -190,6 +242,10 @@ public class AccountServiceImpl implements AccountService {
 
     private static boolean isBlank(String text) {
         return text == null || text.isBlank();
+    }
+
+    private static boolean hasAnySpace(String text) {
+        return text.codePoints().anyMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp));
     }
 
     private static AccountException invalid(String message) {

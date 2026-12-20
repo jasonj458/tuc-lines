@@ -109,9 +109,14 @@ public class MockAgencyAdapter implements AgencyGateway {
                     skipped.add(e.getMessage() + " · " + item);
                 }
             }
-            List<AgencyRequest> requests = new ArrayList<>(parsed.size());
+            List<ResolvedRequest> resolved = new ArrayList<>(parsed.size());
             for (ParsedRequest entry : parsed) {
-                requests.add(attach(entry.request(), entry.agencyCode()));
+                Agency agency = entry.agencyCode() == null ? null : findAgency(entry.agencyCode());
+                resolved.add(new ResolvedRequest(entry.request(), agency));
+            }
+            List<AgencyRequest> requests = new ArrayList<>(resolved.size());
+            for (ResolvedRequest entry : resolved) {
+                requests.add(attach(entry.request(), entry.agency()));
             }
             malformed.clear();
             malformed.addAll(skipped);
@@ -122,6 +127,9 @@ public class MockAgencyAdapter implements AgencyGateway {
     }
 
     private record ParsedRequest(AgencyRequest request, String agencyCode) {
+    }
+
+    private record ResolvedRequest(AgencyRequest request, Agency agency) {
     }
 
     private static AgencyRequest toRequest(Map<?, ?> item) {
@@ -139,8 +147,7 @@ public class MockAgencyAdapter implements AgencyGateway {
      * κωδικό πρακτορείου, οπότε ψάχνουμε πρώτα με τον agencyServiceCode. Αν το πρακτορείο έχει ήδη αίτημα με το
      * ίδιο requestId (επικαλυπτόμενη ανάκτηση), επιστρέφεται εκείνο, ώστε να μη χαθεί η κατάστασή του.
      */
-    private AgencyRequest attach(AgencyRequest request, String serviceCode) {
-        Agency agency = serviceCode == null ? null : findAgency(serviceCode);
+    private static AgencyRequest attach(AgencyRequest request, Agency agency) {
         if (agency == null) {
             return request;                 // άγνωστο ή χωρίς πρακτορείο: το απορρίπτει η αλυσίδα ελέγχων
         }

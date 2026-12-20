@@ -35,6 +35,7 @@ public class WeatherDisruptionService {
     private final SystemConfig config;
 
     private final Map<String, WeatherBulletin> applied = new HashMap<>();   // ανά κωδικό δελτίου
+    private final Map<String, String> supersedesById = new HashMap<>();     // κωδικός → προηγούμενο δελτίο
     private final Set<String> supersededIds = new HashSet<>();              // παλιά δελτία που αναθεωρήθηκαν
     private final List<String> failedRefunds = new ArrayList<>();           // κρατήσεις για νέα προσπάθεια
 
@@ -77,8 +78,11 @@ public class WeatherDisruptionService {
     private static void visitBulletin(WeatherBulletin bulletin, Map<String, WeatherBulletin> byId,
             Set<String> visited, Set<String> visiting, List<WeatherBulletin> ordered) {
         String id = bulletin.getBulletinId();
-        if (visited.contains(id) || !visiting.add(id)) {
+        if (visited.contains(id)) {
             return;
+        }
+        if (!visiting.add(id)) {
+            throw new IllegalArgumentException("Κυκλική αναφορά supersedes στο δελτίο " + id);
         }
         String prevId = bulletin.getSupersedes();
         if (prevId != null && byId.containsKey(prevId)) {
@@ -98,17 +102,60 @@ public class WeatherDisruptionService {
     public synchronized Map<String, WeatherDecision.Action> applyBulletin(WeatherBulletin bulletin) {
         Map<String, WeatherDecision.Action> decisions = new LinkedHashMap<>();
         String id = bulletin.getBulletinId();
-        if (applied.containsKey(id) || supersededIds.contains(id)) {
-            if (supersededIds.contains(id) && bulletin.getSupersedes() != null) {
-                supersededIds.add(bulletin.getSupersedes());
+        if (applied.containsKey(id)) {
+            return decisions;
+        }
+        if (supersededIds.contains(id)) {
+            String prevId = bulletin.getSupersedes();
+            if (prevId != null) {
+                if (createsCycle(id, prevId)) {
+                    throw new IllegalArgumentException("Κυκλική αναφορά supersedes στο δελτίο " + id);
+                }
+                supersedesById.put(id, prevId);
+                boolean newlyAdded = false;
+                WeatherBulletin newlySupersededRoot = null;
+                Set<String> seen = new HashSet<>();
+                seen.add(id);
+                String anc = prevId;
+                while (anc != null && seen.add(anc)) {
+                    if (supersededIds.add(anc)) {
+                        newlyAdded = true;
+                        WeatherBulletin candidate = applied.get(anc);
+                        if (candidate != null) {
+                            newlySupersededRoot = candidate;
+                        }
+                    }
+                    anc = supersedesById.get(anc);
+                }
+                if (newlyAdded) {
+                    for (WeatherBulletin desc : applied.values()) {
+                        if (!supersededIds.contains(desc.getBulletinId()) && hasAncestor(desc.getBulletinId(), id)) {
+                            evaluateBulletin(desc, newlySupersededRoot, decisions);
+                        }
+                    }
+                }
             }
             return decisions;
         }
         String supersededId = bulletin.getSupersedes();
         WeatherBulletin superseded = supersededId == null ? null : applied.get(supersededId);
+        evaluateBulletin(bulletin, superseded, decisions);
+        applied.put(id, bulletin);
+        if (supersededId != null) {
+            supersedesById.put(id, supersededId);
+            supersededIds.add(supersededId);
+        }
+        return decisions;
+    }
+
+    private void evaluateBulletin(WeatherBulletin bulletin, WeatherBulletin superseded,
+            Map<String, WeatherDecision.Action> decisions) {
+        String id = bulletin.getBulletinId();
+        String supersededId = superseded == null ? bulletin.getSupersedes() : superseded.getBulletinId();
         List<WeatherBulletin> otherBans = applied.values().stream()
                 .filter(WeatherBulletin::isSailingBan)
-                .filter(ban -> !ban.getBulletinId().equals(supersededId))
+                .filter(ban -> !ban.getBulletinId().equals(id))
+                .filter(ban -> supersededId == null || !ban.getBulletinId().equals(supersededId))
                 .filter(ban -> !supersededIds.contains(ban.getBulletinId()))
                 .toList();
         for (Trip trip : trips.findAll()) {
@@ -121,16 +168,36 @@ public class WeatherDisruptionService {
             bulletin.addAffectedTrip(trip);
             decisions.put(trip.getTripCode(), decision.action());
         }
-        applied.put(id, bulletin);
-        if (bulletin.getSupersedes() != null) {
-            supersededIds.add(bulletin.getSupersedes());
+    }
+
+    private boolean createsCycle(String id, String prevId) {
+        Set<String> seen = new HashSet<>();
+        String cur = prevId;
+        while (cur != null && seen.add(cur)) {
+            if (cur.equals(id)) {
+                return true;
+            }
+            cur = supersedesById.get(cur);
         }
-        return decisions;
+        return false;
+    }
+
+    private boolean hasAncestor(String startId, String targetId) {
+        Set<String> seen = new HashSet<>();
+        String cur = supersedesById.get(startId);
+        while (cur != null && seen.add(cur)) {
+            if (cur.equals(targetId)) {
+                return true;
+            }
+            cur = supersedesById.get(cur);
+        }
+        return false;
     }
 
     /** Νέα εκτέλεση προσομοίωσης: ξεχνά τα δελτία που εφαρμόστηκαν, ώστε να ξαναεφαρμοστούν. */
     public synchronized void reset() {
         applied.clear();
+        supersedesById.clear();
         supersededIds.clear();
         failedRefunds.clear();
     }

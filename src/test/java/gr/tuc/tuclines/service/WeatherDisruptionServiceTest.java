@@ -356,4 +356,41 @@ class WeatherDisruptionServiceTest {
         assertEquals(TripStatus.SCHEDULED, trip.getStatus());
         assertEquals(DEPARTURE, trip.getDepartureDateTime());
     }
+
+    @Test
+    void cyclicSupersedesChainIsRejected() {
+        WeatherDisruptionService weather = service(false);
+        WeatherBulletin b1 = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(1), "B2");
+        WeatherBulletin b2 = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(2), b1.getBulletinId());
+        WeatherBulletin b1Cycle = new WeatherBulletin("B1", "CHQ", DEPARTURE.minusHours(4),
+                gr.tuc.tuclines.model.operations.WeatherBulletinKind.SAILING_BAN,
+                DEPARTURE.minusHours(1), DEPARTURE.plusHours(1), null, b2.getBulletinId());
+        WeatherBulletin b2Cycle = new WeatherBulletin("B2", "CHQ", DEPARTURE.minusHours(3),
+                gr.tuc.tuclines.model.operations.WeatherBulletinKind.SAILING_BAN,
+                DEPARTURE.minusHours(1), DEPARTURE.plusHours(2), null, b1Cycle.getBulletinId());
+
+        assertThrows(IllegalArgumentException.class, () -> weather.applyBulletins(List.of(b1Cycle, b2Cycle)));
+    }
+
+    @Test
+    void lateIntermediateRevisionReEvaluatesDescendantAndRestoresTrip() {
+        WeatherDisruptionService weather = service(false);
+        WeatherBulletin b1 = ban("CHQ", DEPARTURE.minusHours(1), DEPARTURE.plusHours(2), null);
+        weather.applyBulletin(b1);
+        assertEquals(TripStatus.DELAYED, trip.getStatus());
+
+        WeatherBulletin b3 = ban("CHQ", DEPARTURE.minusHours(3), DEPARTURE.minusHours(1), "B2-MID");
+        weather.applyBulletin(b3);
+        assertEquals(TripStatus.DELAYED, trip.getStatus());     // το B1 δεν είχε σημειωθεί ακόμη ως superseded
+
+        WeatherBulletin b2 = new WeatherBulletin("B2-MID", "CHQ", DEPARTURE.minusHours(2),
+                gr.tuc.tuclines.model.operations.WeatherBulletinKind.SAILING_BAN,
+                DEPARTURE.minusHours(1), DEPARTURE.plusHours(1), null, b1.getBulletinId());
+        Map<String, Action> result = weather.applyBulletin(b2);
+
+        assertEquals(Map.of("T1", Action.RESTORE), result);
+        assertEquals(TripStatus.SCHEDULED, trip.getStatus());
+        assertEquals(DEPARTURE, trip.getDepartureDateTime());
+        assertTrue(weather.applyBulletin(b2).isEmpty());
+    }
 }
