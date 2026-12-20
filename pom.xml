@@ -11,6 +11,8 @@
     <properties>
         <maven.compiler.release>17</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- Κλάση που τρέχει το exec:java· αλλάζει με -Dexec.mainClass=... (π.χ. για την εισαγωγή .DAT). -->
+        <exec.mainClass>gr.tuc.tuclines.TucLinesApp</exec.mainClass>
     </properties>
 
     <dependencies>
@@ -21,6 +23,13 @@
             <version>1.0</version>
             <scope>system</scope>
             <systemPath>${project.basedir}/lib/tucmock-client.jar</systemPath>
+        </dependency>
+
+        <!-- Ανάγνωση και εγγραφή των αρχείων JSON της αποθήκευσης (dao.json). -->
+        <dependency>
+            <groupId>com.google.code.gson</groupId>
+            <artifactId>gson</artifactId>
+            <version>2.11.0</version>
         </dependency>
 
         <!-- Δοκιμές (τρέχουν στο branch δοκιμών με mvn test). -->
@@ -50,7 +59,7 @@
                 <artifactId>exec-maven-plugin</artifactId>
                 <version>3.1.0</version>
                 <configuration>
-                    <mainClass>gr.tuc.tuclines.TucLinesApp</mainClass>
+                    <mainClass>${exec.mainClass}</mainClass>
                 </configuration>
             </plugin>
         </plugins>
