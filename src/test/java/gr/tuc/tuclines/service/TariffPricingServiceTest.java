@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -84,6 +85,22 @@ class TariffPricingServiceTest {
         assertEquals(euros("10.00"), q.passengers().get(1).discount());    // φοιτητής 25% στο κατάστρωμα
         assertEquals(euros("0.00"), q.passengers().get(2).discount());     // όχι σε καμπίνα (BR-13)
         assertEquals(euros("12.00"), q.passengers().get(3).discount());    // κάτοικος 30%
+    }
+
+    @Test
+    void tenthPassengerTriggersTheGroupDiscountForEligibleFares() throws BookingException {
+        var adult = ServiceFixtures.adult("Επιβάτης", SeatCategory.DECK);
+        assertEquals(euros("0.00"), quote(Collections.nCopies(9, adult).toArray(PassengerRequest[]::new))
+                .discountTotal());
+        assertEquals(euros("80.00"), quote(Collections.nCopies(10, adult).toArray(PassengerRequest[]::new))
+                .discountTotal());
+    }
+
+    @Test
+    void studentWithoutDeclaredDocumentDoesNotReceiveTheStudentDiscount() throws BookingException {
+        var student = new PassengerRequest("Επιβάτης", LocalDate.of(2000, 1, 1),
+                PassengerCategory.STUDENT, SeatCategory.DECK, " ", null);
+        assertEquals(euros("0.00"), quote(student).discountTotal());
     }
 
     @Test

@@ -197,6 +197,7 @@ class BookingLifecycleServiceTest {
 
         assertEquals(BookingStatus.PENDING, stored(pending.bookingCode()).getStatus());
         assertEquals(10, pending.quote().passengers().size());
+        assertEquals(euros("80.00"), pending.quote().discountTotal());
         assertEquals(0, freeDeck());
 
         BookingConfirmation confirmation = pay(pending);
@@ -204,6 +205,44 @@ class BookingLifecycleServiceTest {
         assertEquals(10, confirmation.ticketNumbers().size());
         assertEquals(1, payments.charges);
         assertEquals(0, freeDeck());
+    }
+
+    @Test
+    void droppingBelowTenRepricesOnlyAfterSuccessfulSettlement() throws BookingException {
+        var ship = daos.getTripDAO().findById("T1").orElseThrow().getShip();
+        ship.getSeatCapacities().stream().filter(capacity -> capacity.getSeatCategory() == SeatCategory.DECK)
+                .findFirst().orElseThrow().setTotalSeats(10);
+        var pending = book(Collections.nCopies(10, deck("Επιβάτης")).toArray(PassengerRequest[]::new));
+        var confirmation = pay(pending);
+        var booking = stored(pending.bookingCode());
+        var cancelled = List.of(confirmation.ticketNumbers().get(0));
+        assertEquals(euros("54.00"), service.cancellationCharge(pending.bookingCode(), cancelled));
+        assertEquals(Reason.PRICE_CHANGED, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), cancelled, BigDecimal.ZERO)).reason());
+        payments.nextCharge = TransactionStatus.FAILED;
+
+        assertEquals(Reason.PAYMENT_FAILED, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), cancelled, euros("54.00"))).reason());
+        assertEquals(euros("355.00"), booking.getTotalAmount());
+        assertEquals(0, freeDeck());
+
+        var result = service.cancelBooking(pending.bookingCode(), cancelled, euros("54.00"));
+        assertEquals(0, result.refundAmount().signum());
+        assertEquals(euros("54.00"), payments.lastCharge);
+        var activeTotal = booking.getTickets().stream().filter(ticket -> ticket.getStatus() == TicketStatus.ACTIVE)
+                .map(ticket -> ticket.getFinalPrice()).reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertEquals(euros("391.50"), activeTotal);
+        assertEquals(1, freeDeck());
+    }
+
+    @Test
+    void abandoningPendingBookingFreesTheSeatAndRemovesItFromHistory() throws BookingException {
+        var pending = book(deck("Επιβάτης"));
+        service.abandonPendingBooking(pending.bookingCode());
+
+        assertEquals(3, freeDeck());
+        assertEquals(List.of(), maria.getBookings());
+        assertEquals(List.of(), daos.getBookingDAO().findAll());
     }
 
     @Test

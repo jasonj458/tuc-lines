@@ -1,8 +1,10 @@
 package gr.tuc.tuclines;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Map;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
@@ -19,7 +21,12 @@ import gr.tuc.tuclines.interfaces.NotificationQueryService;
 import gr.tuc.tuclines.interfaces.SalesEvent;
 import gr.tuc.tuclines.interfaces.TripSearchService;
 import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.booking.DiscountRule;
+import gr.tuc.tuclines.model.booking.DiscountType;
 import gr.tuc.tuclines.model.operations.SystemConfig;
+import gr.tuc.tuclines.model.operations.WeatherProvider;
+import gr.tuc.tuclines.model.users.Admin;
+import gr.tuc.tuclines.model.users.PortStaff;
 import gr.tuc.tuclines.notification.SimulatedChannel;
 import gr.tuc.tuclines.notification.TripNotifier;
 import gr.tuc.tuclines.policy.ArrivalOrderPolicy;
@@ -85,10 +92,11 @@ public final class AppContext {
         MockServices mock = connect == null ? null : connect.apply(daos.getAgencyDAO());
         this.daos = daos;
         inventory = new TripInventoryService(daos.getTripDAO());
-        pricing = new TariffPricingService(daos.getTripDAO());
-        // Η προσομοιωμένη πληρωμή διαβάζει το κοινό ρολόι: σε χρόνο demo (2027) οι αποδείξεις έχουν σωστή ώρα.
-        bookings = new BookingLifecycleService(daos, inventory, pricing,
-                new StubPaymentService(SystemClock.getInstance().asClock()), new StandardRefundPolicy());
+        var demoPromo = new DiscountRule("DEMO10", DiscountType.PROMO_PERCENTAGE, BigDecimal.TEN, null);
+        pricing = new TariffPricingService(daos.getTripDAO(), Map.of("DEMO10", demoPromo));
+        var payments = mock != null && mock.payments() != null
+                ? mock.payments() : new StubPaymentService(SystemClock.getInstance().asClock());
+        bookings = new BookingLifecycleService(daos, inventory, pricing, payments, new StandardRefundPolicy());
         search = new TripSearchServiceImpl(daos.getRouteDAO(), daos.getTripDAO());
         bookingQueries = new BookingQueryServiceImpl(this::getCurrentUser, daos.getUserDAO(), daos.getBookingDAO());
         accounts = new AccountServiceImpl(daos.getUserDAO(), this::getCurrentUser);
@@ -130,7 +138,7 @@ public final class AppContext {
     }
 
     /** Τα δεδομένα: JSON του φακέλου (ή εισαγωγή των .DAT την πρώτη φορά) και τα δρομολόγια του demo. */
-    private static DAOFactory load(Path storage, Path legacy) {
+    private static JsonDAOFactory load(Path storage, Path legacy) {
         JsonDAOFactory daos = new JsonDAOFactory(Objects.requireNonNull(storage, "storage"));
         if (daos.getPortDAO().findAll().isEmpty()) {
             ImportReport report = new LegacyImporter(daos).importFolder(Objects.requireNonNull(legacy, "legacy"));
@@ -148,12 +156,36 @@ public final class AppContext {
      * Χωρίς κλειδί η εφαρμογή ανοίγει χωρίς mock server.
      */
     public static AppContext fromEnvironment() {
-        String storage = System.getenv().getOrDefault("TUC_STORAGE_DIR", "data/runtime");
+        Path storage = storagePath();
         String key = System.getenv("TUC_MOCK_API_KEY");
         String url = System.getenv().getOrDefault("TUC_MOCK_URL", "http://147.27.70.44:8000");
+        String weather = System.getenv().getOrDefault("TUC_WEATHER_PROVIDER", "METEOSUB");
         Function<AgencyDAO, MockServices> connect = key == null || key.isBlank() ? null
-                : agencies -> MockServices.connect(url, key, agencies);
-        return create(Path.of(storage), Path.of("data/demo/legacy"), connect);
+                : agencies -> MockServices.connect(url, key, agencies,
+                        WeatherProvider.valueOf(weather.strip().toUpperCase(Locale.ROOT)));
+        var daos = load(storage, Path.of("data/demo/legacy"));
+        daos.simulationTime().ifPresent(time -> SystemClock.getInstance().setTime(time));
+        var context = new AppContext(daos, connect);
+        if (context.simulation != null) {
+            context.simulation.onTimeCheckpoint(daos::saveSimulationTime);
+        }
+        context.configureLocalRoles(System.getenv("TUC_ADMIN_PASSWORD"), System.getenv("TUC_PORT_STAFF_PASSWORD"));
+        return context;
+    }
+
+    static Path storagePath() {
+        return Path.of(System.getenv().getOrDefault("TUC_STORAGE_DIR", "data/runtime"));
+    }
+
+    private void configureLocalRoles(String adminPassword, String staffPassword) {
+        var users = daos.getUserDAO();
+        if (adminPassword != null && !adminPassword.isBlank() && users.findById("admin").isEmpty()) {
+            users.save("admin", new Admin("admin", adminPassword, "ADM-01"));
+        }
+        if (staffPassword != null && !staffPassword.isBlank() && users.findById("port-staff").isEmpty()) {
+            daos.getPortDAO().findAll().stream().findFirst().ifPresent(port ->
+                    users.save("port-staff", new PortStaff("port-staff", staffPassword, "PS-01", port)));
+        }
     }
 
     /** Ο χρήστης που συνδέθηκε στο GUI (μετά από {@code accounts.login}). */

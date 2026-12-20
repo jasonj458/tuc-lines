@@ -1,21 +1,48 @@
 package gr.tuc.tuclines;
 
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import javax.swing.JOptionPane;
+import javax.swing.JDialog;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
 import gr.tuc.tuclines.controller.AuthController;
 import gr.tuc.tuclines.controller.BookingController;
+import gr.tuc.tuclines.controller.FleetAdministrationController;
 import gr.tuc.tuclines.controller.MyBookingsController;
 import gr.tuc.tuclines.controller.NotificationsController;
 import gr.tuc.tuclines.controller.ProfileController;
+import gr.tuc.tuclines.controller.PortOperationsController;
+import gr.tuc.tuclines.controller.SimulationController;
 import gr.tuc.tuclines.controller.TripSearchController;
+import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.AccountService.Role;
+import gr.tuc.tuclines.model.network.Port;
+import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatusEvents;
+import gr.tuc.tuclines.service.PortOperationsService;
+import gr.tuc.tuclines.service.FleetAdministrationService;
 import gr.tuc.tuclines.view.AuthPanel;
 import gr.tuc.tuclines.view.BookingPanel;
+import gr.tuc.tuclines.view.FleetAdministrationPanel;
 import gr.tuc.tuclines.view.MainWindow;
 import gr.tuc.tuclines.view.MyBookingsPanel;
 import gr.tuc.tuclines.view.NotificationsPanel;
 import gr.tuc.tuclines.view.ProfilePanel;
+import gr.tuc.tuclines.view.PortOperationsPanel;
+import gr.tuc.tuclines.view.SimulationPanel;
 import gr.tuc.tuclines.view.TripSearchPanel;
 import gr.tuc.tuclines.view.UiTheme;
 
@@ -26,84 +53,233 @@ public final class TucLinesApp {
     }
 
     public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> {
-            UiTheme.installLookAndFeel();
-            var demo = DemoBookingsFixture.create();
-            demo.setCurrentUser(null);
+        try {
+            preventConcurrentWrites();
+            AppContext context = AppContext.fromEnvironment();
+            var ports = context.daos.getPortDAO().findAll();
+            var sailings = context.daos.getTripDAO().findAll();
+            var dates = sailings.stream().map(trip -> trip.getDepartureDateTime().toLocalDate())
+                    .collect(Collectors.toUnmodifiableSet());
+            var openingDate = dates.stream().min(LocalDate::compareTo).orElse(AppContext.DEMO_FROM);
+            var portCodes = ports.stream().collect(Collectors.toMap(
+                    TucLinesApp::portLabel, Port::getPortCode,
+                    (first, second) -> first, java.util.LinkedHashMap::new));
+            var routeCodes = sailings.stream().collect(Collectors.toMap(Trip::getTripCode,
+                    trip -> trip.getRoute().getRouteCode()));
+            var tripsByCode = sailings.stream().collect(Collectors.toMap(Trip::getTripCode, Function.identity()));
+            var tripEvents = new TripStatusEvents();
+            sailings.forEach(trip -> trip.attach(tripEvents::notifyTripStatusChanged));
+            SwingUtilities.invokeLater(() -> open(context, List.copyOf(portCodes.keySet()),
+                    openingDate, dates, portCodes::get, routeCodes::get, tripsByCode::get, tripEvents));
+        } catch (IOException | RuntimeException failure) {
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null,
+                    "Η εφαρμογή δεν μπόρεσε να φορτώσει τα δεδομένα.\n" + failure.getMessage(),
+                    "TUC Lines", JOptionPane.ERROR_MESSAGE));
+        }
+    }
 
-            var searchPanel = new TripSearchPanel(demo.portNames, demo.defaultSearchDate, demo.scheduledDates);
-            var search = new TripSearchController(searchPanel, demo.tripSearchService,
-                    demo.inventoryService, new TripStatusEvents());
-            searchPanel.onSearch(search::search);
+    private static void preventConcurrentWrites() throws IOException {
+        var path = Files.createDirectories(AppContext.storagePath()).resolve("desktop.lock");
+        FileChannel channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        try {
+            var lock = channel.tryLock();
+            if (lock == null) {
+                throw new IOException("Ο φάκελος δεδομένων χρησιμοποιείται ήδη από άλλη εκτέλεση.");
+            }
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    lock.close();
+                    channel.close();
+                } catch (IOException failure) {
+                    System.getLogger(TucLinesApp.class.getName()).log(System.Logger.Level.WARNING,
+                            "Αποτυχία κλεισίματος του φακέλου δεδομένων", failure);
+                }
+            }, "storage-lock"));
+        } catch (IOException | RuntimeException failure) {
+            channel.close();
+            throw failure;
+        }
+    }
 
-            var bookingPanel = new BookingPanel();
-            var booking = BookingController.withCustomerSupplier(bookingPanel, demo.bookingService,
-                    demo::abandonPendingBooking, demo.routeCodeLookup, demo::getCurrentUser);
-            bookingPanel.onReserve(booking::reserve);
-            bookingPanel.onPay(booking::confirm);
+    private static void open(AppContext context, List<String> ports, LocalDate openingDate,
+            Set<LocalDate> dates, Function<String, String> portCode,
+            Function<String, String> routeCode, Function<String, Trip> tripByCode, TripStatusEvents tripEvents) {
+        UiTheme.installLookAndFeel();
 
-            var myBookingsPanel = new MyBookingsPanel();
-            var myBookings = new MyBookingsController(myBookingsPanel, demo.queryService, demo.bookingService);
-            myBookingsPanel.onRefresh(myBookings::refresh);
-            myBookingsPanel.onOpenBooking(myBookings::openBooking);
-            myBookingsPanel.onQuoteCategoryChange(myBookings::quoteCategoryChange);
-            myBookingsPanel.onConfirmCategoryChange(myBookings::confirmCategoryChange);
-            myBookingsPanel.onConfirmRename(myBookings::confirmRename);
-            myBookingsPanel.onConfirmCancellation(myBookings::confirmCancellation);
+        var searchPanel = new TripSearchPanel(ports, openingDate, dates);
+        var search = new TripSearchController(searchPanel, (from, to, date) ->
+                context.search.findTripCodes(portCode.apply(from), portCode.apply(to), date),
+                context.inventory, tripEvents);
+        searchPanel.onSearch(search::search);
 
-            var authPanel = new AuthPanel();
-            var profilePanel = new ProfilePanel();
-            var profile = new ProfileController(profilePanel, demo.accountService);
-            profilePanel.onRefresh(profile::refresh);
-            profilePanel.onSaveProfile(profile::updateProfile);
-            profilePanel.onSavePaymentMethod(profile::savePaymentMethod);
-            profilePanel.onRemovePaymentMethod(profile::removePaymentMethod);
+        var bookingPanel = new BookingPanel();
+        var booking = BookingController.withCustomerSupplier(bookingPanel, context.bookings,
+                (code, hold) -> context.bookings.abandonPendingBooking(code), routeCode, context::getCurrentUser);
+        bookingPanel.onReserve((people, vehicles) -> booking.reserve(people, vehicles, bookingPanel.promoCode()));
+        bookingPanel.onPay(booking::confirm);
 
-            var notificationsPanel = new NotificationsPanel();
-            var notifications = new NotificationsController(notificationsPanel, demo.notificationQueryService);
-            notificationsPanel.onRefresh(notifications::refresh);
+        var myBookingsPanel = new MyBookingsPanel();
+        var myBookings = new MyBookingsController(myBookingsPanel, context.bookingQueries, context.bookings);
+        myBookingsPanel.onRefresh(myBookings::refresh);
+        myBookingsPanel.onOpenBooking(myBookings::openBooking);
+        myBookingsPanel.onQuoteCategoryChange(myBookings::quoteCategoryChange);
+        myBookingsPanel.onConfirmCategoryChange(myBookings::confirmCategoryChange);
+        myBookingsPanel.onConfirmRename(myBookings::confirmRename);
+        myBookingsPanel.onConfirmCancellation(myBookings::confirmCancellation);
+        myBookingsPanel.onCancellationSelectionChanged(myBookings::resetCancellationCharge);
 
-            MainWindow[] holder = new MainWindow[1];
-            Role[] currentRole = { null };
-            var auth = new AuthController(authPanel, demo.accountService, account -> {
-                demo.setCurrentUser(account.username());
-                currentRole[0] = account.role();
-                holder[0].setSession(account);
-                holder[0].showHome();
+        var authPanel = new AuthPanel();
+        var profilePanel = new ProfilePanel();
+        var profile = new ProfileController(profilePanel, context.accounts);
+        profilePanel.onRefresh(profile::refresh);
+        profilePanel.onSaveProfile(profile::updateProfile);
+        profilePanel.onSavePaymentMethod(profile::savePaymentMethod);
+        profilePanel.onRemovePaymentMethod(profile::removePaymentMethod);
+
+        var notificationsPanel = new NotificationsPanel();
+        var notifications = new NotificationsController(notificationsPanel, context.notifications);
+        notificationsPanel.onRefresh(notifications::refresh);
+
+        MainWindow[] holder = new MainWindow[1];
+        Role[] currentRole = { null };
+        Runnable[] closeRoleWindows = { () -> { } };
+        var auth = new AuthController(authPanel, context.accounts, account -> {
+            context.setCurrentUser(account.username());
+            currentRole[0] = account.role();
+            holder[0].setSession(account);
+            holder[0].showHome();
+        });
+        authPanel.onLogin(auth::login);
+        authPanel.onRegister(auth::register);
+
+        var window = new MainWindow(
+                searchPanel, search::open, search::close,
+                bookingPanel, booking::open,
+                myBookingsPanel, myBookings::open, myBookings::close,
+                authPanel, auth::openLogin, auth::close,
+                profilePanel, profile::open, profile::close,
+                notificationsPanel, notifications::open, notifications::close,
+                () -> {
+                    context.setCurrentUser(null);
+                    currentRole[0] = null;
+                    closeRoleWindows[0].run();
+                    profilePanel.clear();
+                    notificationsPanel.clear();
+                    myBookingsPanel.clear();
+                    holder[0].setSession(null);
+                    holder[0].showHome();
+                },
+                () -> currentRole[0] == Role.CUSTOMER);
+        holder[0] = window;
+        window.setSession(null);
+        myBookingsPanel.onResumeBooking(code -> window.openRestoredBooking(() -> booking.resume(code, tripCode -> {
+            Trip restored = tripByCode.apply(tripCode);
+            return new TripSearchPanel.Selection(tripCode, portLabel(restored.getRoute().getDeparturePort()),
+                    portLabel(restored.getRoute().getArrivalPort()), restored.getDepartureDateTime().toLocalDate());
+        })));
+
+        bookingPanel.onBack(() -> booking.back(selection -> {
+            if (selection == null) {
+                window.showMyBookings();
+                return;
+            }
+            window.showSearch();
+            search.search(selection.origin(), selection.destination(), selection.departureDate());
+        }));
+        bookingPanel.onOpenMyBookings(window::showMyBookings);
+        window.onLeaveBooking(next -> booking.back(ignored -> next.run()));
+        window.keepPendingBookingsOnClose();
+        window.onLeaveMyBookings(myBookings::requestLeave);
+        window.onLeaveProfile(profile::requestLeave);
+        window.onLeaveAuth(auth::requestLeave);
+        closeRoleWindows[0] = wireRoleWindows(context, window, currentRole);
+        scheduleExpiry(context, window, booking, myBookings);
+        window.setVisible(true);
+    }
+
+    private static String portLabel(Port port) {
+        return port.getName() + " (" + port.getPortCode() + ")";
+    }
+
+    private static Runnable wireRoleWindows(AppContext context, MainWindow window, Role[] role) {
+        var fleetPanel = new FleetAdministrationPanel();
+        var fleetController = new FleetAdministrationController(fleetPanel,
+                new FleetAdministrationService(context.daos, context.inventory, context::getCurrentUser));
+        var fleetDialog = roleDialog(window, "Στόλος και τιμοκατάλογοι", fleetPanel);
+        window.onOpenFleet(() -> {
+            if (role[0] == Role.ADMIN) {
+                fleetController.open();
+                fleetDialog.setVisible(true);
+            }
+        });
+        var portPanel = new PortOperationsPanel();
+        var portController = new PortOperationsController(portPanel,
+                new PortOperationsService(context.daos, context::getCurrentUser, AppContext.CONFIG));
+        var portDialog = roleDialog(window, "Λειτουργίες λιμένα", portPanel);
+        window.onOpenPortOperations(() -> {
+            if (role[0] == Role.PORT_STAFF) {
+                portDialog.setVisible(true);
+            }
+        });
+        Runnable closeSimulation = () -> { };
+        if (context.simulation != null) {
+            var panel = new SimulationPanel(AppContext.DEMO_FROM, AppContext.DEMO_TO);
+            var controller = new SimulationController(panel, context.simulation, AppContext.DEMO_FROM,
+                    AppContext.DEMO_TO, () -> role[0] == Role.ADMIN);
+            var dialog = roleDialog(window, "Ωριαία προσομοίωση", panel);
+            window.onOpenSimulation(() -> {
+                if (role[0] == Role.ADMIN) {
+                    controller.open();
+                    dialog.setVisible(true);
+                }
             });
-            authPanel.onLogin(auth::login);
-            authPanel.onRegister(auth::register);
+            closeSimulation = () -> dialog.setVisible(false);
+        }
+        Runnable hideSimulation = closeSimulation;
+        return () -> {
+            fleetDialog.setVisible(false);
+            portController.close();
+            portDialog.setVisible(false);
+            hideSimulation.run();
+        };
+    }
 
-            var window = new MainWindow(
-                    searchPanel, search::open, search::close,
-                    bookingPanel, booking::open,
-                    myBookingsPanel, myBookings::open, myBookings::close,
-                    authPanel, auth::openLogin, auth::close,
-                    profilePanel, profile::open, profile::close,
-                    notificationsPanel, notifications::open, notifications::close,
-                    () -> {
-                        demo.setCurrentUser(null);
-                        currentRole[0] = null;
-                        profilePanel.clear();
-                        notificationsPanel.clear();
-                        myBookingsPanel.clear();
-                        holder[0].setSession(null);
-                        holder[0].showHome();
-                    },
-                    () -> currentRole[0] == Role.CUSTOMER);
-            holder[0] = window;
-            window.setSession(null);
+    private static JDialog roleDialog(MainWindow window, String title, JPanel content) {
+        var dialog = new JDialog(window, title);
+        dialog.setContentPane(content);
+        dialog.pack();
+        dialog.setLocationRelativeTo(window);
+        return dialog;
+    }
 
-            bookingPanel.onBack(() -> booking.back(selection -> {
-                window.showSearch();
-                search.search(selection.origin(), selection.destination(), selection.departureDate());
-            }));
-            bookingPanel.onOpenMyBookings(window::showMyBookings);
-            window.onLeaveBooking(next -> booking.back(ignored -> next.run()));
-            window.onLeaveMyBookings(myBookings::requestLeave);
-            window.onLeaveProfile(profile::requestLeave);
-            window.onLeaveAuth(auth::requestLeave);
-            window.setVisible(true);
+    private static void scheduleExpiry(AppContext context, MainWindow window, BookingController booking,
+            MyBookingsController myBookings) {
+        var executor = Executors.newSingleThreadScheduledExecutor(task -> {
+            var timer = new Thread(task, "booking-expiry");
+            timer.setDaemon(true);
+            return timer;
+        });
+        executor.scheduleWithFixedDelay(() -> {
+            try {
+                var expired = context.bookings.expireOverdueBookings();
+                if (!expired.isEmpty()) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (window.isDisplayable()) {
+                            booking.onExpired(expired);
+                            myBookings.refreshAfterExpiry();
+                        }
+                    });
+                }
+            } catch (BookingException failure) {
+                System.getLogger(TucLinesApp.class.getName()).log(System.Logger.Level.WARNING,
+                        "Αποτυχία λήξης κράτησης", failure);
+            }
+        }, 1, 1, TimeUnit.SECONDS);
+        window.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent event) {
+                executor.shutdown();
+            }
         });
     }
 }

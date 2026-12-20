@@ -1,0 +1,130 @@
+package gr.tuc.tuclines.integration;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+import gr.tuc.plh302.mock.MockServerClient;
+import gr.tuc.plh302.mock.MockServerException;
+import gr.tuc.plh302.mock.SimpleJson;
+import gr.tuc.tuclines.interfaces.BookingException;
+import gr.tuc.tuclines.interfaces.PaymentRequest;
+import gr.tuc.tuclines.interfaces.RefundRequest;
+import gr.tuc.tuclines.model.booking.TransactionStatus;
+import gr.tuc.tuclines.model.users.PaymentMethodType;
+
+class MockPaymentGatewayTest {
+    private static final LocalDateTime NOW = LocalDateTime.of(2027, 7, 5, 12, 0);
+
+    @Test
+    void retriesCardWithTheSameKeyAndRefundsItsCharge() throws BookingException {
+        var keys = new ArrayList<String>();
+        var payloads = new ArrayList<String>();
+        var client = new MockServerClient("http://localhost", "test-key", 1) {
+            @Override
+            public String pelagosCreateCharge(String body, String key) throws MockServerException {
+                keys.add(key);
+                payloads.add(body);
+                if (keys.size() < 3) {
+                    throw new MockServerException(503, null, "unavailable");
+                }
+                assertEquals(12550L, SimpleJson.parseObject(body).get("amount"));
+                return """
+                        {"id":"ch_1","status":"succeeded","reference":"%s","currency":"eur","amount":12550}
+                        """.formatted(key);
+            }
+
+            @Override
+            public String pelagosCreateRefund(String body, String key) {
+                assertEquals("ch_1", SimpleJson.parseObject(body).get("charge"));
+                return """
+                        {"id":"re_1","status":"succeeded","charge":"ch_1","currency":"eur","amount":5050}
+                        """;
+            }
+        };
+        var gateway = new MockPaymentGateway(client, () -> NOW);
+        UUID chargeId = UUID.randomUUID();
+        var request = new PaymentRequest("BK1", new BigDecimal("125.50"), PaymentMethodType.CARD);
+        var charge = gateway.charge(request, chargeId);
+        assertEquals(NOW, charge.paidAt());
+        assertEquals(TransactionStatus.SUCCEEDED, charge.status());
+        assertEquals(charge, gateway.charge(request, chargeId));
+        assertEquals(List.of(chargeId.toString(), chargeId.toString(), chargeId.toString()), keys);
+        assertEquals(1, payloads.stream().distinct().count());
+        var refund = gateway.refund(new RefundRequest("BK1", new BigDecimal("50.50"), "Ακύρωση"), UUID.randomUUID());
+        assertEquals(TransactionStatus.SUCCEEDED, refund.status());
+        assertEquals(new BigDecimal("50.50"), refund.amount());
+    }
+
+    @Test
+    void rejectsSuccessfulResponseForAnotherReference() {
+        var client = new MockServerClient("http://localhost", "test-key", 1) {
+            @Override
+            public String pelagosCreateCharge(String body, String key) {
+                return """
+                        {"id":"ch_1","status":"succeeded","reference":"wrong","currency":"eur","amount":12550}
+                        """;
+            }
+        };
+        var gateway = new MockPaymentGateway(client, () -> NOW);
+        var request = new PaymentRequest("BK1", new BigDecimal("125.50"), PaymentMethodType.CARD);
+        assertEquals(BookingException.Reason.PAYMENT_UNRESOLVED,
+                assertThrows(BookingException.class, () -> gateway.charge(request, UUID.randomUUID())).reason());
+    }
+
+    @Test
+    void irisWaitsForFinalStatusThenRefundsThroughErmis() throws BookingException {
+        UUID attempt = UUID.randomUUID();
+        var client = new MockServerClient("http://localhost", "test-key", 1) {
+            private int polls;
+
+            @Override
+            public String ermisCreatePayment(String xml) {
+                org.junit.jupiter.api.Assertions.assertTrue(xml.contains(attempt.toString()));
+                return irisResponse(attempt, "EKKREMEI");
+            }
+
+            @Override
+            public String ermisGetPayment(String code) {
+                assertEquals("EG1", code);
+                return irisResponse(attempt, ++polls == 1 ? "EKKREMEI" : "EGKRITHIKE");
+            }
+
+            @Override
+            public String ermisRefund(String code, String xml) {
+                assertEquals("EG1", code);
+                var match = java.util.regex.Pattern.compile("<monadikos_kodikos>([^<]+)</monadikos_kodikos>")
+                        .matcher(xml);
+                org.junit.jupiter.api.Assertions.assertTrue(match.find());
+                return """
+                        <apantisi><apotelesma>OK</apotelesma>
+                        <epistrofi kodikos="ER1" monadikos_kodikos="%s" pliromi="EG1" poso="50,50"/>
+                        </apantisi>
+                        """.formatted(match.group(1));
+            }
+        };
+        var gateway = new MockPaymentGateway(client, () -> NOW);
+        var payment = gateway.charge(new PaymentRequest("BK1", new BigDecimal("125.50"), PaymentMethodType.IRIS), attempt);
+        assertEquals(TransactionStatus.SUCCEEDED, payment.status());
+        assertEquals("EG1", payment.transactionId());
+        UUID refundId = UUID.randomUUID();
+        var request = new RefundRequest("BK1", new BigDecimal("50.50"), "Ακύρωση");
+        var refund = gateway.refund(request, refundId);
+        assertEquals(refund, gateway.refund(request, refundId));
+        assertEquals(TransactionStatus.SUCCEEDED, refund.status());
+    }
+
+    private static String irisResponse(UUID reference, String status) {
+        return """
+                <apantisi><apotelesma>OK</apotelesma><synallagi kodikos="EG1"
+                monadikos_kodikos="%s" methodos="IRIS" katastasi="%s" poso="125,50" nomisma="EUR"/>
+                </apantisi>
+                """.formatted(reference, status);
+    }
+}

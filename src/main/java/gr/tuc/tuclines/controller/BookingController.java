@@ -82,7 +82,26 @@ public final class BookingController {
         view.open(selection);
     }
 
+    public void resume(String code, Function<String, TripSearchPanel.Selection> selection) {
+        if (busy || pending != null) {
+            return;
+        }
+        trip = null;
+        view.clearForResume();
+        String customer = customerSupplier.get();
+        run("Ανάκτηση προσωρινής κράτησης…", () -> bookings.resumePending(code, customer), restored -> {
+            trip = selection.apply(restored.hold().tripCode());
+            view.open(trip);
+            pending = restored;
+            view.showQuote(restored);
+        }, this::showFailure, this::showUnexpectedFailure);
+    }
+
     public void reserve(List<PassengerRequest> passengers, List<VehicleRequest> vehicles) {
+        reserve(passengers, vehicles, null);
+    }
+
+    public void reserve(List<PassengerRequest> passengers, List<VehicleRequest> vehicles, String promoCode) {
         if (busy || pending != null || trip == null) {
             return;
         }
@@ -95,7 +114,7 @@ public final class BookingController {
         run("Δέσμευση θέσεων…",
                 () -> bookings.createBooking(new BookingRequest(selection.tripCode(),
                         routeCode.apply(selection.tripCode()), selection.departureDate(), currentCustomer,
-                        passengers, vehicles, null)),
+                        passengers, vehicles, promoCode)),
                 booking -> {
                     pending = booking;
                     view.showQuote(booking);
@@ -149,6 +168,13 @@ public final class BookingController {
                     }
                 },
                 this::showUnexpectedFailure);
+    }
+
+    public void onExpired(List<String> codes) {
+        if (!busy && pending != null && codes.contains(pending.bookingCode())) {
+            pending = null;
+            view.showForm("Η δέσμευση έληξε. Δέσμευσε ξανά τις θέσεις.");
+        }
     }
 
     private void handlePaymentFailure(BookingException failure) {

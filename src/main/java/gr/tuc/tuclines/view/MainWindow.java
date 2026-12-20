@@ -94,6 +94,10 @@ public final class MainWindow extends JFrame {
         shell.onLeaveBooking(guard);
     }
 
+    public void keepPendingBookingsOnClose() {
+        shell.keepPendingBookingsOnClose = true;
+    }
+
     public void onLeaveMyBookings(Consumer<Runnable> guard) {
         shell.onLeaveMyBookings(guard);
     }
@@ -104,6 +108,21 @@ public final class MainWindow extends JFrame {
 
     public void onLeaveAuth(Consumer<Runnable> guard) {
         shell.onLeaveAuth(guard);
+    }
+
+    public void onOpenSimulation(Runnable action) {
+        shell.simulationAction = action;
+        shell.rebuildHomeCards();
+    }
+
+    public void onOpenFleet(Runnable action) {
+        shell.fleetAction = action;
+        shell.rebuildHomeCards();
+    }
+
+    public void onOpenPortOperations(Runnable action) {
+        shell.portOperationsAction = action;
+        shell.rebuildHomeCards();
     }
 
     public void setSession(AccountInfo session) {
@@ -120,6 +139,12 @@ public final class MainWindow extends JFrame {
 
     public void showMyBookings() {
         shell.showMyBookings();
+    }
+
+    public void openRestoredBooking(Runnable open) {
+        shell.leaveCurrentNonBookingScreen();
+        shell.setActiveScreen(BOOKING);
+        open.run();
     }
 
     public void showAuth() {
@@ -142,6 +167,10 @@ public final class MainWindow extends JFrame {
         private final CardLayout layout = new CardLayout();
         private final JPanel screens = new JPanel(layout);
         private final JPanel homeCards = new JPanel();
+        private boolean keepPendingBookingsOnClose;
+        private Runnable simulationAction;
+        private Runnable fleetAction;
+        private Runnable portOperationsAction;
         private final Runnable openSearch;
         private final Runnable closeSearch;
         private final Runnable openMyBookings;
@@ -315,7 +344,7 @@ public final class MainWindow extends JFrame {
         }
 
         void onWindowClosed() {
-            if (BOOKING.equals(activeScreen)) {
+            if (BOOKING.equals(activeScreen) && !keepPendingBookingsOnClose) {
                 leaveBookingGuard.accept(() -> { });
             }
             closeSearch.run();
@@ -439,7 +468,7 @@ public final class MainWindow extends JFrame {
                         "Προβολή όλων των ειδοποιήσεων για τα δρομολόγια και τις κρατήσεις σας.",
                         notificationsButton));
             } else if (currentSession.role() == Role.PORT_STAFF) {
-                homeCards.setLayout(new GridLayout(1, 2, 20, 20));
+                homeCards.setLayout(new GridLayout(1, portOperationsAction == null ? 2 : 3, 20, 20));
                 homeCards.add(infoCard(
                         "Προσωπικό Λιμένα",
                         "Επιβεβαίωση check-in και παρακολούθηση επιβίβασης λιμένα (" + currentSession.username() + ")."));
@@ -447,8 +476,15 @@ public final class MainWindow extends JFrame {
                         "Δρομολόγια & Διαθεσιμότητα",
                         "Αναζήτηση δρομολογίων και έλεγχος διαθεσιμότητας θέσεων/οχημάτων.",
                         searchButton));
+                if (portOperationsAction != null) {
+                    var portOperations = UiTheme.primaryButton("Λειτουργίες λιμένα");
+                    portOperations.setName("openPortOperations");
+                    portOperations.addActionListener(event -> portOperationsAction.run());
+                    homeCards.add(actionCard("Λειτουργίες λιμένα",
+                            "Check-in εισιτηρίων και καταχώριση αναχώρησης ή άφιξης.", portOperations));
+                }
             } else {
-                homeCards.setLayout(new GridLayout(1, 2, 20, 20));
+                homeCards.setLayout(new GridLayout(0, 2, 20, 20));
                 homeCards.add(infoCard(
                         "Διαχειριστής Συστήματος",
                         "Διαχείριση δικτύου δρομολογίων, πρακτορείων και ρυθμίσεων (" + currentSession.username() + ")."));
@@ -456,6 +492,20 @@ public final class MainWindow extends JFrame {
                         "Δρομολόγια & Διαθεσιμότητα",
                         "Προβολή δρομολογίων, διαθεσιμότητας και καταστάσεων απόπλου.",
                         searchButton));
+                if (simulationAction != null) {
+                    var simulation = UiTheme.primaryButton("Προσομοίωση");
+                    simulation.setName("openSimulation");
+                    simulation.addActionListener(event -> simulationAction.run());
+                    homeCards.add(actionCard("Ωριαία προσομοίωση",
+                            "Επιλογή σεναρίου και εκτέλεση ωριαίων βημάτων.", simulation));
+                }
+                if (fleetAction != null) {
+                    var fleet = UiTheme.primaryButton("Στόλος και τιμοκατάλογοι");
+                    fleet.setName("openFleet");
+                    fleet.addActionListener(event -> fleetAction.run());
+                    homeCards.add(actionCard("Διαχείριση στόλου και ναύλων",
+                            "Πλοία, χωρητικότητα, ανάθεση δρομολογίων και εποχικοί ναύλοι.", fleet));
+                }
             }
             homeCards.revalidate();
             homeCards.repaint();

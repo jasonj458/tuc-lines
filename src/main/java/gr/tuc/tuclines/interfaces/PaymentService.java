@@ -1,6 +1,8 @@
 package gr.tuc.tuclines.interfaces;
 
 import java.util.UUID;
+import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.users.PaymentMethodType;
 
 /**
  * Χρέωση και επιστροφή χρημάτων για κρατήσεις.
@@ -8,6 +10,12 @@ import java.util.UUID;
  * συναλλαγή χρησιμοποιείται PAYMENT_UNRESOLVED και δεν γίνεται αυτόματη επανάληψη.
  */
 public interface PaymentService {
+
+    default void restore(Booking booking, PaymentMethodType method) { }
+
+    default String origin(PaymentMethodType method) {
+        return null;
+    }
 
     /**
      * Χρεώνει το ποσό του αιτήματος και επιστρέφει απόδειξη.

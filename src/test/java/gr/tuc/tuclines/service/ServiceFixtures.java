@@ -84,6 +84,7 @@ final class ServiceFixtures {
         } else if (category == PassengerCategory.INFANT) {
             born = LocalDate.of(2025, 1, 1);        // 2 ετών
         }
-        return new PassengerRequest(name, born, category, seat, null, null);
+        String proof = category.requiresDiscountDocument() ? "TEST-123" : null;
+        return new PassengerRequest(name, born, category, seat, proof, null);
     }
 }

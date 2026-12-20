@@ -244,6 +244,27 @@ public class Route {
         }
     }
 
+    public RouteTariff putRouteTariff(RouteTariff tariff) {
+        synchronized (CompositionOwnership.LOCK) {
+            if (tariff.getOwner() != null && tariff.getOwner() != this) {
+                throw new IllegalStateException("tariff already belongs to another route");
+            }
+            for (int i = 0; i < routeTariffs.size(); i++) {
+                RouteTariff previous = routeTariffs.get(i);
+                if (previous.getCategoryType() == tariff.getCategoryType()
+                        && previous.getCategoryName().equals(tariff.getCategoryName())
+                        && previous.getSeason() == tariff.getSeason()) {
+                    previous.setOwner(null);
+                    tariff.setOwner(this);
+                    routeTariffs.set(i, tariff);
+                    return previous;
+                }
+            }
+            addRouteTariff(tariff);
+            return null;
+        }
+    }
+
     /**
      * Checks the {@code 1..*} multiplicity of Fig. 8.1: a route must have at least one
      * {@link RouteTariff}.

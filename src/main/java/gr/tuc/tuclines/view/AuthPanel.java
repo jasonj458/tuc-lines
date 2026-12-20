@@ -159,12 +159,7 @@ public final class AuthPanel extends JPanel {
         buttons.add(loginSubmit);
         buttons.add(switchToRegister);
 
-        var demoHint = new JLabel("<html><body style='width:440px'>Δοκιμαστικοί λογαριασμοί:<br>demo-customer / demo123 · port-staff / staff123 · admin / admin123</body></html>");
-        demoHint.setForeground(UiTheme.TEXT_SECONDARY);
-        demoHint.setFont(demoHint.getFont().deriveFont(java.awt.Font.PLAIN, 12f));
-
         footer.add(buttons, BorderLayout.NORTH);
-        footer.add(demoHint, BorderLayout.SOUTH);
         card.add(footer, BorderLayout.SOUTH);
         return card;
     }

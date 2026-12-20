@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.Optional;
 
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
 import gr.tuc.tuclines.interfaces.AgencyDAO;
@@ -25,9 +27,8 @@ import gr.tuc.tuclines.interfaces.UserDAO;
  * προγράμματος και αλλάζει ο διαχειριστής: {@code ports.json}, {@code ships.json},
  * {@code routes.json}, {@code users.json}, {@code agencies.json}.</p>
  *
- * <p>Τα δεδομένα της εκτέλεσης (δρομολόγια, κρατήσεις, αιτήματα πρακτορείων, ειδοποιήσεις,
- * εκκρεμείς κλήσεις) μένουν στη μνήμη, γιατί κάθε προσομοίωση ξεκινά από την αρχή του
- * σεναρίου της. Τα services δεν βλέπουν τη διαφορά: ζητούν πάντα DAO από το factory.</p>
+ * <p>Οι κρατήσεις και τα δρομολόγια διατηρούνται στο {@code bookings.json} και στο {@code trips.json}.
+ * Τα εισερχόμενα αιτήματα, οι ειδοποιήσεις και οι εκκρεμείς κλήσεις μιας εκτέλεσης μένουν στη μνήμη.</p>
  *
  * <p>Τα DAO δημιουργούνται με τη σειρά των σχέσεων: πρώτα λιμάνια και πλοία, μετά οι γραμμές
  * και οι χρήστες που δείχνουν σε αυτά.</p>
@@ -39,6 +40,9 @@ public final class JsonDAOFactory extends DAOFactory {
     private final RouteDAO routeDAO;
     private final UserDAO userDAO;
     private final AgencyDAO agencyDAO;
+    private final TripDAO tripDAO;
+    private final BookingDAO bookingDAO;
+    private final JsonSnapshots<ClockSnapshot> clock;
     private final InMemoryDAOFactory runtime = new InMemoryDAOFactory();
 
     /**
@@ -56,7 +60,24 @@ public final class JsonDAOFactory extends DAOFactory {
         routeDAO = new JsonRouteDAO(folder.resolve("routes.json"), portDAO, shipDAO);
         userDAO = new JsonUserDAO(folder.resolve("users.json"), portDAO);
         agencyDAO = new JsonAgencyDAO(folder.resolve("agencies.json"));
+        tripDAO = new JsonTripDAO(folder.resolve("trips.json"), routeDAO, shipDAO);
+        bookingDAO = new JsonBookingDAO(folder.resolve("bookings.json"), tripDAO, userDAO, agencyDAO);
+        clock = new JsonSnapshots<>(folder.resolve("clock.json"), ClockSnapshot.class, ignored -> "simulation");
     }
+
+    public Optional<LocalDateTime> simulationTime() {
+        return clock.findById("simulation").map(ClockSnapshot::time);
+    }
+
+    public void saveSimulationTime(LocalDateTime time) {
+        if (time == null) {
+            clock.delete("simulation");
+        } else {
+            clock.save("simulation", new ClockSnapshot(time));
+        }
+    }
+
+    private record ClockSnapshot(LocalDateTime time) { }
 
     @Override
     public PortDAO getPortDAO() {
@@ -85,12 +106,12 @@ public final class JsonDAOFactory extends DAOFactory {
 
     @Override
     public TripDAO getTripDAO() {
-        return runtime.getTripDAO();
+        return tripDAO;
     }
 
     @Override
     public BookingDAO getBookingDAO() {
-        return runtime.getBookingDAO();
+        return bookingDAO;
     }
 
     @Override

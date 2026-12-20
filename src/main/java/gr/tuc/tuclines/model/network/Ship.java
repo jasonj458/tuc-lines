@@ -149,6 +149,25 @@ public class Ship {
         }
     }
 
+    /** Αλλάζει τις προδιαγραφές χωρίς να αποσυνδέει γραμμές και δρομολόγια από το πλοίο. */
+    public void applySpecifications(Ship specification) {
+        specification.validate();
+        synchronized (CompositionOwnership.LOCK) {
+            var seats = specification.getSeatCapacities().stream()
+                    .map(capacity -> new ShipSeatCapacity(capacity.getSeatCategory(), capacity.getTotalSeats())).toList();
+            var vehicles = specification.getVehicleCapacities().stream()
+                    .map(capacity -> new ShipVehicleCapacity(capacity.getVehicleCategory(), capacity.getTotalSpots())).toList();
+            setName(specification.getName());
+            setGettingReadyTime(specification.getGettingReadyTime());
+            seatCapacities.forEach(capacity -> capacity.setOwner(null));
+            vehicleCapacities.forEach(capacity -> capacity.setOwner(null));
+            seatCapacities.clear();
+            vehicleCapacities.clear();
+            seats.forEach(this::addSeatCapacity);
+            vehicles.forEach(this::addVehicleCapacity);
+        }
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {

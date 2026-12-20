@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.service;
 
+import gr.tuc.tuclines.interfaces.BookingDAO;
+import gr.tuc.tuclines.model.booking.BookingStatus;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
@@ -90,7 +92,8 @@ public class AgencyRequestService {
         final Trip trip;
         final String bookingCode;
         final AgencyRequestDetails reserved;           // το αρχικό RESERVE
-        final Hold hold;
+        final String agencyRef;
+        Hold hold;
         Booking booking;                               // μετά το ISSUE
         final Map<Integer, PassengerTicket> passengers = new HashMap<>();    // index του πρακτορείου → εισιτήριο
         final Map<Integer, VehicleTicket> vehicles = new HashMap<>();
@@ -98,10 +101,16 @@ public class AgencyRequestService {
         final Set<PassengerTicket> withoutSeat = new HashSet<>();           // βρέφη χωρίς θέση
 
         Reservation(Agency agency, Trip trip, String bookingCode, AgencyRequestDetails reserved, Hold hold) {
+            this(agency, trip, bookingCode, reserved, reserved.agencyRef(), hold);
+        }
+
+        Reservation(Agency agency, Trip trip, String bookingCode, AgencyRequestDetails reserved, String agencyRef,
+                Hold hold) {
             this.agency = agency;
             this.trip = trip;
             this.bookingCode = bookingCode;
             this.reserved = reserved;
+            this.agencyRef = agencyRef;
             this.hold = hold;
         }
     }
@@ -124,6 +133,58 @@ public class AgencyRequestService {
         this.pricing = Objects.requireNonNull(pricing, "pricing");
         this.refunds = Objects.requireNonNull(refunds, "refunds");
         this.priority = Objects.requireNonNull(priority, "priority");
+        if (inventory instanceof TripInventoryService service) {
+            for (Booking booking : daos.getBookingDAO().findAll()) {
+                daos.getBookingDAO().agencyRecovery(booking.getBookingCode())
+                        .ifPresent(saved -> recover(service, booking, saved));
+            }
+            for (BookingDAO.AgencyHold pending : daos.getBookingDAO().agencyHolds()) {
+                if (now().isAfter(pending.hold().expiresAt())
+                        || daos.getBookingDAO().findById(pending.bookingCode()).isPresent()) {
+                    daos.getBookingDAO().deleteAgencyHold(pending.bookingCode());
+                    continue;
+                }
+                Agency agency = daos.getAgencyDAO().findById(pending.agencyCode()).orElseThrow();
+                Trip trip = daos.getTripDAO().findById(pending.hold().tripCode()).orElseThrow();
+                Hold hold = service.recover(pending.bookingCode(), pending.hold(), unitsOf(pending.details()), false);
+                var reservation = new Reservation(agency, trip, pending.bookingCode(), pending.details(), hold);
+                reservations.put(key(agency, reservation.agencyRef), reservation);
+            }
+        }
+    }
+
+    private void recover(TripInventoryService service, Booking booking, BookingDAO.AgencyRecovery saved) {
+        var reservation = new Reservation(booking.getAgency(), booking.getTrip(), booking.getBookingCode(),
+                null, saved.agencyRef(), saved.hold());
+        reservation.booking = booking;
+        var tickets = new HashMap<String, Ticket>();
+        booking.getTickets().forEach(ticket -> tickets.put(ticket.getTicketNumber(), ticket));
+        saved.passengers().forEach((index, number) ->
+                reservation.passengers.put(index, (PassengerTicket) Objects.requireNonNull(tickets.get(number))));
+        saved.vehicles().forEach((index, number) ->
+                reservation.vehicles.put(index, (VehicleTicket) Objects.requireNonNull(tickets.get(number))));
+        saved.cabins().forEach((number, cabin) ->
+                reservation.cabinOf.put((PassengerTicket) Objects.requireNonNull(tickets.get(number)), cabin));
+        saved.withoutSeat().forEach(number -> reservation.withoutSeat.add(
+                (PassengerTicket) Objects.requireNonNull(tickets.get(number))));
+        if (booking.getStatus() == BookingStatus.CONFIRMED) {
+            unitsOf(reservation, active(reservation)).ifPresent(request ->
+                    reservation.hold = service.recover(booking.getBookingCode(), saved.hold(), request, true));
+        }
+        reservations.put(key(booking.getAgency(), saved.agencyRef()), reservation);
+    }
+
+    private void save(Reservation r) {
+        var passengers = new HashMap<Integer, String>();
+        var vehicles = new HashMap<Integer, String>();
+        var cabins = new HashMap<String, String>();
+        var withoutSeat = new HashSet<String>();
+        r.passengers.forEach((index, ticket) -> passengers.put(index, ticket.getTicketNumber()));
+        r.vehicles.forEach((index, ticket) -> vehicles.put(index, ticket.getTicketNumber()));
+        r.cabinOf.forEach((ticket, cabin) -> cabins.put(ticket.getTicketNumber(), cabin));
+        r.withoutSeat.forEach(ticket -> withoutSeat.add(ticket.getTicketNumber()));
+        daos.getBookingDAO().saveAgency(r.booking, new BookingDAO.AgencyRecovery(
+                r.agencyRef, r.hold, passengers, vehicles, cabins, withoutSeat));
     }
 
     /** Ο διαχειριστής αλλάζει πολιτική προτεραιότητας· ισχύει από την επόμενη παρτίδα. */
@@ -141,7 +202,7 @@ public class AgencyRequestService {
                 releaseQuietly(r);
             }
         }
-        reservations.clear();
+        reservations.values().removeIf(reservation -> reservation.booking == null);
         processed.clear();
     }
 
@@ -207,7 +268,7 @@ public class AgencyRequestService {
                         r.booking.tripCancelled();
                         addDebt(r.agency, total.negate());
                     });
-                    daos.getBookingDAO().save(r.bookingCode, r.booking);
+                    save(r);
                     cancelled.add(r.bookingCode);
                 }
             } catch (BookingException e) {
@@ -274,6 +335,13 @@ public class AgencyRequestService {
         }
         Hold hold = inventory.hold(trip.getTripCode(), wanted, RESERVATION_HOLD, trip.getDepartureDateTime());
         Reservation reservation = new Reservation(agency, trip, newBookingCode(), details, hold);
+        try {
+            daos.getBookingDAO().saveAgencyHold(new BookingDAO.AgencyHold(agency.getAgencyCode(),
+                    reservation.bookingCode, details, hold));
+        } catch (RuntimeException failed) {
+            releaseQuietly(reservation);
+            throw failed;
+        }
         reservations.put(key, reservation);
         return AgencyRequestResult.accepted(request.getRequestId(), reservation.bookingCode, null,
                 debt(agency), now());
@@ -367,7 +435,7 @@ public class AgencyRequestService {
             if (e instanceof BookingException be) {
                 if (be.reason() == BookingException.Reason.HOLD_NOT_FOUND
                         || be.reason() == BookingException.Reason.HOLD_EXPIRED) {
-                    reservations.values().remove(r);      // ληγμένη δέσμευση: δεν μένει πια στη λίστα
+                    discardHold(r);
                     throw new BookingException("Η δέσμευση έληξε", BookingException.Reason.HOLD_EXPIRED);
                 }
                 throw be;
@@ -375,7 +443,8 @@ public class AgencyRequestService {
             throw (RuntimeException) e;
         }
         r.booking = booking;
-        daos.getBookingDAO().save(r.bookingCode, booking);
+        save(r);
+        daos.getBookingDAO().deleteAgencyHold(r.bookingCode);
         return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, charge, debt(agency), now());
     }
 
@@ -393,7 +462,7 @@ public class AgencyRequestService {
         boolean whole = details.passengerIndexes().isEmpty() && details.vehicleIndexes().isEmpty();
         if (r.booking == null) {
             if (!now().isBefore(r.hold.expiresAt())) {
-                reservations.values().remove(r);
+                discardHold(r);
                 return rejected(request, "Η δέσμευση έληξε");
             }
             if (!whole) {
@@ -440,7 +509,7 @@ public class AgencyRequestService {
             }
             addDebt(agency, total.negate());
         });
-        daos.getBookingDAO().save(r.bookingCode, r.booking);
+        save(r);
         return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, credit.negate(), debt(agency), now);
     }
 
@@ -709,7 +778,14 @@ public class AgencyRequestService {
         } catch (BookingException e) {
             // είχε ήδη λήξει: οι θέσεις είναι ήδη ελεύθερες
         }
+        discardHold(r);
+    }
+
+    private void discardHold(Reservation r) {
         reservations.values().remove(r);
+        if (r.booking == null) {
+            daos.getBookingDAO().deleteAgencyHold(r.bookingCode);
+        }
     }
 
     private void addDebt(Agency agency, BigDecimal amount) {
@@ -747,10 +823,11 @@ public class AgencyRequestService {
     }
 
     private String newBookingCode() {
+        var activeCodes = reservations.values().stream().map(reservation -> reservation.bookingCode).toList();
         String code;
         do {
             code = String.format("AG%04d", nextCode++);              // εξαψήφιος, π.χ. AG0001
-        } while (daos.getBookingDAO().findById(code).isPresent());
+        } while (activeCodes.contains(code) || daos.getBookingDAO().findById(code).isPresent());
         return code;
     }
 

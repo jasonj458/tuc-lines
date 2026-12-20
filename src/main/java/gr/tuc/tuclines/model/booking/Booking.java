@@ -53,6 +53,23 @@ public class Booking {
         }
     }
 
+    /** Επαναφέρει την αποθηκευμένη κατάσταση χωρίς να επανεκτελεί πληρωμή ή ακύρωση. */
+    public static Booking restore(String code, Trip trip, LocalDateTime createdAt, LocalDateTime expiresAt,
+            BookingStatus status) {
+        var booking = new Booking(code, trip, createdAt, expiresAt);
+        booking.status = Objects.requireNonNull(status);
+        return booking;
+    }
+
+    /** Κατά τη φόρτωση, η κατάσταση του εισιτηρίου ανήκει ήδη στην αποθηκευμένη κράτηση. */
+    public synchronized void restoreTicket(Ticket ticket, TicketStatus status, boolean checkedIn) {
+        if (checkedIn) {
+            ticket.checkIn();
+        }
+        ticket.setStatus(status);
+        addTicket(ticket);
+    }
+
     /** Προσθέτει εισιτήριο και ενημερώνει το συνολικό ποσό. */
     public synchronized void addTicket(Ticket ticket) {
         Objects.requireNonNull(ticket, "ticket is required");

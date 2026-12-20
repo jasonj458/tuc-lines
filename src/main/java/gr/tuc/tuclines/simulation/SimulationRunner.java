@@ -14,6 +14,7 @@ import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.IntegrationException;
 import gr.tuc.tuclines.interfaces.ResultsReport;
 import gr.tuc.tuclines.interfaces.ScenarioService;
+import gr.tuc.tuclines.interfaces.ScenarioInfo;
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.interfaces.WeatherService;
 import gr.tuc.tuclines.model.network.Trip;
@@ -38,6 +39,16 @@ import gr.tuc.tuclines.service.WeatherDisruptionService;
  * Όλα διαβάζουν το ίδιο ρολόι, άρα και η ένδειξη ώρας του GUI (SystemClock.now()) συμφωνεί.
  */
 public class SimulationRunner {
+
+    private java.util.function.Consumer<LocalDateTime> checkpoint = ignored -> { };
+
+    public synchronized void onTimeCheckpoint(java.util.function.Consumer<LocalDateTime> checkpoint) {
+        this.checkpoint = Objects.requireNonNull(checkpoint);
+    }
+
+    public List<ScenarioInfo> listScenarios() throws IntegrationException {
+        return scenarios.listScenarios();
+    }
 
     private final ScenarioService scenarios;
     private final WeatherService weatherService;
@@ -92,6 +103,7 @@ public class SimulationRunner {
         clock.setTime(startTime);
         lastWeatherFetch = startTime;
         lastAgencyFetch = startTime;
+        checkpoint.accept(startTime);
     }
 
     /** Ενεργοποιεί τη δήλωση των πωλήσεων και ακυρώσεων πελατών στο τέλος κάθε βήματος. */
@@ -109,6 +121,7 @@ public class SimulationRunner {
             clock.useRealTime();
             lastWeatherFetch = null;
             lastAgencyFetch = null;
+            checkpoint.accept(null);
         }
     }
 
@@ -130,6 +143,7 @@ public class SimulationRunner {
         if (salesReporter != null) {
             events.addAll(salesReporter.report());         // μετά τις λήξεις, ώστε να δηλωθούν κι αυτές
         }
+        checkpoint.accept(now);
         return events;
     }
 

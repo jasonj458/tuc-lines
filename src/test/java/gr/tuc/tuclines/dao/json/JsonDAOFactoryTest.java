@@ -145,7 +145,7 @@ class JsonDAOFactoryTest {
     }
 
     @Test
-    void tripsAreCreatedInMemoryFromTheJsonRoutes() {
+    void tripsAreReloadedWithTheSameRouteAndShipReferences() {
         new LegacyImporter(new JsonDAOFactory(folder)).importFolder(Path.of("data/demo/legacy"));
         JsonDAOFactory daos = new JsonDAOFactory(folder);
 
@@ -153,9 +153,13 @@ class JsonDAOFactoryTest {
                 .createTrips(LocalDate.of(2027, 7, 6), LocalDate.of(2027, 7, 6));
 
         assertEquals(8, created);          // 6 καθημερινά πρότυπα + T401/T402 την Τρίτη
-        assertFalse(Files.exists(folder.resolve("trips.json")));
-        assertSame(daos.getRouteDAO().findById("T101").orElseThrow(),
-                daos.getTripDAO().findById("T101-20270706").orElseThrow().getRoute());
+        assertTrue(Files.exists(folder.resolve("trips.json")));
+        JsonDAOFactory reopened = new JsonDAOFactory(folder);
+        var restored = reopened.getTripDAO().findById("T101-20270706").orElseThrow();
+        assertSame(reopened.getRouteDAO().findById("T101").orElseThrow(), restored.getRoute());
+        assertSame(reopened.getShipDAO().findById(restored.getShip().getShipId()).orElseThrow(), restored.getShip());
+        assertEquals(0, new TimetableGenerator(reopened.getRouteDAO(), reopened.getTripDAO())
+                .createTrips(LocalDate.of(2027, 7, 6), LocalDate.of(2027, 7, 6)));
     }
 
     @Test

@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -17,6 +18,7 @@ import gr.tuc.tuclines.interfaces.SeatRequest;
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.interfaces.VehicleRequest;
 import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.Ship;
 import gr.tuc.tuclines.model.network.ShipSeatCapacity;
 import gr.tuc.tuclines.model.network.ShipVehicleCapacity;
 import gr.tuc.tuclines.model.network.Trip;
@@ -62,6 +64,39 @@ public class TripInventoryService implements InventoryService {
 
     public TripInventoryService(TripDAO trips) {
         this.trips = Objects.requireNonNull(trips, "trips");
+    }
+
+    Hold recover(String bookingCode, Hold saved, InventoryRequest request, boolean issued) {
+        synchronized (lock) {
+            var hold = new Hold("recovered-" + bookingCode, saved.tripCode(), saved.createdAt(), saved.expiresAt());
+            try {
+                if (issued || !isExpired(new Allocation(hold, request))) {
+                    requireRoom(findTrip(hold.tripCode()), null, request);
+                }
+            } catch (BookingException inconsistent) {
+                throw new IllegalStateException("Δεν αποκαθίσταται το απόθεμα της " + bookingCode, inconsistent);
+            }
+            var allocation = new Allocation(hold, request);
+            allocation.issued = issued;
+            allocations.put(hold.holdId(), allocation);
+            return hold;
+        }
+    }
+
+    void withCompatibleShip(List<Trip> sailings, Ship candidate, Runnable change) throws BookingException {
+        synchronized (lock) {
+            for (Trip trip : sailings) {
+                var seats = new EnumMap<SeatCategory, Long>(SeatCategory.class);
+                var vehicles = new EnumMap<VehicleCategory, Long>(VehicleCategory.class);
+                freeSpace(trip, candidate, null, seats, vehicles);
+                if (seats.values().stream().anyMatch(quantity -> quantity < 0)
+                        || vehicles.values().stream().anyMatch(quantity -> quantity < 0)) {
+                    throw new BookingException("Το πλοίο δεν χωρά τις κρατήσεις του " + trip.getTripCode() + ".",
+                            BookingException.Reason.NO_AVAILABILITY);
+                }
+            }
+            change.run();
+        }
     }
 
     @Override
@@ -195,12 +230,17 @@ public class TripInventoryService implements InventoryService {
      */
     private void freeSpace(Trip trip, String skipHoldId, Map<SeatCategory, Long> seats,
             Map<VehicleCategory, Long> vehicles) {
+        freeSpace(trip, trip.getShip(), skipHoldId, seats, vehicles);
+    }
+
+    private void freeSpace(Trip trip, Ship ship, String skipHoldId, Map<SeatCategory, Long> seats,
+            Map<VehicleCategory, Long> vehicles) {
         // Ληγμένες δεσμεύσεις ελευθερώνονται, εκτός αν εκκαθαρίζονται ήδη.
         allocations.values().removeIf(a -> !a.issued && !a.settling && isExpired(a));
-        for (ShipSeatCapacity capacity : trip.getShip().getSeatCapacities()) {
+        for (ShipSeatCapacity capacity : ship.getSeatCapacities()) {
             seats.merge(capacity.getSeatCategory(), (long) capacity.getTotalSeats(), TripInventoryService::saturatingAdd);
         }
-        for (ShipVehicleCapacity capacity : trip.getShip().getVehicleCapacities()) {
+        for (ShipVehicleCapacity capacity : ship.getVehicleCapacities()) {
             vehicles.merge(capacity.getVehicleCategory(), (long) capacity.getTotalSpots(),
                     TripInventoryService::saturatingAdd);
         }

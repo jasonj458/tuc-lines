@@ -77,8 +77,10 @@ public final class BookingPanel extends JPanel {
     private final JComboBox<String> method = UiTheme.styleComboBox(new JComboBox<>(new String[] {"Κάρτα", "IRIS"}));
     private final JTextArea paymentDetails = summaryArea();
     private final JTextArea issuedDetails = summaryArea();
+    private final JTextField promoCode = UiTheme.styleCompactTextField(new JTextField(12));
     private final DefaultTableModel passengers = new DefaultTableModel(
-            new String[] {"Ονοματεπώνυμο", "Γέννηση (ΗΗ/ΜΜ/ΕΕΕΕ)", "Κατηγορία", "Θέση"}, 0);
+            new String[] {"Ονοματεπώνυμο", "Γέννηση", "Κατηγορία", "Θέση",
+                    "Ταυτότητα / διαβατήριο", "Αρ. δικαιολογητικού"}, 0);
     private final DefaultTableModel vehicles = new DefaultTableModel(
             new String[] {"Κατηγορία", "Πινακίδα", "Αριθμός επιβάτη-οδηγού"}, 0);
     private final JTable passengerTable = new JTable(passengers);
@@ -107,6 +109,7 @@ public final class BookingPanel extends JPanel {
         paymentDetails.setName("lockedQuote");
         issuedDetails.setName("issuedTickets");
         passengerTable.setName("bookingPassengers");
+        promoCode.setName("bookingPromoCode");
         vehicleTable.setName("bookingVehicles");
         UiTheme.styleTable(passengerTable);
         UiTheme.styleTable(vehicleTable);
@@ -115,6 +118,8 @@ public final class BookingPanel extends JPanel {
         passengerTable.getColumnModel().getColumn(1).setCellEditor(new DatePickerCellEditor(passengerTable));
         choices(passengerTable, 2, PassengerCategory.values());
         choices(passengerTable, 3, SeatCategory.values());
+        passengerTable.getColumnModel().getColumn(4).setCellEditor(textCellEditor());
+        passengerTable.getColumnModel().getColumn(5).setCellEditor(textCellEditor());
         passengerTable.getColumnModel().getColumn(0).setPreferredWidth(220);
         passengerTable.getColumnModel().getColumn(1).setPreferredWidth(180);
         passengerTable.getColumnModel().getColumn(2).setPreferredWidth(150);
@@ -155,11 +160,13 @@ public final class BookingPanel extends JPanel {
         var lists = new JPanel(new GridLayout(2, 1, 0, 10));
         lists.setOpaque(false);
         lists.add(rows("Επιβάτες", passengerTable, passengers,
-                () -> new Object[] {"", "", PassengerCategory.ADULT, SeatCategory.DECK}, 1, "Passenger"));
+                () -> new Object[] {"", "", PassengerCategory.ADULT, SeatCategory.DECK, "", ""}, 1, "Passenger"));
         lists.add(rows("Οχήματα (προαιρετικά)", vehicleTable, vehicles,
                 () -> new Object[] {VehicleCategory.CAR, "", 1}, 0, "Vehicle"));
         form.add(lists, BorderLayout.CENTER);
-        form.add(actions(reserve), BorderLayout.SOUTH);
+        var promoLabel = UiTheme.hintLabel("Κωδικός προσφοράς");
+        promoLabel.setLabelFor(promoCode);
+        form.add(actions(promoLabel, promoCode, reserve), BorderLayout.SOUTH);
         stages.add(form, FORM);
 
         var payment = UiTheme.cardPanel();
@@ -199,10 +206,20 @@ public final class BookingPanel extends JPanel {
             var cars = new ArrayList<VehicleRequest>();
             try {
                 for (int i = 0; i < passengers.getRowCount(); i++) {
+                    String id = cellText(passengers, i, 4);
+                    if (id.isBlank()) {
+                        showMessage("Συμπλήρωσε ταυτότητα ή διαβατήριο για κάθε επιβάτη.");
+                        return;
+                    }
+                    var category = (PassengerCategory) passengers.getValueAt(i, 2);
+                    String proof = cellText(passengers, i, 5);
+                    if (category.requiresDiscountDocument() && proof.isBlank()) {
+                        showMessage("Συμπλήρωσε αριθμό δικαιολογητικού για τους επιβάτες με έκπτωση.");
+                        return;
+                    }
                     people.add(new PassengerRequest(cellText(passengers, i, 0),
                             LocalDate.parse(cellText(passengers, i, 1), DatePickerField.DATE_FORMAT),
-                            (PassengerCategory) passengers.getValueAt(i, 2),
-                            (SeatCategory) passengers.getValueAt(i, 3), null, null));
+                            category, (SeatCategory) passengers.getValueAt(i, 3), proof, null, id));
                 }
             } catch (IllegalArgumentException | DateTimeParseException invalid) {
                 showMessage("Συμπλήρωσε όνομα και έγκυρη ημερομηνία γέννησης για κάθε επιβάτη.");
@@ -225,6 +242,11 @@ public final class BookingPanel extends JPanel {
         });
     }
 
+    public String promoCode() {
+        String code = promoCode.getText().strip();
+        return code.isEmpty() ? null : code;
+    }
+
     public void onPay(Consumer<PaymentMethodType> action) {
         pay.addActionListener(event -> action.accept(method.getSelectedIndex() == 0
                 ? PaymentMethodType.CARD : PaymentMethodType.IRIS));
@@ -239,14 +261,22 @@ public final class BookingPanel extends JPanel {
     }
 
     public void open(TripSearchPanel.Selection selection) {
+        clearForResume();
+        trip.setText(selection.tripCode() + " · " + selection.origin() + " → " + selection.destination()
+                + " · " + DatePickerField.DATE_FORMAT.format(selection.departureDate()));
+    }
+
+    public void clearForResume() {
         finishEditing(passengerTable);
         finishEditing(vehicleTable);
         passengers.setRowCount(0);
-        passengers.addRow(new Object[] {"Μαρία Παππά", "01/01/1990", PassengerCategory.ADULT, SeatCategory.DECK});
+        passengers.addRow(new Object[] {"", "", PassengerCategory.ADULT, SeatCategory.DECK, "", ""});
+        promoCode.setText("");
         vehicles.setRowCount(0);
         method.setSelectedIndex(0);
-        trip.setText(selection.tripCode() + " · " + selection.origin() + " → " + selection.destination()
-                + " · " + DatePickerField.DATE_FORMAT.format(selection.departureDate()));
+        trip.setText(" ");
+        paymentDetails.setText("");
+        issuedDetails.setText("");
         showForm(" ");
     }
 
@@ -265,6 +295,10 @@ public final class BookingPanel extends JPanel {
         }
         var details = new StringBuilder("Κράτηση ").append(pending.bookingCode())
                 .append("\nΚλειδωμένη τιμή: ").append(UiTheme.formatCurrency(quote.totalAmount()))
+                .append("\nΝαύλοι: ").append(UiTheme.formatCurrency(quote.fareTotal()))
+                .append("\nΕκπτώσεις: ").append(UiTheme.formatCurrency(quote.discountTotal()))
+                .append("\nΛιμενικά τέλη: ").append(UiTheme.formatCurrency(quote.portFeeTotal()))
+                .append("\nΤέλος υπηρεσίας: ").append(UiTheme.formatCurrency(quote.serviceFeeTotal()))
                 .append("\nΛήξη δέσμευσης: ").append(DEADLINE.format(deadline)).append("\n\n");
         quote.passengers().forEach(person -> details.append(person.fullName()).append(" · ")
                 .append(UiTheme.formatCurrency(person.finalPrice())).append('\n'));
@@ -314,6 +348,7 @@ public final class BookingPanel extends JPanel {
         reserve.setEnabled(!busy);
         pay.setEnabled(!busy && paymentAvailable);
         method.setEnabled(!busy && paymentAvailable);
+        promoCode.setEnabled(!busy);
         passengerTable.setEnabled(!busy);
         vehicleTable.setEnabled(!busy);
         rowButtons.forEach(button -> button.setEnabled(!busy));
