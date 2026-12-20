@@ -41,14 +41,18 @@ final class JsonRouteDAO extends JsonDAO<Route> implements RouteDAO {
 
     /**
      * Γραμμή χωρίς τιμές δεν αποθηκεύεται (όπως στο in-memory DAO). Επίσης τα λιμάνια
-     * και το πλοίο πρέπει να έχουν αποθηκευτεί πρώτα, αλλιώς το αρχείο δεν θα φορτωνόταν.
+     * και το πλοίο πρέπει να είναι τα ίδια αντικείμενα με αυτά των DAO τους (άρα αποθηκευμένα
+     * πρώτα), αλλιώς η γραμμή θα έδειχνε σε αντίγραφο ή το αρχείο δεν θα φορτωνόταν.
      */
     @Override
     protected void check(Route route) {
         route.validate();
-        port(route.getDeparturePort().getPortCode());
-        port(route.getArrivalPort().getPortCode());
-        ship(route.getDefaultShip().getShipId());
+        if (port(route.getDeparturePort().getPortCode()) != route.getDeparturePort()
+                || port(route.getArrivalPort().getPortCode()) != route.getArrivalPort()
+                || ship(route.getDefaultShip().getShipId()) != route.getDefaultShip()) {
+            throw new IllegalArgumentException("route " + route.getRouteCode()
+                    + " must use the stored port and ship objects");
+        }
     }
 
     @Override

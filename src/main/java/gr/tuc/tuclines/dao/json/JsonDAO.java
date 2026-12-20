@@ -67,7 +67,9 @@ abstract class JsonDAO<T> {
         try {
             Object root = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), Object.class);
             for (Map.Entry<String, Object> entry : object(root, file.getFileName().toString()).entrySet()) {
-                store.put(entry.getKey(), fromJson(object(entry.getValue(), entry.getKey())));
+                T entity = fromJson(object(entry.getValue(), entry.getKey()));
+                check(entity);            // ίδιοι κανόνες με το save: άκυρη εγγραφή δεν φορτώνεται
+                store.put(entry.getKey(), entity);
             }
         } catch (IOException e) {
             throw new UncheckedIOException("Δεν διαβάζεται το " + file, e);
@@ -106,7 +108,10 @@ abstract class JsonDAO<T> {
         store.remove(id);
     }
 
-    /** Γράφει σε προσωρινό αρχείο και μετά το μετονομάζει, ώστε να μη μείνει μισό αρχείο. */
+    /**
+     * Γράφει σε προσωρινό αρχείο και μετά το μετονομάζει, ώστε να μη μείνει μισό αρχείο.
+     * Το {@code createTempFile} δίνει κάθε φορά νέο, μοναδικό αρχείο.
+     */
     private void write(Map<String, T> entities) {
         StringBuilder text = new StringBuilder("{\n");
         int i = 0;
@@ -117,7 +122,7 @@ abstract class JsonDAO<T> {
         }
         text.append("}\n");
         try {
-            Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+            Path temp = Files.createTempFile(file.toAbsolutePath().getParent(), file.getFileName().toString(), ".tmp");
             Files.writeString(temp, text, StandardCharsets.UTF_8);
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {

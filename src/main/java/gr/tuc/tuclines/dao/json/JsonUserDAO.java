@@ -32,11 +32,11 @@ final class JsonUserDAO extends JsonDAO<User> implements UserDAO {
         load();
     }
 
-    /** Το λιμάνι του υπαλλήλου πρέπει να έχει αποθηκευτεί πρώτα, αλλιώς δεν θα φορτωνόταν. */
+    /** Το λιμάνι του υπαλλήλου πρέπει να είναι το ίδιο αντικείμενο με αυτό του PortDAO. */
     @Override
     protected void check(User user) {
-        if (user instanceof PortStaff staff) {
-            port(staff.getPort().getPortCode());
+        if (user instanceof PortStaff staff && port(staff.getPort().getPortCode()) != staff.getPort()) {
+            throw new IllegalArgumentException("staff " + staff.getUsername() + " must use the stored port object");
         }
     }
 

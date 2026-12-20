@@ -177,4 +177,28 @@ class LegacyImporterTest {
         assertTrue(daos.getAgencyDAO().findAll().isEmpty());
         assertTrue(daos.getUserDAO().findAll().isEmpty());
     }
+
+    @Test
+    void bothSeasonsAreRequired() throws IOException {
+        Map<String, String> files = realFiles();
+        files.put("EPOXES.DAT", files.get("EPOXES.DAT").replace("ROWS=2", "ROWS=1").replace("ΧΑΜΗΛΗ;01/10;31/05\r\n", ""));
+
+        ImportReport report = importer.importFrom(files::get);
+
+        assertTrue(report.errors().contains("EPOXES.DAT: λείπει η περίοδος ΧΑΜΗΛΗ"), report.summary());
+        assertNothingSaved(report);
+    }
+
+    @Test
+    void routesOfAShipOutOfServiceAreInactive() throws IOException {
+        Map<String, String> files = realFiles();
+        files.put("PLOIA.DAT", files.get("PLOIA.DAT").replace("70;30;10;Ν", "70;30;10;Ο"));   // ITA εκτός υπηρεσίας
+
+        ImportReport report = importer.importFrom(files::get);
+
+        assertTrue(report.succeeded(), report.summary());
+        assertFalse(daos.getRouteDAO().findById("T401").orElseThrow().getIsActive());
+        assertFalse(daos.getRouteDAO().findById("T402").orElseThrow().getIsActive());
+        assertTrue(daos.getRouteDAO().findById("T101").orElseThrow().getIsActive());
+    }
 }

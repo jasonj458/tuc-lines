@@ -114,6 +114,7 @@ public final class LegacyImporter {
     private final List<String> warnings = new ArrayList<>();
     private final Map<String, Port> ports = new LinkedHashMap<>();
     private final Map<String, Ship> ships = new LinkedHashMap<>();
+    private final Set<String> unavailable = new HashSet<>();   // ανενεργά λιμάνια και πλοία εκτός υπηρεσίας
     private final Map<String, Line> lines = new LinkedHashMap<>();
     private final Set<Season> seasons = EnumSet.noneOf(Season.class);
     private final Map<String, List<Price>> prices = new HashMap<>();
@@ -196,7 +197,8 @@ public final class LegacyImporter {
             // Τα .DAT δεν έχουν τέλος λιμένα· μπαίνει 0,00 και το αλλάζει ο διαχειριστής.
             ports.put(code, new Port(code, name, island.isEmpty() ? name : island, BigDecimal.ZERO.setScale(2)));
             if (!active) {
-                warnings.add(row.where() + ": το λιμάνι " + code + " είναι ανενεργό στο παλιό πρόγραμμα");
+                unavailable.add(code);
+                warnings.add(row.where() + ": το λιμάνι " + code + " είναι ανενεργό· οι γραμμές του μπαίνουν ανενεργές");
             }
         });
         warnings.add("LIMENES.DAT: δεν έχει τέλος λιμένα· ορίστηκε 0,00 € σε όλα τα λιμάνια");
@@ -219,7 +221,8 @@ public final class LegacyImporter {
             }
             ships.put(code, ship);
             if (!inService) {
-                warnings.add(row.where() + ": το πλοίο " + code + " είναι εκτός υπηρεσίας στο παλιό πρόγραμμα");
+                unavailable.add(code);
+                warnings.add(row.where() + ": το πλοίο " + code + " είναι εκτός υπηρεσίας· οι γραμμές του μπαίνουν ανενεργές");
             }
         });
     }
@@ -298,6 +301,11 @@ public final class LegacyImporter {
                         + " της τιμολόγησης, που ισχύει");
             }
         });
+        for (Map.Entry<String, Season> season : SEASONS.entrySet()) {
+            if (!seasons.contains(season.getValue())) {
+                errors.add("EPOXES.DAT: λείπει η περίοδος " + season.getKey());
+            }
+        }
     }
 
     private void readPrices(List<Row> rows) {
@@ -346,6 +354,11 @@ public final class LegacyImporter {
             }
             boolean forward = direction.equals("AB");
             Ship ship = known(ships, row, "PLOIO");
+            Port from = forward ? line.portA() : line.portB();
+            Port to = forward ? line.portB() : line.portA();
+            // Γραμμή με ανενεργό λιμάνι ή πλοίο εκτός υπηρεσίας μπαίνει ανενεργή: δεν βγάζει δρομολόγια.
+            boolean active = !unavailable.contains(from.getPortCode()) && !unavailable.contains(to.getPortCode())
+                    && !unavailable.contains(ship.getShipId());
             List<Price> linePrices = prices.getOrDefault(line.code(), List.of());
             if (linePrices.isEmpty()) {
                 throw new IllegalArgumentException("η γραμμή " + line.code() + " δεν έχει τιμές στο TIMES.DAT");
@@ -356,9 +369,9 @@ public final class LegacyImporter {
                     value(row, "IMERES_DTTPPSK", TucresFormat::weekdays),
                     value(row, "APO", TucresFormat::date),
                     value(row, "EOS", TucresFormat::date),
-                    true,
-                    forward ? line.portA() : line.portB(),
-                    forward ? line.portB() : line.portA(),
+                    active,
+                    from,
+                    to,
                     ship);
             for (Price price : linePrices) {
                 // Το ποσοστό έκπτωσης μονίμων κατοίκων δεν υπάρχει στα .DAT: null = το προεπιλεγμένο της τιμολόγησης.
@@ -396,6 +409,7 @@ public final class LegacyImporter {
             AgencyWallet wallet = new AgencyWallet(BigDecimal.ZERO.setScale(2), creditLimit);
             agencies.put(code, new Agency(code, required(row, "EPONYMIA"), taxId, code, commission, true, wallet));
         });
+        warnings.add("PRAKTOREIA.DAT: το EMAIL και το TILEFONO δεν αποθηκεύονται (το Agency δεν έχει τέτοια πεδία)");
     }
 
     private void readCustomers(List<Row> rows) {
@@ -516,6 +530,7 @@ public final class LegacyImporter {
         warnings.clear();
         ports.clear();
         ships.clear();
+        unavailable.clear();
         lines.clear();
         seasons.clear();
         prices.clear();

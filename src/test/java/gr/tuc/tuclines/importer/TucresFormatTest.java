@@ -48,4 +48,12 @@ class TucresFormatTest {
         assertThrows(IllegalArgumentException.class, () -> TucresFormat.weekdays("0000000"));
         assertThrows(IllegalArgumentException.class, () -> TucresFormat.weekdays("10101"));
     }
+
+    @Test
+    void impossibleDatesAndTimesAreRejectedNotAdjusted() {
+        assertThrows(IllegalArgumentException.class, () -> TucresFormat.date("31/02/2027"));
+        assertThrows(IllegalArgumentException.class, () -> TucresFormat.date("29/02/2027"));
+        assertEquals(LocalDate.of(2028, 2, 29), TucresFormat.date("29/02/2028"));
+        assertThrows(IllegalArgumentException.class, () -> TucresFormat.time("2400"));
+    }
 }

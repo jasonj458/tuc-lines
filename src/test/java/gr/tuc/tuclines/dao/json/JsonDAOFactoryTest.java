@@ -166,4 +166,30 @@ class JsonDAOFactoryTest {
         assertEquals(150, seed.getUserDAO().findAll().size());
         assertEquals("CHQ", seed.getRouteDAO().findById("T101").orElseThrow().getDeparturePort().getPortCode());
     }
+
+    @Test
+    void invalidRecordInTheFileIsRejectedOnLoad() throws IOException {
+        // Συντακτικά σωστό JSON, αλλά πλοίο χωρίς χωρητικότητες: το save δεν θα το δεχόταν.
+        Files.writeString(folder.resolve("ships.json"),
+                "{\"S1\": {\"shipId\":\"S1\",\"name\":\"X\",\"gettingReadyMinutes\":60,\"seats\":{},\"vehicles\":{}}}");
+
+        assertThrows(IllegalStateException.class, () -> new JsonDAOFactory(folder));
+    }
+
+    @Test
+    void routeMustUseTheStoredPortObjects() {
+        JsonDAOFactory daos = new JsonDAOFactory(folder);
+        Ship ship = new Ship("S1", "Κρήτη ΙΙ", Duration.ofHours(1));
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 100));
+        ship.addVehicleCapacity(new ShipVehicleCapacity(VehicleCategory.CAR, 10));
+        daos.getShipDAO().save("S1", ship);
+        daos.getPortDAO().save("A", new Port("A", "Α", "Α", BigDecimal.ZERO));
+        daos.getPortDAO().save("B", new Port("B", "Β", "Β", BigDecimal.ZERO));
+        Port copyOfA = new Port("A", "Α", "Α", BigDecimal.ZERO);          // ίδιος κωδικός, άλλο αντικείμενο
+        Route route = new Route("R1", LocalTime.NOON, Duration.ofHours(2), "MON", LocalDate.of(2027, 1, 1),
+                LocalDate.of(2027, 12, 31), true, copyOfA, daos.getPortDAO().findById("B").orElseThrow(), ship);
+        route.addRouteTariff(new RouteTariff(TariffCategoryType.SEAT, "DECK", Season.LOW, BigDecimal.TEN, null));
+
+        assertThrows(IllegalArgumentException.class, () -> daos.getRouteDAO().save("R1", route));
+    }
 }

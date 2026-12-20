@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 
 /**
  * Η μορφή TUCRES v2.3 των αρχείων .DAT του παλιού προγράμματος (getLegacyExport).
@@ -19,8 +20,11 @@ public final class TucresFormat {
 
     public static final String SEPARATOR = ";";
     public static final String EOF_MARKER = "#EOF";
-    public static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu");
-    public static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HHmm");
+    /** STRICT: άκυρη ημερομηνία (π.χ. 31/02) απορρίπτεται αντί να γίνει 28/02. */
+    public static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu")
+            .withResolverStyle(ResolverStyle.STRICT);
+    public static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HHmm")
+            .withResolverStyle(ResolverStyle.STRICT);
 
     private TucresFormat() {
     }
