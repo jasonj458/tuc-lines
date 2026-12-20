@@ -5,7 +5,8 @@
  * και τα σταθερά stubs για το GUI στο {@code gr.tuc.tuclines.service.stub}. Οι πραγματικές
  * υλοποιήσεις είναι εδώ: {@link gr.tuc.tuclines.service.TripInventoryService} (απόθεμα θέσεων),
  * {@link gr.tuc.tuclines.service.TariffPricingService} (τιμολόγηση),
- * {@link gr.tuc.tuclines.service.BookingLifecycleService} (κύκλος ζωής κράτησης) και
- * {@link gr.tuc.tuclines.service.WeatherDisruptionService} (εφαρμογή δελτίων καιρού).</p>
+ * {@link gr.tuc.tuclines.service.BookingLifecycleService} (κύκλος ζωής κράτησης),
+ * {@link gr.tuc.tuclines.service.WeatherDisruptionService} (εφαρμογή δελτίων καιρού),
+ * {@link gr.tuc.tuclines.service.AccountServiceImpl} (λογαριασμοί) και {@link gr.tuc.tuclines.service.NotificationQueryServiceImpl} (ιστορικό ειδοποιήσεων).</p>
  */
 package gr.tuc.tuclines.service;
