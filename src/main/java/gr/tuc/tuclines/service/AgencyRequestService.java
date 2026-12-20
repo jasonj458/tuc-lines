@@ -131,8 +131,16 @@ public class AgencyRequestService {
         this.priority = Objects.requireNonNull(priority, "priority");
     }
 
-    /** Νέα εκτέλεση προσομοίωσης: τα αιτήματα της προηγούμενης δεν θεωρούνται «ήδη εκτελεσμένα». */
+    /**
+     * Νέα εκτέλεση προσομοίωσης: τα αιτήματα της προηγούμενης δεν θεωρούνται «ήδη εκτελεσμένα» και οι
+     * δεσμεύσεις χωρίς εισιτήρια ελευθερώνονται. Τα εκδομένα εισιτήρια μένουν (είναι πραγματικές κρατήσεις).
+     */
     public synchronized void reset() {
+        for (Reservation r : List.copyOf(reservations.values())) {
+            if (r.booking == null) {
+                releaseQuietly(r);
+            }
+        }
         reservations.clear();
         processed.clear();
     }
@@ -156,7 +164,8 @@ public class AgencyRequestService {
                 result = handle(request);
             } catch (BookingException e) {
                 result = rejected(request, e.getMessage());
-            } catch (IllegalArgumentException | IllegalStateException e) {
+            } catch (RuntimeException e) {
+                // Π.χ. λάθος στοιχεία επιβάτη: το αίτημα απορρίπτεται, η προσομοίωση συνεχίζει.
                 result = rejected(request, "Μη έγκυρο αίτημα: " + e.getMessage());
             }
             request.setStatus(result.status() == AgencyRequestResult.Status.ACCEPTED
@@ -211,6 +220,9 @@ public class AgencyRequestService {
         }
         if (details.problem() != null) {
             return rejected(request, details.problem());
+        }
+        if (request.getRequestType() == null) {
+            return rejected(request, "Άγνωστο είδος αιτήματος");
         }
         switch (request.getRequestType()) {
             case BOOK:

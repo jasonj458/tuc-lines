@@ -287,6 +287,37 @@ class AgencyRequestServiceTest {
         }
     }
 
+    @Test
+    void resetReleasesReservationsWithoutTicketsButKeepsIssuedOnes() {
+        run(reserve("AEGH-0001"));                                       // εκδίδεται
+        run(issue("AEGH-0001"));
+        run(cancel("AEGH-0001", List.of(3), null));                      // ελευθερώνεται η καμπίνα
+        AgencyRequest cabin = request(AgencyRequestType.BOOK, new AgencyRequestDetails("AEGH-0002", "T1",
+                List.of(new Accommodation(SeatCategory.CABIN_2_BED, 1, 2)), null, 0, null, null, null, null, null,
+                null, null));
+        assertEquals(Status.ACCEPTED, run(cabin).status());              // δεσμεύεται χωρίς εισιτήρια
+        assertEquals(0, free().seats(SeatCategory.CABIN_2_BED));
+
+        service.reset();
+
+        assertEquals(1, free().seats(SeatCategory.CABIN_2_BED));         // η δέσμευση ελευθερώθηκε
+        assertEquals(1, free().seats(SeatCategory.DECK));                // τα εκδομένα μένουν πουλημένα
+    }
+
+    @Test
+    void anUnexpectedFailureRejectsTheRequestInsteadOfStoppingTheRun() {
+        AgencyRequest noType = request(null, reserve("AEGH-0001").getDetails());
+        assertEquals(Status.REJECTED, run(noType).status());
+
+        AgencyRequest badDriver = request(AgencyRequestType.ISSUE, new AgencyRequestDetails("AEGH-0001", null,
+                null, null, 0, List.of(passenger(1, 0, null)), List.of(new Vehicle(1, VehicleCategory.CAR, "X-1", 7)),
+                null, null, null, null, null));
+        run(reserve("AEGH-0001"));
+        AgencyRequestResult result = run(badDriver);
+        assertEquals(Status.REJECTED, result.status());
+        assertTrue(result.reason().contains("οδηγός 7"));
+    }
+
     // ---------------- κανόνας 17 και πολιτικές σειράς ----------------
 
     @Test
