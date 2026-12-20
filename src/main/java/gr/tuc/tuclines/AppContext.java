@@ -5,12 +5,14 @@ import java.time.LocalDate;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
 import gr.tuc.tuclines.dao.json.JsonDAOFactory;
 import gr.tuc.tuclines.importer.ImportReport;
 import gr.tuc.tuclines.importer.LegacyImporter;
 import gr.tuc.tuclines.integration.MockServices;
 import gr.tuc.tuclines.interfaces.AccountService;
+import gr.tuc.tuclines.interfaces.AgencyDAO;
 import gr.tuc.tuclines.interfaces.BookingQueryService;
 import gr.tuc.tuclines.interfaces.DAOFactory;
 import gr.tuc.tuclines.interfaces.NotificationQueryService;
@@ -36,6 +38,7 @@ import gr.tuc.tuclines.service.TripSearchServiceImpl;
 import gr.tuc.tuclines.service.WeatherDisruptionService;
 import gr.tuc.tuclines.service.stub.StubPaymentService;
 import gr.tuc.tuclines.simulation.SimulationRunner;
+import gr.tuc.tuclines.simulation.SystemClock;
 
 /**
  * Στήνει όλη την εφαρμογή σε ένα σημείο: δεδομένα, υπηρεσίες και προσομοίωση. Το GUI παίρνει
@@ -78,19 +81,24 @@ public final class AppContext {
 
     private volatile String currentUser;        // ποιος έχει συνδεθεί στο GUI (null: κανείς)
 
-    private AppContext(DAOFactory daos, MockServices mock) {
+    private AppContext(DAOFactory daos, Function<AgencyDAO, MockServices> connect) {
+        MockServices mock = connect == null ? null : connect.apply(daos.getAgencyDAO());
         this.daos = daos;
         inventory = new TripInventoryService(daos.getTripDAO());
         pricing = new TariffPricingService(daos.getTripDAO());
-        bookings = new BookingLifecycleService(daos, inventory, pricing, new StubPaymentService(),
-                new StandardRefundPolicy());
+        // Η προσομοιωμένη πληρωμή διαβάζει το κοινό ρολόι: σε χρόνο demo (2027) οι αποδείξεις έχουν σωστή ώρα.
+        bookings = new BookingLifecycleService(daos, inventory, pricing,
+                new StubPaymentService(SystemClock.getInstance().asClock()), new StandardRefundPolicy());
         search = new TripSearchServiceImpl(daos.getRouteDAO(), daos.getTripDAO());
         bookingQueries = new BookingQueryServiceImpl(this::getCurrentUser, daos.getUserDAO(), daos.getBookingDAO());
         accounts = new AccountServiceImpl(daos.getUserDAO(), this::getCurrentUser);
         notifications = new NotificationQueryServiceImpl(this::getCurrentUser, daos.getUserDAO());
 
-        notifier = new TripNotifier(daos.getBookingDAO(), daos.getNotificationDAO(),
-                Map.of(ChannelType.IN_APP, new SimulatedChannel()));
+        // Και τα τρία κανάλια της εκφώνησης: οι πελάτες του PELATES.DAT έχουν email.
+        notifier = new TripNotifier(daos.getBookingDAO(), daos.getNotificationDAO(), Map.of(
+                ChannelType.EMAIL, new SimulatedChannel(),
+                ChannelType.SMS, new SimulatedChannel(),
+                ChannelType.IN_APP, new SimulatedChannel()));
         notifier.watch(daos.getTripDAO());      // Observer: κάθε δρομολόγιο ειδοποιεί για τις αλλαγές του
         weather = new WeatherDisruptionService(daos.getTripDAO(), new StandardWeatherPolicy(SMALL_SHIPS),
                 notifier, bookings, CONFIG);
@@ -112,11 +120,13 @@ public final class AppContext {
      *
      * @param storage φάκελος των αρχείων JSON (δημιουργείται αν λείπει)
      * @param legacy  φάκελος με τα .DAT για την πρώτη εκκίνηση
-     * @param mock    οι υπηρεσίες του mock server, ή {@code null} για εκτέλεση χωρίς server
+     * @param connect σύνδεση με τον mock server, που παίρνει τα πρακτορεία της ίδιας αποθήκης
+     *                (π.χ. {@code agencies -> MockServices.connect(url, key, agencies)}),
+     *                ή {@code null} για εκτέλεση χωρίς server
      * @throws IllegalStateException αν τα .DAT έχουν σφάλματα (η αναφορά είναι στο μήνυμα)
      */
-    public static AppContext create(Path storage, Path legacy, MockServices mock) {
-        return new AppContext(load(storage, legacy), mock);
+    public static AppContext create(Path storage, Path legacy, Function<AgencyDAO, MockServices> connect) {
+        return new AppContext(load(storage, legacy), connect);
     }
 
     /** Τα δεδομένα: JSON του φακέλου (ή εισαγωγή των .DAT την πρώτη φορά) και τα δρομολόγια του demo. */
@@ -141,10 +151,9 @@ public final class AppContext {
         String storage = System.getenv().getOrDefault("TUC_STORAGE_DIR", "data/runtime");
         String key = System.getenv("TUC_MOCK_API_KEY");
         String url = System.getenv().getOrDefault("TUC_MOCK_URL", "http://147.27.70.44:8000");
-        DAOFactory daos = load(Path.of(storage), Path.of("data/demo/legacy"));
-        MockServices mock = key == null || key.isBlank() ? null
-                : MockServices.connect(url, key, daos.getAgencyDAO());
-        return new AppContext(daos, mock);
+        Function<AgencyDAO, MockServices> connect = key == null || key.isBlank() ? null
+                : agencies -> MockServices.connect(url, key, agencies);
+        return create(Path.of(storage), Path.of("data/demo/legacy"), connect);
     }
 
     /** Ο χρήστης που συνδέθηκε στο GUI (μετά από {@code accounts.login}). */
