@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.service.stub;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.EnumMap;
 import java.util.HashSet;
@@ -36,7 +37,6 @@ public final class StubInventoryService implements InventoryService {
             VehicleCategory.MOTORCYCLE, 60,
             VehicleCategory.TRUCK, 25);
 
-    private static final int HOLD_MINUTES = 5;
 
     private final Clock clock;
     private record Allocation(Hold hold, InventoryRequest request, boolean issued) {}
@@ -102,10 +102,11 @@ public final class StubInventoryService implements InventoryService {
     }
 
     @Override
-    public synchronized Hold hold(String tripCode, InventoryRequest request, LocalDateTime latestExpiry)
-            throws BookingException {
+    public synchronized Hold hold(String tripCode, InventoryRequest request, Duration duration,
+            LocalDateTime latestExpiry) throws BookingException {
         requireText(tripCode, "tripCode");
-        if (request == null || latestExpiry == null) {
+        if (request == null || duration == null || duration.isNegative() || duration.isZero()
+                || latestExpiry == null) {
             throw new BookingException("Λείπει η δέσμευση ή το χρονικό όριο.",
                     BookingException.Reason.INVALID_REQUEST);
         }
@@ -114,7 +115,7 @@ public final class StubInventoryService implements InventoryService {
             throw new BookingException("Ληγμένη δέσμευση.", BookingException.Reason.HOLD_EXPIRED);
         }
         availableAfter(tripCode, null, request, now);
-        LocalDateTime defaultExpiry = now.plusMinutes(HOLD_MINUTES);
+        LocalDateTime defaultExpiry = now.plus(duration);
         LocalDateTime expiresAt = latestExpiry.isBefore(defaultExpiry) ? latestExpiry : defaultExpiry;
         Hold hold = new Hold("H" + (++holdSequence), tripCode, now, expiresAt);
         holds.put(hold.holdId(), new Allocation(hold, request, false));

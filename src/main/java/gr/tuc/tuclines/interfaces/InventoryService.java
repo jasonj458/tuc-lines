@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.interfaces;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -30,7 +31,16 @@ public interface InventoryService {
     }
 
     /** Δεσμεύει θέσεις για έως πέντε λεπτά και μέχρι το δοσμένο χρονικό όριο. */
-    Hold hold(String tripCode, InventoryRequest request, LocalDateTime latestExpiry) throws BookingException;
+    default Hold hold(String tripCode, InventoryRequest request, LocalDateTime latestExpiry) throws BookingException {
+        return hold(tripCode, request, Duration.ofMinutes(5), latestExpiry);
+    }
+
+    /**
+     * Δεσμεύει θέσεις για τη δοσμένη διάρκεια και μέχρι το χρονικό όριο. Οι πελάτες έχουν
+     * πέντε λεπτά· οι δεσμεύσεις πρακτορείων (RESERVE) κρατούν περισσότερο.
+     */
+    Hold hold(String tripCode, InventoryRequest request, Duration duration, LocalDateTime latestExpiry)
+            throws BookingException;
 
     /**
      * Αποδεσμεύει αμέσως τις θέσεις μιας δέσμευσης.

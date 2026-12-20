@@ -15,6 +15,7 @@ public class AgencyRequest {
     private AgencyRequestStatus status;
     private volatile Agency agency;
     private Booking booking;
+    private AgencyRequestDetails details;
 
     public AgencyRequest(String requestId, AgencyRequestType requestType, BigDecimal priorityScore,
             LocalDateTime receivedAt, AgencyRequestStatus status) {
@@ -105,6 +106,15 @@ public class AgencyRequest {
 
     public void setBooking(Booking booking) {
         this.booking = booking;
+    }
+
+    /** Το περιεχόμενο του αιτήματος (θέσεις, επιβάτες, ποσό), ή {@code null} αν δεν έχει δοθεί. */
+    public AgencyRequestDetails getDetails() {
+        return details;
+    }
+
+    public void setDetails(AgencyRequestDetails details) {
+        this.details = details;
     }
 
     @Override

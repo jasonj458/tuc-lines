@@ -29,7 +29,11 @@ import gr.tuc.tuclines.interfaces.SalesItem;
 import gr.tuc.tuclines.interfaces.ScenarioInfo;
 import gr.tuc.tuclines.interfaces.SeatAssignment;
 import gr.tuc.tuclines.model.users.Agency;
+import gr.tuc.tuclines.model.booking.PassengerCategory;
+import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.VehicleCategory;
 import gr.tuc.tuclines.model.users.AgencyRequest;
+import gr.tuc.tuclines.model.users.AgencyRequestDetails;
 import gr.tuc.tuclines.model.users.AgencyRequestStatus;
 import gr.tuc.tuclines.model.users.AgencyRequestType;
 import gr.tuc.tuclines.model.users.AgencyWallet;
@@ -190,6 +194,62 @@ class MockServiceAdaptersTest {
         assertNull(requests.get(3).getAgency());                    // το SETTLEMENT του παραδείγματος δεν έχει agencyCode
         assertEquals(2, adapter.takeMalformed().size());           // χωρίς requestId και με άγνωστο είδος
         assertTrue(adapter.takeMalformed().isEmpty());
+    }
+
+    /** Τα αιτήματα του §3.2 του οδηγού με όλα τους τα πεδία. */
+    private static final String FULL_REQUESTS = """
+            {"requests": [
+              {"requestId": "F1", "agencyCode": "AEGH", "type": "RESERVE", "createdAt": "2027-07-05T09:10:00",
+               "agencyRef": "AEGH-0001", "sailing": {"sailingId": "T101-20270706"},
+               "accommodations": [{"category": "SEAT", "quantity": 2},
+                                  {"category": "CABIN_4", "quantity": 1, "occupantsPerCabin": 3}],
+               "vehicles": [{"category": "MOTO", "quantity": 1}], "infantsWithoutSeat": 1},
+              {"requestId": "F2", "agencyCode": "AEGH", "type": "ISSUE", "createdAt": "2027-07-05T09:20:00",
+               "agencyRef": "AEGH-0001",
+               "passengers": [
+                 {"index": 1, "firstName": "Ελένη", "lastName": "Παππά", "birthDate": "1985-03-02",
+                  "idDocument": "AK123456", "discountCategory": "RESIDENT", "accommodationIndex": 1, "cabinNo": 1},
+                 {"index": 2, "firstName": "Νίκος", "lastName": "Παππάς", "birthDate": "2026-01-10",
+                  "idDocument": "B1", "discountCategory": "INFANT", "accommodationIndex": null}],
+               "vehicles": [{"index": 1, "category": "MOTO", "plateNumber": "HKA-12", "driverIndex": 1}]},
+              {"requestId": "F3", "agencyCode": "AEGH", "type": "CANCEL", "createdAt": "2027-07-05T09:30:00",
+               "agencyRef": "AEGH-0001", "passengerIndexes": [2]},
+              {"requestId": "F4", "agencyCode": "AEGH", "type": "SETTLEMENT", "createdAt": "2027-07-05T09:40:00",
+               "amount": 1500.5, "currency": "EUR", "paymentReference": "TRF-1"},
+              {"requestId": "F5", "agencyCode": "AEGH", "type": "RESERVE", "createdAt": "2027-07-05T09:50:00",
+               "agencyRef": "AEGH-0002", "sailing": {"sailingId": null},
+               "accommodations": [{"category": "SUITE", "quantity": 1}]}
+            ]}
+            """;
+
+    @Test
+    void requestContentIsReadIntoTheModelAndBadContentBecomesAProblem() throws Exception {
+        StubClient client = new StubClient();
+        client.reply = FULL_REQUESTS;
+        MockAgencyAdapter adapter = new MockAgencyAdapter(client, daosWithAgency().getAgencyDAO());
+
+        List<AgencyRequest> requests = adapter.fetchRequests(FROM, TO);
+
+        AgencyRequestDetails reserve = requests.get(0).getDetails();
+        assertEquals("T101-20270706", reserve.sailingId());
+        assertEquals(new AgencyRequestDetails.Accommodation(SeatCategory.NUMBERED_SEAT, 2, 1),
+                reserve.accommodations().get(0));
+        assertEquals(new AgencyRequestDetails.Accommodation(SeatCategory.CABIN_4_BED, 1, 3),
+                reserve.accommodations().get(1));
+        assertEquals(new AgencyRequestDetails.VehicleCount(VehicleCategory.MOTORCYCLE, 1), reserve.vehicleCounts().get(0));
+        assertEquals(1, reserve.infantsWithoutSeat());
+
+        AgencyRequestDetails issue = requests.get(1).getDetails();
+        assertNull(issue.problem());
+        assertEquals("Ελένη Παππά", issue.passengers().get(0).fullName());
+        assertEquals(PassengerCategory.ISLAND_RESIDENT, issue.passengers().get(0).category());
+        assertEquals(PassengerCategory.INFANT, issue.passengers().get(1).category());
+        assertNull(issue.passengers().get(1).accommodationIndex());          // βρέφος χωρίς θέση
+        assertEquals(1, issue.vehicles().get(0).driverIndex());
+
+        assertEquals(List.of(2), requests.get(2).getDetails().passengerIndexes());
+        assertEquals(new BigDecimal("1500.50"), requests.get(3).getDetails().amount());
+        assertTrue(requests.get(4).getDetails().problem().contains("SUITE"));   // απορρίπτεται, δεν σκάει
     }
 
     @Test

@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -75,9 +76,9 @@ public class TripInventoryService implements InventoryService {
     }
 
     @Override
-    public Hold hold(String tripCode, InventoryRequest request, LocalDateTime latestExpiry)
+    public Hold hold(String tripCode, InventoryRequest request, Duration duration, LocalDateTime latestExpiry)
             throws BookingException {
-        if (request == null || latestExpiry == null) {
+        if (request == null || duration == null || duration.isNegative() || duration.isZero() || latestExpiry == null) {
             throw invalid("Λείπει το αίτημα ή το χρονικό όριο της δέσμευσης.");
         }
         synchronized (lock) {
@@ -92,8 +93,9 @@ public class TripInventoryService implements InventoryService {
             }
             requireRoom(trip, null, request);
 
-            // Λήγει στα 5 λεπτά ή νωρίτερα, αν το ζητά ο καλών (π.χ. λήξη κλειδώματος τιμής).
-            LocalDateTime expiresAt = now.plusMinutes(HOLD_MINUTES);
+            // Λήγει μετά τη διάρκεια (5 λεπτά για πελάτη) ή νωρίτερα, αν το ζητά ο καλών
+            // (π.χ. λήξη κλειδώματος τιμής ή αναχώρηση του πλοίου).
+            LocalDateTime expiresAt = now.plus(duration);
             if (latestExpiry.isBefore(expiresAt)) {
                 expiresAt = latestExpiry;
             }

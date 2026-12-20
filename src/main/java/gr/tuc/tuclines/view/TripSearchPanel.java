@@ -1,13 +1,15 @@
 package gr.tuc.tuclines.view;
 
 import java.awt.BorderLayout;
-import java.awt.Font;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
 import java.awt.GridLayout;
+import java.awt.Insets;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.time.format.ResolverStyle;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -16,7 +18,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
-import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
 import javax.swing.table.DefaultTableModel;
 
 import gr.tuc.tuclines.interfaces.Availability;
@@ -24,18 +26,19 @@ import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.network.VehicleCategory;
 
 public final class TripSearchPanel extends JPanel {
-    private static final DateTimeFormatter DATE_FORMAT =
-            DateTimeFormatter.ofPattern("dd/MM/uuuu").withResolverStyle(ResolverStyle.STRICT);
-
     @FunctionalInterface
     public interface SearchAction {
         void search(String origin, String destination, LocalDate departureDate);
     }
 
+    public record Selection(String tripCode, String origin, String destination, LocalDate departureDate) {}
+
     private final JComboBox<String> origin;
     private final JComboBox<String> destination;
-    private final JTextField departureDate;
-    private final JButton search = new JButton("Αναζήτηση");
+    private final JButton swapPorts = UiTheme.secondaryButton("⇄");
+    private final DatePickerField departureDate;
+    private final JButton search = UiTheme.primaryButton("Αναζήτηση");
+    private final JButton book = UiTheme.primaryButton("Νέα κράτηση");
     private final JLabel status = new JLabel(" ");
     private final JLabel tripUpdate = new JLabel(" ");
     private final DefaultTableModel results = new DefaultTableModel(
@@ -45,50 +48,122 @@ public final class TripSearchPanel extends JPanel {
             return false;
         }
     };
+    private final JTable table = new JTable(results);
+    private List<Availability> displayedTrips = List.of();
+    private LocalDate displayedDate;
 
     public TripSearchPanel(List<String> ports, LocalDate initialDate) {
-        super(new BorderLayout(0, 12));
+        this(ports, initialDate, Set.of());
+    }
+
+    public TripSearchPanel(List<String> ports, LocalDate initialDate, Set<LocalDate> highlightedDates) {
+        super(new BorderLayout(0, 14));
         setName("tripSearchPanel");
-        setBorder(BorderFactory.createEmptyBorder(12, 16, 16, 16));
-        origin = new JComboBox<>(ports.toArray(String[]::new));
-        destination = new JComboBox<>(ports.toArray(String[]::new));
+        setBackground(UiTheme.BACKGROUND);
+        setBorder(BorderFactory.createEmptyBorder(14, 20, 18, 20));
+        origin = UiTheme.styleComboBox(new JComboBox<>(ports.toArray(String[]::new)));
+        destination = UiTheme.styleComboBox(new JComboBox<>(ports.toArray(String[]::new)));
         destination.setSelectedIndex(ports.size() > 1 ? 1 : -1);
-        departureDate = new JTextField(DATE_FORMAT.format(initialDate), 10);
+        departureDate = new DatePickerField(initialDate);
+        departureDate.setHighlightedDates(highlightedDates);
         origin.setName("originPort");
         destination.setName("destinationPort");
-        departureDate.setName("departureDate");
+        swapPorts.setName("swapPorts");
+        swapPorts.setToolTipText("Εναλλαγή λιμανιών");
+        swapPorts.addActionListener(event -> {
+            Object from = origin.getSelectedItem();
+            Object to = destination.getSelectedItem();
+            origin.setSelectedItem(to);
+            destination.setSelectedItem(from);
+            clearSearch();
+        });
+        departureDate.setFieldName("departureDate");
         search.setName("searchTrips");
         status.setName("searchStatus");
+        status.setForeground(UiTheme.TEXT_SECONDARY);
         tripUpdate.setName("tripUpdate");
+        tripUpdate.setForeground(UiTheme.WARNING);
 
-        var fields = new JPanel(new GridLayout(1, 4, 12, 0));
-        fields.add(labelled("Από", origin));
-        fields.add(labelled("Προς", destination));
-        fields.add(labelled("Ημερομηνία (ΗΗ/ΜΜ/ΕΕΕΕ)", departureDate));
-        var submit = new JPanel(new BorderLayout());
-        submit.add(search, BorderLayout.SOUTH);
-        fields.add(submit);
+        var fields = new JPanel(new GridBagLayout());
+        fields.setOpaque(false);
+        var gbc = new GridBagConstraints();
+        gbc.gridy = 0;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.anchor = GridBagConstraints.SOUTH;
 
-        var heading = new JLabel("Αναζήτηση δρομολογίων · Δεδομένα επίδειξης");
-        heading.setFont(heading.getFont().deriveFont(Font.BOLD, 19f));
+        gbc.gridx = 0;
+        gbc.weightx = 1.0;
+        gbc.insets = new Insets(0, 0, 0, 8);
+        fields.add(labelled("Από", origin), gbc);
+
+        gbc.gridx = 1;
+        gbc.weightx = 0.0;
+        gbc.insets = new Insets(0, 0, 0, 8);
+        fields.add(swapPorts, gbc);
+
+        gbc.gridx = 2;
+        gbc.weightx = 1.0;
+        gbc.insets = new Insets(0, 0, 0, 12);
+        fields.add(labelled("Προς", destination), gbc);
+
+        gbc.gridx = 3;
+        gbc.weightx = 1.3;
+        fields.add(labelled("Ημερομηνία (ΗΗ/ΜΜ/ΕΕΕΕ)", departureDate), gbc);
+
+        gbc.gridx = 4;
+        gbc.weightx = 0.0;
+        gbc.insets = new Insets(0, 0, 0, 0);
+        fields.add(search, gbc);
+
+        var filterCard = UiTheme.cardPanel();
+        filterCard.setLayout(new BorderLayout());
+        filterCard.add(fields, BorderLayout.CENTER);
+
+        var heading = UiTheme.titleLabel("Αναζήτηση δρομολογίων");
         var header = new JPanel(new BorderLayout(0, 12));
+        header.setOpaque(false);
         header.add(heading, BorderLayout.NORTH);
-        header.add(fields, BorderLayout.CENTER);
+        header.add(filterCard, BorderLayout.CENTER);
         add(header, BorderLayout.NORTH);
 
-        var table = new JTable(results);
         table.setName("tripResults");
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFillsViewportHeight(true);
-        add(new JScrollPane(table), BorderLayout.CENTER);
+        UiTheme.styleTable(table);
+        UiTheme.rightAlignColumn(table, 2);
+        UiTheme.rightAlignColumn(table, 3);
+        table.getColumnModel().getColumn(0).setPreferredWidth(170);
+        table.getColumnModel().getColumn(1).setPreferredWidth(110);
+        table.getColumnModel().getColumn(2).setPreferredWidth(190);
+        table.getColumnModel().getColumn(3).setPreferredWidth(140);
+        book.setName("bookSelectedTrip");
+        book.setEnabled(false);
+        table.getSelectionModel().addListSelectionListener(event -> {
+            int row = table.getSelectedRow();
+            book.setEnabled(row >= 0 && displayedTrips.get(table.convertRowIndexToModel(row)).salesOpen());
+        });
+        origin.addItemListener(event -> clearSearch());
+        destination.addItemListener(event -> clearSearch());
+        departureDate.addDateChangeListener(this::clearSearch);
+
+        var scroll = UiTheme.styleScrollPane(new JScrollPane(table));
+        add(scroll, BorderLayout.CENTER);
+
         var messages = new JPanel(new GridLayout(2, 1));
+        messages.setOpaque(false);
         messages.add(status);
         messages.add(tripUpdate);
-        add(messages, BorderLayout.SOUTH);
+        var footer = new JPanel(new BorderLayout(12, 0));
+        footer.setOpaque(false);
+        footer.add(messages, BorderLayout.CENTER);
+        footer.add(book, BorderLayout.EAST);
+        add(footer, BorderLayout.SOUTH);
     }
 
     private static JPanel labelled(String text, JComponent field) {
         var group = new JPanel(new BorderLayout(0, 4));
-        var label = new JLabel(text);
+        group.setOpaque(false);
+        var label = UiTheme.hintLabel(text);
         label.setLabelFor(field);
         group.add(label, BorderLayout.NORTH);
         group.add(field, BorderLayout.CENTER);
@@ -100,15 +175,15 @@ public final class TripSearchPanel extends JPanel {
             var from = (String) origin.getSelectedItem();
             var to = (String) destination.getSelectedItem();
             if (from == null || to == null || from.equals(to)) {
-                results.setRowCount(0);
+                clearSearch();
                 status.setText("Επίλεξε διαφορετικά λιμάνια αναχώρησης και άφιξης.");
                 return;
             }
             LocalDate date;
             try {
-                date = LocalDate.parse(departureDate.getText().strip(), DATE_FORMAT);
+                date = departureDate.parseDate();
             } catch (DateTimeParseException invalidDate) {
-                results.setRowCount(0);
+                clearSearch();
                 status.setText("Συμπλήρωσε έγκυρη ημερομηνία στη μορφή ΗΗ/ΜΜ/ΕΕΕΕ.");
                 return;
             }
@@ -117,21 +192,39 @@ public final class TripSearchPanel extends JPanel {
         departureDate.addActionListener(event -> search.doClick(0));
     }
 
-    public void reset() {
+    public void onBooking(Consumer<Selection> action) {
+        book.addActionListener(event -> {
+            int row = table.getSelectedRow();
+            if (row >= 0) {
+                Availability trip = displayedTrips.get(table.convertRowIndexToModel(row));
+                action.accept(new Selection(trip.tripCode(), (String) origin.getSelectedItem(),
+                        (String) destination.getSelectedItem(), displayedDate));
+            }
+        });
+    }
+
+    private void clearSearch() {
+        table.clearSelection();
+        displayedTrips = List.of();
         results.setRowCount(0);
         status.setText(" ");
         tripUpdate.setText(" ");
+    }
+
+    public void reset() {
+        clearSearch();
         setSearching(false);
     }
 
     public void showLoading() {
-        results.setRowCount(0);
+        clearSearch();
         status.setText("Αναζήτηση σε εξέλιξη…");
-        tripUpdate.setText(" ");
         setSearching(true);
     }
 
-    public void showResults(List<Availability> trips) {
+    public void showResults(List<Availability> trips, LocalDate date) {
+        displayedTrips = List.copyOf(trips);
+        displayedDate = date;
         for (Availability trip : trips) {
             results.addRow(new Object[] {trip.tripCode(), trip.salesOpen() ? "Ανοιχτές" : "Κλειστές",
                     trip.seats(SeatCategory.DECK), trip.vehicles(VehicleCategory.CAR)});
@@ -152,6 +245,7 @@ public final class TripSearchPanel extends JPanel {
     private void setSearching(boolean searching) {
         origin.setEnabled(!searching);
         destination.setEnabled(!searching);
+        swapPorts.setEnabled(!searching);
         departureDate.setEnabled(!searching);
         search.setEnabled(!searching);
     }

@@ -8,8 +8,11 @@ import java.util.Map;
 import java.util.Objects;
 
 import gr.tuc.tuclines.integration.FetchWindow;
+import gr.tuc.tuclines.interfaces.AgencyGateway;
+import gr.tuc.tuclines.interfaces.AgencyRequestResult;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.IntegrationException;
+import gr.tuc.tuclines.interfaces.ResultsReport;
 import gr.tuc.tuclines.interfaces.ScenarioService;
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.interfaces.WeatherService;
@@ -17,6 +20,7 @@ import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.policy.WeatherDecision;
+import gr.tuc.tuclines.service.AgencyRequestService;
 import gr.tuc.tuclines.service.BookingLifecycleService;
 import gr.tuc.tuclines.service.WeatherDisruptionService;
 
@@ -24,7 +28,8 @@ import gr.tuc.tuclines.service.WeatherDisruptionService;
  * Η ωριαία προσομοίωση (S1). Σε κάθε {@link #step()} προχωρά το κοινό {@link SystemClock} κατά μία ώρα
  * και, με αυτή τη σειρά:
  * <ol>
- *   <li>φέρνει τα νέα δελτία καιρού και τα εφαρμόζει στα δρομολόγια,</li>
+ *   <li>φέρνει τα νέα δελτία καιρού και τα εφαρμόζει στα δρομολόγια (ακύρωση: και στις κρατήσεις πρακτορείων),</li>
+ *   <li>φέρνει τα νέα αιτήματα πρακτορείων, τα εκτελεί και στέλνει ένα αποτέλεσμα ανά αίτημα,</li>
  *   <li>ανοίγει/κλείνει το check-in και κάνει αναχώρηση/άφιξη όταν έρθει η ώρα,</li>
  *   <li>λήγει τις κρατήσεις που πέρασαν τα 5 λεπτά.</li>
  * </ol>
@@ -40,11 +45,29 @@ public class SimulationRunner {
     private final SystemConfig config;
     private final SystemClock clock = SystemClock.getInstance();
 
+    private final AgencyGateway agencyGateway;            // null: προσομοίωση χωρίς πρακτορεία
+    private final AgencyRequestService agencyRequests;
+
     private LocalDateTime lastWeatherFetch;      // τα δελτία φέρνονται στο (τελευταία φορά, τώρα]
+    private LocalDateTime lastAgencyFetch;       // το ίδιο για τα αιτήματα πρακτορείων
+    /** Αποτελέσματα που δεν στάλθηκαν ακόμη (π.χ. ο server δεν απάντησε)· ξαναστέλνονται στο επόμενο βήμα. */
+    private final List<AgencyRequestResult> outbox = new ArrayList<>();
 
     public SimulationRunner(ScenarioService scenarios, WeatherService weatherService,
             WeatherDisruptionService weather, BookingLifecycleService bookings, TripDAO trips,
             SystemConfig config) {
+        this(scenarios, weatherService, weather, bookings, trips, config, null, null);
+    }
+
+    /** Πλήρης προσομοίωση: και τα αιτήματα των πρακτορείων από το mock service. */
+    public SimulationRunner(ScenarioService scenarios, WeatherService weatherService,
+            WeatherDisruptionService weather, BookingLifecycleService bookings, TripDAO trips,
+            SystemConfig config, AgencyGateway agencyGateway, AgencyRequestService agencyRequests) {
+        if ((agencyGateway == null) != (agencyRequests == null)) {
+            throw new IllegalArgumentException("agencyGateway and agencyRequests go together");
+        }
+        this.agencyGateway = agencyGateway;
+        this.agencyRequests = agencyRequests;
         this.scenarios = Objects.requireNonNull(scenarios, "scenarios");
         this.weatherService = Objects.requireNonNull(weatherService, "weatherService");
         this.weather = Objects.requireNonNull(weather, "weather");
@@ -62,8 +85,10 @@ public class SimulationRunner {
         Objects.requireNonNull(startTime, "startTime");
         scenarios.selectScenario(scenarioId, anchor);
         weather.reset();                // τα δελτία μιας νέας εκτέλεσης δεν είναι «διπλά» της προηγούμενης
+        resetAgencies();
         clock.setTime(startTime);
         lastWeatherFetch = startTime;
+        lastAgencyFetch = startTime;
     }
 
     /** Τέλος εκτέλεσης: ο mock server ξεκινά από την αρχή και το ρολόι επιστρέφει στον πραγματικό χρόνο. */
@@ -72,8 +97,10 @@ public class SimulationRunner {
             scenarios.resetRun();
         } finally {                     // ακόμη κι αν αποτύχει ο server, η εφαρμογή γυρίζει στον πραγματικό χρόνο
             weather.reset();
+            resetAgencies();
             clock.useRealTime();
             lastWeatherFetch = null;
+            lastAgencyFetch = null;
         }
     }
 
@@ -87,6 +114,7 @@ public class SimulationRunner {
         List<String> events = new ArrayList<>();
 
         boolean weatherKnown = applyWeather(now, events);
+        handleAgencyRequests(now, events);
         for (Trip trip : trips.findAll()) {
             advanceTrip(trip, now, weatherKnown, events);
         }
@@ -101,7 +129,13 @@ public class SimulationRunner {
             Map<String, WeatherDecision.Action> decisions =
                     weather.applyBulletins(weatherService.fetchBulletins(window.from(), window.to()));
             lastWeatherFetch = now;     // μόνο μετά από επιτυχία: αλλιώς το επόμενο βήμα ξαναζητά τα ίδια δελτία
-            decisions.forEach((tripCode, action) -> events.add("Καιρός: " + tripCode + " → " + action));
+            decisions.forEach((tripCode, action) -> {
+                events.add("Καιρός: " + tripCode + " → " + action);
+                if (action == WeatherDecision.Action.CANCEL && agencyRequests != null) {
+                    trips.findById(tripCode).ifPresent(trip -> agencyRequests.tripCancelled(trip)
+                            .forEach(code -> events.add("Ακύρωση κράτησης πρακτορείου " + code + " λόγω καιρού")));
+                }
+            });
             return true;
         } catch (IntegrationException failure) {
             events.add("Αποτυχία υπηρεσίας καιρού: " + failure.getMessage());
@@ -128,6 +162,49 @@ public class SimulationRunner {
                 events.add("Δρομολόγιο " + trip.getTripCode() + ": " + before + " → " + trip.getStatus());
             }
         }
+    }
+
+    /**
+     * Αιτήματα πρακτορείων του διαστήματος (τελευταία λήψη, τώρα]: εκτέλεση και αποστολή αποτελεσμάτων.
+     * Αν αποτύχει η λήψη, το επόμενο βήμα ξαναζητά το ίδιο διάστημα. Αν αποτύχει η αποστολή, τα
+     * αποτελέσματα μένουν στο outbox· ένα αίτημα δεν εκτελείται δεύτερη φορά (κανόνας 17).
+     */
+    private void handleAgencyRequests(LocalDateTime now, List<String> events) {
+        if (agencyGateway == null) {
+            return;
+        }
+        try {
+            FetchWindow window = FetchWindow.since(lastAgencyFetch, now);
+            List<AgencyRequestResult> results = agencyRequests.process(
+                    agencyGateway.fetchRequests(window.from(), window.to()));
+            lastAgencyFetch = now;
+            for (AgencyRequestResult result : results) {
+                events.add("Αίτημα πρακτορείου " + result.requestId() + ": " + result.status()
+                        + (result.reason() == null ? "" : " (" + result.reason() + ")"));
+            }
+            outbox.addAll(results);
+        } catch (IntegrationException failure) {
+            events.add("Αποτυχία λήψης αιτημάτων πρακτορείων: " + failure.getMessage());
+        }
+        if (outbox.isEmpty()) {
+            return;
+        }
+        try {
+            ResultsReport report = agencyGateway.postResults(List.copyOf(outbox));
+            outbox.clear();             // ο server τα παρέλαβε· τυχόν λάθη ανά εγγραφή δεν διορθώνονται με επανάληψη
+            if (!report.unknownRequestIds().isEmpty() || !report.errors().isEmpty()) {
+                events.add("Αποτελέσματα πρακτορείων με προβλήματα: " + report.unknownRequestIds() + " " + report.errors());
+            }
+        } catch (IntegrationException failure) {
+            events.add("Αποτυχία αποστολής αποτελεσμάτων (" + outbox.size() + "): " + failure.getMessage());
+        }
+    }
+
+    private void resetAgencies() {
+        if (agencyRequests != null) {
+            agencyRequests.reset();
+        }
+        outbox.clear();
     }
 
     private void expireBookings(List<String> events) {
