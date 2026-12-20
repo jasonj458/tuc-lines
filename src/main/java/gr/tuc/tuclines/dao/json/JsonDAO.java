@@ -59,6 +59,18 @@ abstract class JsonDAO<T> {
     protected void check(T entity) {
     }
 
+    /** Αναγνωριστικό της οντότητας για έλεγχο συμφωνίας με το κλειδί του DAO. */
+    protected String entityId(T entity) {
+        return null;
+    }
+
+    private void checkKeyMatchesEntity(String id, T entity) {
+        String ownId = entityId(entity);
+        if (ownId != null && !id.equals(ownId)) {
+            throw new IllegalArgumentException("το κλειδί '" + id + "' δεν ταιριάζει με το '" + ownId + "'");
+        }
+    }
+
     /** Διαβάζει το αρχείο, αν υπάρχει. Άκυρο αρχείο σταματά την εκκίνηση με σαφές μήνυμα. */
     protected final synchronized void load() {
         if (!Files.exists(file)) {
@@ -68,6 +80,7 @@ abstract class JsonDAO<T> {
             Object root = GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), Object.class);
             for (Map.Entry<String, Object> entry : object(root, file.getFileName().toString()).entrySet()) {
                 T entity = fromJson(object(entry.getValue(), entry.getKey()));
+                checkKeyMatchesEntity(entry.getKey(), entity);
                 check(entity);            // ίδιοι κανόνες με το save: άκυρη εγγραφή δεν φορτώνεται
                 store.put(entry.getKey(), entity);
             }
@@ -90,6 +103,7 @@ abstract class JsonDAO<T> {
     public synchronized void save(String id, T entity) {
         requireId(id);
         Objects.requireNonNull(entity, "entity");
+        checkKeyMatchesEntity(id, entity);
         check(entity);
         Map<String, T> next = new LinkedHashMap<>(store);
         next.put(id, entity);
@@ -121,12 +135,20 @@ abstract class JsonDAO<T> {
             text.append(++i < entities.size() ? ",\n" : "\n");
         }
         text.append("}\n");
+        Path temp = null;
         try {
-            Path temp = Files.createTempFile(file.toAbsolutePath().getParent(), file.getFileName().toString(), ".tmp");
+            temp = Files.createTempFile(file.toAbsolutePath().getParent(), file.getFileName().toString(), ".tmp");
             Files.writeString(temp, text, StandardCharsets.UTF_8);
             Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             throw new UncheckedIOException("Δεν γράφεται το " + file, e);
+        } finally {
+            if (temp != null) {
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException ignored) {
+                }
+            }
         }
     }
 

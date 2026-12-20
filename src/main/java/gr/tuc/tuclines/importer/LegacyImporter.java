@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -114,7 +115,8 @@ public final class LegacyImporter {
     private final List<String> warnings = new ArrayList<>();
     private final Map<String, Port> ports = new LinkedHashMap<>();
     private final Map<String, Ship> ships = new LinkedHashMap<>();
-    private final Set<String> unavailable = new HashSet<>();   // ανενεργά λιμάνια και πλοία εκτός υπηρεσίας
+    private final Set<String> unavailablePorts = new HashSet<>();
+    private final Set<String> unavailableShips = new HashSet<>();
     private final Map<String, Line> lines = new LinkedHashMap<>();
     private final Set<Season> seasons = EnumSet.noneOf(Season.class);
     private final Map<String, List<Price>> prices = new HashMap<>();
@@ -124,7 +126,7 @@ public final class LegacyImporter {
 
     /** @param target πού αποθηκεύονται τα δεδομένα αν η εισαγωγή πετύχει */
     public LegacyImporter(DAOFactory target) {
-        this.target = target;
+        this.target = Objects.requireNonNull(target, "target");
     }
 
     /** Εισαγωγή από φάκελο με τα 9 αρχεία (UTF-8), π.χ. {@code data/demo/legacy}. */
@@ -197,7 +199,7 @@ public final class LegacyImporter {
             // Τα .DAT δεν έχουν τέλος λιμένα· μπαίνει 0,00 και το αλλάζει ο διαχειριστής.
             ports.put(code, new Port(code, name, island.isEmpty() ? name : island, BigDecimal.ZERO.setScale(2)));
             if (!active) {
-                unavailable.add(code);
+                unavailablePorts.add(code);
                 warnings.add(row.where() + ": το λιμάνι " + code + " είναι ανενεργό· οι γραμμές του μπαίνουν ανενεργές");
             }
         });
@@ -221,7 +223,7 @@ public final class LegacyImporter {
             }
             ships.put(code, ship);
             if (!inService) {
-                unavailable.add(code);
+                unavailableShips.add(code);
                 warnings.add(row.where() + ": το πλοίο " + code + " είναι εκτός υπηρεσίας· οι γραμμές του μπαίνουν ανενεργές");
             }
         });
@@ -357,8 +359,9 @@ public final class LegacyImporter {
             Port from = forward ? line.portA() : line.portB();
             Port to = forward ? line.portB() : line.portA();
             // Γραμμή με ανενεργό λιμάνι ή πλοίο εκτός υπηρεσίας μπαίνει ανενεργή: δεν βγάζει δρομολόγια.
-            boolean active = !unavailable.contains(from.getPortCode()) && !unavailable.contains(to.getPortCode())
-                    && !unavailable.contains(ship.getShipId());
+            boolean active = !unavailablePorts.contains(from.getPortCode())
+                    && !unavailablePorts.contains(to.getPortCode())
+                    && !unavailableShips.contains(ship.getShipId());
             List<Price> linePrices = prices.getOrDefault(line.code(), List.of());
             if (linePrices.isEmpty()) {
                 throw new IllegalArgumentException("η γραμμή " + line.code() + " δεν έχει τιμές στο TIMES.DAT");
@@ -530,7 +533,8 @@ public final class LegacyImporter {
         warnings.clear();
         ports.clear();
         ships.clear();
-        unavailable.clear();
+        unavailablePorts.clear();
+        unavailableShips.clear();
         lines.clear();
         seasons.clear();
         prices.clear();

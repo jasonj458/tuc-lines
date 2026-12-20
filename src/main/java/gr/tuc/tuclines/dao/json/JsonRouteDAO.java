@@ -45,6 +45,11 @@ final class JsonRouteDAO extends JsonDAO<Route> implements RouteDAO {
      * πρώτα), αλλιώς η γραμμή θα έδειχνε σε αντίγραφο ή το αρχείο δεν θα φορτωνόταν.
      */
     @Override
+    protected String entityId(Route route) {
+        return route.getRouteCode();
+    }
+
+    @Override
     protected void check(Route route) {
         route.validate();
         if (port(route.getDeparturePort().getPortCode()) != route.getDeparturePort()
@@ -84,9 +89,13 @@ final class JsonRouteDAO extends JsonDAO<Route> implements RouteDAO {
 
     @Override
     protected Route fromJson(Map<String, Object> json) {
+        int durationMinutes = integer(json, "durationMinutes");
+        if (durationMinutes <= 0) {
+            throw new IllegalArgumentException("το 'durationMinutes' πρέπει να είναι θετικό");
+        }
         Route route = new Route(text(json, "routeCode"),
                 LocalTime.parse(text(json, "departureTime")),
-                Duration.ofMinutes(integer(json, "durationMinutes")),
+                Duration.ofMinutes(durationMinutes),
                 text(json, "daysOfWeek"),
                 LocalDate.parse(text(json, "validFrom")),
                 LocalDate.parse(text(json, "validTo")),

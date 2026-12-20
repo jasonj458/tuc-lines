@@ -68,7 +68,10 @@ final class MockReplies {
 
     static String text(Map<?, ?> object, String field) {
         Object value = object.get(field);
-        return value == null ? null : String.valueOf(value);
+        if (value != null && !(value instanceof String)) {
+            throw new IllegalArgumentException("το '" + field + "' δεν είναι κείμενο");
+        }
+        return (String) value;
     }
 
     static LocalDateTime time(String value) {

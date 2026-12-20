@@ -9,6 +9,7 @@ import java.util.function.Supplier;
 
 import gr.tuc.tuclines.interfaces.NotificationQueryService;
 import gr.tuc.tuclines.interfaces.UserDAO;
+import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.operations.Notification;
 import gr.tuc.tuclines.model.users.Customer;
 
@@ -38,8 +39,9 @@ public class NotificationQueryServiceImpl implements NotificationQueryService {
         if (customer != null) {
             // Αντιγράφουμε τα στοιχεία μία φορά (snapshot): η ταξινόμηση δεν επηρεάζεται αν στείλει κάτι η προσομοίωση.
             for (Notification n : customer.getNotifications()) {
+                Trip trip = n.getTrip();
                 views.add(new NotificationView(n.getNotificationId(), n.getChannel(), n.getMessage(),
-                        n.getSentAt(), n.getStatus(), n.getTrip() == null ? null : n.getTrip().getTripCode()));
+                        n.getSentAt(), n.getStatus(), trip == null ? null : trip.getTripCode()));
             }
         }
         views.sort(Comparator.comparing(
