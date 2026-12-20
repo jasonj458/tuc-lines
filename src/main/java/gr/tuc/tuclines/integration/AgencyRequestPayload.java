@@ -57,6 +57,9 @@ final class AgencyRequestPayload {
             SeatCategory category = seatCategory(MockReplies.text(line, "category"));
             int perCabin = category == SeatCategory.CABIN_2_BED ? 2 : category == SeatCategory.CABIN_4_BED ? 4 : 1;
             Integer occupants = optionalInteger(line, "occupantsPerCabin");
+            if (occupants != null && (occupants < 1 || occupants > perCabin)) {
+                throw new IllegalArgumentException("το 'occupantsPerCabin' πρέπει να είναι από 1 ως " + perCabin);
+            }
             accommodations.add(new Accommodation(category, positive(line, "quantity"),
                     occupants == null ? perCabin : occupants));
         }
@@ -69,6 +72,9 @@ final class AgencyRequestPayload {
             throw new IllegalArgumentException("δεν ζητά θέσεις");
         }
         Integer infants = optionalInteger(item, "infantsWithoutSeat");
+        if (infants != null && infants < 0) {
+            throw new IllegalArgumentException("το 'infantsWithoutSeat' δεν μπορεί να είναι αρνητικό");
+        }
         // Το sailingId είναι null όταν το δρομολόγιο δεν υπάρχει στο πρόγραμμα: το απορρίπτει η αλυσίδα ελέγχων.
         return new AgencyRequestDetails(required(agencyRef, "agencyRef"), MockReplies.text(sailing, "sailingId"),
                 accommodations, vehicles, infants == null ? 0 : infants, null, null, null, null, null, null, null);
