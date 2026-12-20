@@ -34,6 +34,11 @@ final class JsonUserDAO extends JsonDAO<User> implements UserDAO {
 
     /** Το λιμάνι του υπαλλήλου πρέπει να είναι το ίδιο αντικείμενο με αυτό του PortDAO. */
     @Override
+    protected String entityId(User user) {
+        return user.getUsername();
+    }
+
+    @Override
     protected void check(User user) {
         if (user instanceof PortStaff staff && port(staff.getPort().getPortCode()) != staff.getPort()) {
             throw new IllegalArgumentException("staff " + staff.getUsername() + " must use the stored port object");

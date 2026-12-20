@@ -19,6 +19,11 @@ final class JsonPortDAO extends JsonDAO<Port> implements PortDAO {
     }
 
     @Override
+    protected String entityId(Port port) {
+        return port.getPortCode();
+    }
+
+    @Override
     protected Map<String, Object> toJson(Port port) {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("portCode", port.getPortCode());

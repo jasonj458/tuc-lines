@@ -9,17 +9,28 @@ import gr.tuc.tuclines.interfaces.TripSearchService;
 public final class StubTripSearchService implements TripSearchService {
     public static final LocalDate DEMO_DATE = LocalDate.of(2026, 12, 23);
 
+    private record DemoTrip(String code, String routeCode, String origin, String destination) {}
+
+    private static final List<DemoTrip> TRIPS = List.of(
+            new DemoTrip("TL101", "CHQ-PIR", "Χανιά", "Πειραιάς"),
+            new DemoTrip("TL103", "CHQ-PIR", "Χανιά", "Πειραιάς"),
+            new DemoTrip("TL102", "PIR-CHQ", "Πειραιάς", "Χανιά"));
+
     @Override
     public List<String> findTripCodes(String originPort, String destinationPort, LocalDate departureDate) {
         if (!DEMO_DATE.equals(departureDate)) {
             return List.of();
         }
-        if ("Χανιά".equals(originPort) && "Πειραιάς".equals(destinationPort)) {
-            return List.of("TL101", "TL103");
-        }
-        if ("Πειραιάς".equals(originPort) && "Χανιά".equals(destinationPort)) {
-            return List.of("TL102");
-        }
-        return List.of();
+        return TRIPS.stream()
+                .filter(trip -> trip.origin().equals(originPort) && trip.destination().equals(destinationPort))
+                .map(DemoTrip::code)
+                .toList();
+    }
+
+    public String routeCode(String tripCode) {
+        return TRIPS.stream().filter(trip -> trip.code().equals(tripCode))
+                .map(DemoTrip::routeCode)
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown demo trip: " + tripCode));
     }
 }

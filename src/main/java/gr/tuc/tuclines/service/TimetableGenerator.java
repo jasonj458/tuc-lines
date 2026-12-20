@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 
 import gr.tuc.tuclines.interfaces.RouteDAO;
@@ -51,7 +52,9 @@ public final class TimetableGenerator {
             if (!route.getIsActive()) {
                 continue;
             }
-            List<String> days = Arrays.stream(route.getDaysOfWeek().split(",")).map(String::strip).toList();
+            List<String> days = Arrays.stream(route.getDaysOfWeek().split(","))
+                    .map(day -> day.strip().toUpperCase(Locale.ROOT))
+                    .toList();
             for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
                 if (runsOn(route, days, date)) {
                     created += createTrip(route, date) ? 1 : 0;
@@ -74,7 +77,12 @@ public final class TimetableGenerator {
         }
         LocalDateTime departure = date.atTime(route.getDepartureTime());
         Trip trip = route.scheduleTrip(code, departure, departure.plus(route.getDuration()), route.getDefaultShip());
-        trips.save(code, trip);
+        try {
+            trips.save(code, trip);
+        } catch (RuntimeException | Error failure) {
+            route.removeTrip(trip);
+            throw failure;
+        }
         return true;
     }
 
