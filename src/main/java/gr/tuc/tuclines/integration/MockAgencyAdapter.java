@@ -42,7 +42,7 @@ public class MockAgencyAdapter implements AgencyGateway {
     private final MockServerClient client;
     private final AgencyDAO agencies;
     private final MockSalesEventSender sender;
-    private final List<String> malformed = new ArrayList<>();
+    private List<String> malformed = List.of();          // μόνο της τελευταίας ανάκτησης
 
     public MockAgencyAdapter(MockServerClient client, AgencyDAO agencies) {
         this.client = Objects.requireNonNull(client, "client");
@@ -65,7 +65,9 @@ public class MockAgencyAdapter implements AgencyGateway {
     public List<AgencyRequest> fetchRequests(LocalDateTime fromExclusive, LocalDateTime toInclusive,
             String agencyCode) throws IntegrationException {
         FetchWindow window = new FetchWindow(fromExclusive, toInclusive);
-        Objects.requireNonNull(agencyCode, "agencyCode");
+        if (agencyCode == null || agencyCode.isBlank()) {
+            throw new IllegalArgumentException("agencyCode must not be blank");
+        }
         try {
             return parse(client.getAgencyRequests(MockReplies.time(window.from()), MockReplies.time(window.to()),
                     agencyCode));
@@ -84,10 +86,10 @@ public class MockAgencyAdapter implements AgencyGateway {
         return sender.postSalesEvents(events);
     }
 
-    /** Οι περιγραφές των κακοσχηματισμένων αιτημάτων από την τελευταία κλήση· η λίστα αδειάζει. */
+    /** Οι περιγραφές των κακοσχηματισμένων αιτημάτων της τελευταίας ανάκτησης· η λίστα αδειάζει. */
     public synchronized List<String> takeMalformed() {
-        List<String> taken = List.copyOf(malformed);
-        malformed.clear();
+        List<String> taken = malformed;
+        malformed = List.of();
         return taken;
     }
 
@@ -97,35 +99,59 @@ public class MockAgencyAdapter implements AgencyGateway {
             List<AgencyRequest> requests = new ArrayList<>();
             List<String> skipped = new ArrayList<>();
             for (Object item : items) {
+                Map<?, ?> map = (Map<?, ?>) item;
+                AgencyRequest request;
                 try {
-                    requests.add(toRequest((Map<?, ?>) item));
+                    request = toRequest(map);               // μόνο η μετατροπή του αιτήματος μπορεί να το «κακοσχηματίσει»
                 } catch (RuntimeException e) {
                     skipped.add(e.getMessage() + " · " + item);
+                    continue;
                 }
+                requests.add(attach(request, MockReplies.text(map, "agencyCode")));
             }
-            malformed.addAll(skipped);         // μόνο αν η απάντηση ως όλο ήταν έγκυρη
+            malformed = skipped;                // μόνο αν η απάντηση ως όλο ήταν έγκυρη
             return requests;
         } catch (RuntimeException e) {
-            throw MockReplies.invalid("αιτημάτων πρακτορείων", e);
+            throw MockReplies.invalid("αιτημάτων πρακτορείων", e);      // και βλάβη του DAO: η ανάκτηση ξαναγίνεται
         }
     }
 
-    private AgencyRequest toRequest(Map<?, ?> item) {
+    private static AgencyRequest toRequest(Map<?, ?> item) {
         String requestId = MockReplies.text(item, "requestId");
         if (requestId == null || requestId.isBlank()) {
             throw new IllegalArgumentException("αίτημα χωρίς requestId");
         }
-        AgencyRequest request = new AgencyRequest(requestId, type(MockReplies.text(item, "type")), null,
+        return new AgencyRequest(requestId, type(MockReplies.text(item, "type")), null,
                 MockReplies.time(Objects.requireNonNull(MockReplies.text(item, "createdAt"), "createdAt")),
                 AgencyRequestStatus.RECEIVED);
-        String agencyCode = MockReplies.text(item, "agencyCode");
-        if (agencyCode != null) {
-            Agency agency = agencies.findById(agencyCode).orElse(null);
-            if (agency != null) {
-                agency.addRequest(request);
+    }
+
+    /**
+     * Συνδέει το αίτημα με το πρακτορείο του. Ο κωδικός του Agency Service μπορεί να διαφέρει από τον δικό μας
+     * κωδικό πρακτορείου, οπότε ψάχνουμε πρώτα με τον agencyServiceCode. Αν το πρακτορείο έχει ήδη αίτημα με το
+     * ίδιο requestId (επικαλυπτόμενη ανάκτηση), επιστρέφεται εκείνο, ώστε να μη χαθεί η κατάστασή του.
+     */
+    private AgencyRequest attach(AgencyRequest request, String serviceCode) {
+        Agency agency = serviceCode == null ? null : findAgency(serviceCode);
+        if (agency == null) {
+            return request;                 // άγνωστο ή χωρίς πρακτορείο: το απορρίπτει η αλυσίδα ελέγχων
+        }
+        for (AgencyRequest existing : agency.getRequests()) {
+            if (existing.getRequestId().equals(request.getRequestId())) {
+                return existing;
             }
         }
+        agency.addRequest(request);
         return request;
+    }
+
+    private Agency findAgency(String serviceCode) {
+        for (Agency agency : agencies.findAll()) {
+            if (serviceCode.equals(agency.getAgencyServiceCode())) {
+                return agency;
+            }
+        }
+        return serviceCode.isBlank() ? null : agencies.findById(serviceCode).orElse(null);
     }
 
     /** Τα ονόματα του Agency Service αντιστοιχίζονται στο δικό μας enum. */

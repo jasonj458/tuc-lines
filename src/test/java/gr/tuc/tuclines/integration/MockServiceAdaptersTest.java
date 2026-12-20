@@ -163,7 +163,7 @@ class MockServiceAdaptersTest {
 
     private static InMemoryDAOFactory daosWithAgency() {
         InMemoryDAOFactory daos = new InMemoryDAOFactory();
-        daos.getAgencyDAO().save("AEGH", new Agency("AEGH", "Αιγαίο", null, "AEGH", null, true,
+        daos.getAgencyDAO().save("AG1", new Agency("AG1", "Αιγαίο", null, "AEGH", null, true,
                 new AgencyWallet(null, null)));
         return daos;
     }
@@ -184,11 +184,46 @@ class MockServiceAdaptersTest {
         assertEquals(AgencyRequestType.ISSUE, requests.get(1).getRequestType());
         assertEquals(LocalDateTime.of(2027, 7, 5, 9, 10), requests.get(0).getReceivedAt());
         assertEquals(AgencyRequestStatus.RECEIVED, requests.get(0).getStatus());
-        assertSame(daos.getAgencyDAO().findById("AEGH").orElseThrow(), requests.get(0).getAgency());
+        assertSame(daos.getAgencyDAO().findById("AG1").orElseThrow(), requests.get(0).getAgency());
         assertNull(requests.get(2).getAgency());                    // άγνωστο πρακτορείο: το απορρίπτει η αλυσίδα ελέγχων
         assertNull(requests.get(3).getAgency());                    // το SETTLEMENT του παραδείγματος δεν έχει agencyCode
         assertEquals(2, adapter.takeMalformed().size());           // χωρίς requestId και με άγνωστο είδος
         assertTrue(adapter.takeMalformed().isEmpty());
+    }
+
+    @Test
+    void anOverlappingFetchReturnsTheRequestAlreadyHeldByTheAgency() throws Exception {
+        StubClient client = new StubClient();
+        client.reply = REQUESTS;
+        InMemoryDAOFactory daos = daosWithAgency();
+        MockAgencyAdapter adapter = new MockAgencyAdapter(client, daos.getAgencyDAO());
+        AgencyRequest first = adapter.fetchRequests(FROM, TO).get(0);
+        first.setStatus(AgencyRequestStatus.ACCEPTED);              // έχει ήδη επεξεργαστεί
+
+        AgencyRequest again = adapter.fetchRequests(FROM, TO).get(0);
+
+        assertSame(first, again);
+        assertEquals(AgencyRequestStatus.ACCEPTED, again.getStatus());
+        assertEquals(2, daos.getAgencyDAO().findById("AG1").orElseThrow().getRequests().size());   // R1 και R2
+    }
+
+    @Test
+    void malformedDiagnosticsBelongToTheLastFetchOnly() throws Exception {
+        StubClient client = new StubClient();
+        client.reply = REQUESTS;
+        MockAgencyAdapter adapter = new MockAgencyAdapter(client, daosWithAgency().getAgencyDAO());
+        adapter.fetchRequests(FROM, TO);
+        client.reply = "{\"requests\": []}";
+        adapter.fetchRequests(FROM, TO);
+
+        assertTrue(adapter.takeMalformed().isEmpty());
+    }
+
+    @Test
+    void aBlankAgencyCodeIsRejectedBeforeTheCall() {
+        MockAgencyAdapter adapter = new MockAgencyAdapter(new StubClient(), daosWithAgency().getAgencyDAO());
+
+        assertThrows(IllegalArgumentException.class, () -> adapter.fetchRequests(FROM, TO, " "));
     }
 
     @Test
@@ -284,8 +319,13 @@ class MockServiceAdaptersTest {
         assertFalse(assertThrows(IntegrationException.class, () -> sender.postSalesEvents(events)).isTransient());
 
         client.error = null;
-        client.reply = "{\"stored\": \"many\"}";
-        assertTrue(assertThrows(IntegrationException.class, () -> sender.postSalesEvents(events)).isTransient());
+        for (String broken : List.of("{\"stored\": \"many\"}", "{\"stored\": 1.5, \"duplicates\": [], \"unknownSailing\": []}",
+                "{\"stored\": 1}", "{\"stored\": 1, \"duplicates\": [7], \"unknownSailing\": []}",
+                "{\"stored\": 1, \"duplicates\": {}, \"unknownSailing\": []}")) {
+            client.reply = broken;
+            assertTrue(assertThrows(IntegrationException.class, () -> sender.postSalesEvents(events)).isTransient(),
+                    broken);
+        }
         client.reply = "{\"stored\": 1";
         assertTrue(assertThrows(IntegrationException.class, () -> sender.postResults(List.of())).isTransient());
     }

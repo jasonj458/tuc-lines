@@ -45,23 +45,23 @@ final class MockReplies {
         return (List<?>) value;
     }
 
-    /** Το πεδίο πρέπει να υπάρχει και να είναι αριθμός. */
+    /** Το πεδίο πρέπει να υπάρχει και να είναι ακέραιος (όχι 2.5, όχι κείμενο). */
     static int integer(Map<?, ?> object, String field) {
         Object value = object.get(field);
-        if (!(value instanceof Number)) {
-            throw new IllegalArgumentException("λείπει ο αριθμός '" + field + "'");
+        if (!(value instanceof Long)) {                 // ο SimpleJson δίνει Long για ακέραιους, Double για δεκαδικούς
+            throw new IllegalArgumentException("λείπει ο ακέραιος '" + field + "'");
         }
-        return Math.toIntExact(((Number) value).longValue());
+        return Math.toIntExact((Long) value);
     }
 
-    /** Μια προαιρετική λίστα κειμένων· τα αντικείμενα μέσα της γίνονται κείμενο. */
+    /** Το πεδίο πρέπει να υπάρχει και να είναι λίστα κειμένων: μια ελλιπής αναφορά δεν θεωρείται «πλήρης». */
     static List<String> texts(Map<?, ?> object, String field) {
-        Object value = object.get(field);
         List<String> result = new ArrayList<>();
-        if (value instanceof List) {
-            for (Object item : (List<?>) value) {
-                result.add(String.valueOf(item));
+        for (Object item : list(object, field)) {
+            if (!(item instanceof String)) {
+                throw new IllegalArgumentException("το '" + field + "' έχει στοιχείο που δεν είναι κείμενο");
             }
+            result.add((String) item);
         }
         return result;
     }
