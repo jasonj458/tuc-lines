@@ -5,13 +5,13 @@ import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Insets;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -58,7 +58,6 @@ public final class UiTheme {
     public static final Color NAV_TEXT = new Color(226, 233, 240);
     public static final Color NAV_ACCENT = new Color(86, 178, 232);
 
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu");
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm");
 
     private UiTheme() {
@@ -117,15 +116,19 @@ public final class UiTheme {
     }
 
     public static JButton primaryButton(String text) {
-        return filledButton(text, PRIMARY, PRIMARY_HOVER, Color.WHITE, PRIMARY);
+        return filledButton(text, PRIMARY, PRIMARY_HOVER, Color.WHITE, PRIMARY, 6, 14);
     }
 
     public static JButton dangerButton(String text) {
-        return filledButton(text, DANGER, DANGER_HOVER, Color.WHITE, DANGER);
+        return filledButton(text, DANGER, DANGER_HOVER, Color.WHITE, DANGER, 6, 14);
     }
 
     public static JButton secondaryButton(String text) {
-        return filledButton(text, PANEL_BG, HEADER_BG, TEXT, BORDER);
+        return filledButton(text, PANEL_BG, HEADER_BG, TEXT, BORDER, 6, 14);
+    }
+
+    public static JButton compactSecondaryButton(String text, int vPad, int hPad) {
+        return filledButton(text, PANEL_BG, HEADER_BG, TEXT, BORDER, vPad, hPad);
     }
 
     public static JButton navButton(String text) {
@@ -165,7 +168,8 @@ public final class UiTheme {
                 BorderFactory.createEmptyBorder(8, 14, 5, 14)));
     }
 
-    private static JButton filledButton(String text, Color bg, Color hoverBg, Color fg, Color borderColor) {
+    private static JButton filledButton(String text, Color bg, Color hoverBg, Color fg, Color borderColor,
+            int vPad, int hPad) {
         var button = new JButton(text);
         button.setFont(button.getFont().deriveFont(Font.BOLD, 12.5f));
         button.setContentAreaFilled(false);
@@ -174,10 +178,10 @@ public final class UiTheme {
         button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         Border activeBorder = BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(borderColor, 1),
-                BorderFactory.createEmptyBorder(6, 14, 6, 14));
+                BorderFactory.createEmptyBorder(vPad, hPad, vPad, hPad));
         Border disabledBorder = BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(BORDER, 1),
-                BorderFactory.createEmptyBorder(6, 14, 6, 14));
+                BorderFactory.createEmptyBorder(vPad, hPad, vPad, hPad));
         Runnable sync = () -> {
             if (button.isEnabled()) {
                 button.setBackground(bg);
@@ -249,7 +253,6 @@ public final class UiTheme {
         combo.setBackground(PANEL_BG);
         combo.setForeground(TEXT);
         combo.setFont(combo.getFont().deriveFont(Font.PLAIN, 13f));
-        combo.setPreferredSize(new Dimension(combo.getPreferredSize().width, 34));
         return combo;
     }
 
@@ -257,7 +260,7 @@ public final class UiTheme {
         area.setBackground(PANEL_BG);
         area.setForeground(TEXT);
         area.setFont(area.getFont().deriveFont(Font.PLAIN, 13.5f));
-        area.setMargin(new java.awt.Insets(12, 14, 12, 14));
+        area.setMargin(new Insets(12, 14, 12, 14));
         return area;
     }
 
@@ -281,7 +284,6 @@ public final class UiTheme {
         table.setFillsViewportHeight(true);
 
         JTableHeader header = table.getTableHeader();
-        header.setPreferredSize(new Dimension(header.getPreferredSize().width, 36));
         header.setFont(header.getFont().deriveFont(Font.BOLD, 12.5f));
         header.setReorderingAllowed(false);
         header.setDefaultRenderer(new DefaultTableCellRenderer() {
@@ -295,7 +297,7 @@ public final class UiTheme {
                 setHorizontalAlignment(SwingConstants.LEFT);
                 setBorder(BorderFactory.createCompoundBorder(
                         BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER),
-                        BorderFactory.createEmptyBorder(0, 10, 0, 10)));
+                        BorderFactory.createEmptyBorder(8, 10, 8, 10)));
                 return this;
             }
         });
@@ -325,10 +327,6 @@ public final class UiTheme {
 
     public static String formatCurrency(BigDecimal amount) {
         return NumberFormat.getCurrencyInstance(Locale.forLanguageTag("el-GR")).format(amount);
-    }
-
-    public static String formatDate(LocalDate date) {
-        return DATE.format(date);
     }
 
     public static String formatDateTime(LocalDateTime dateTime) {

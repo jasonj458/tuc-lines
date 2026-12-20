@@ -21,9 +21,14 @@ import gr.tuc.tuclines.view.TripSearchPanel;
 
 /** Συνδέει τη φόρμα και την πληρωμή με το συμβόλαιο κρατήσεων. */
 public final class BookingController {
+    @FunctionalInterface
+    public interface PendingReleaser {
+        void release(String bookingCode, String holdId) throws BookingException;
+    }
+
     private final BookingPanel view;
     private final BookingService bookings;
-    private final InventoryService inventory;
+    private final PendingReleaser pendingReleaser;
     private final Function<String, String> routeCode;
     private final String customer;
     private TripSearchPanel.Selection trip;
@@ -32,14 +37,25 @@ public final class BookingController {
 
     public BookingController(BookingPanel view, BookingService bookings,
             Function<String, String> routeCode, String customer) {
-        this(view, bookings, null, routeCode, customer);
+        this(view, bookings, (PendingReleaser) null, routeCode, customer);
     }
 
     public BookingController(BookingPanel view, BookingService bookings, InventoryService inventory,
             Function<String, String> routeCode, String customer) {
+        this(view, bookings,
+                inventory == null ? null : (bookingCode, holdId) -> {
+                    if (holdId != null) {
+                        inventory.release(holdId);
+                    }
+                },
+                routeCode, customer);
+    }
+
+    public BookingController(BookingPanel view, BookingService bookings, PendingReleaser pendingReleaser,
+            Function<String, String> routeCode, String customer) {
         this.view = view;
         this.bookings = bookings;
-        this.inventory = inventory;
+        this.pendingReleaser = pendingReleaser;
         this.routeCode = routeCode;
         this.customer = customer;
     }
@@ -95,11 +111,12 @@ public final class BookingController {
         String holdId = pending.hold() != null ? pending.hold().holdId() : null;
         Runnable leave = () -> {
             pending = null;
+            view.showMessage(" ");
             returnToResults.accept(trip);
         };
         run("Αποδέσμευση θέσεων…", () -> {
-            if (inventory != null && holdId != null) {
-                inventory.release(holdId);
+            if (pendingReleaser != null) {
+                pendingReleaser.release(code, holdId);
                 return null;
             }
             return bookings.cancelBooking(code, List.of());
@@ -107,7 +124,7 @@ public final class BookingController {
                 ignored -> leave.run(),
                 failure -> {
                     switch (failure.reason()) {
-                        case HOLD_EXPIRED, HOLD_NOT_FOUND, BOOKING_NOT_FOUND, NOT_CANCELLABLE -> leave.run();
+                        case HOLD_EXPIRED, HOLD_NOT_FOUND, BOOKING_NOT_FOUND -> leave.run();
                         default -> showFailure(failure);
                     }
                 },

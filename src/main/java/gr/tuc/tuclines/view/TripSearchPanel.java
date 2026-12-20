@@ -18,6 +18,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
+import javax.swing.ListSelectionModel;
 import javax.swing.table.DefaultTableModel;
 
 import gr.tuc.tuclines.interfaces.Availability;
@@ -126,7 +127,7 @@ public final class TripSearchPanel extends JPanel {
         add(header, BorderLayout.NORTH);
 
         table.setName("tripResults");
-        table.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFillsViewportHeight(true);
         UiTheme.styleTable(table);
         UiTheme.rightAlignColumn(table, 2);

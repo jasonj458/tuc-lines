@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.view;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -62,7 +63,9 @@ class DatePickerFieldTest {
             return field;
         });
 
+        AtomicInteger pickedCount = new AtomicInteger();
         edt(() -> {
+            picker.addDatePickedListener(pickedCount::incrementAndGet);
             ((JButton) named(picker.popup(), "nextMonth")).doClick(0);
             ((JButton) named(picker.popup(), "calDay-15")).doClick(0);
             return null;
@@ -70,6 +73,7 @@ class DatePickerFieldTest {
 
         assertEquals(LocalDate.of(2027, 1, 15), edt(picker::parseDate));
         assertEquals("15/01/2027", edt(picker::getText));
+        assertEquals(1, pickedCount.get());
 
         edt(() -> {
             ((JButton) named(picker.popup(), "prevMonth")).doClick(0);
@@ -88,10 +92,20 @@ class DatePickerFieldTest {
         assertEquals("14/05/1995", edt(picker::getText));
 
         edt(() -> {
+            picker.setDate(LocalDate.of(1915, 3, 10));
+            ((JButton) named(picker.popup(), "nextMonth")).doClick(0);
+            ((JButton) named(picker.popup(), "calDay-11")).doClick(0);
+            return null;
+        });
+        assertEquals(LocalDate.of(1915, 4, 11), edt(picker::parseDate));
+
+        edt(() -> {
             ((JButton) named(picker.popup(), "todayDateButton")).doClick(0);
+            picker.setEnabled(false);
             return null;
         });
         assertEquals(LocalDate.now(), edt(picker::parseDate));
+        assertFalse(edt(() -> picker.popup().isVisible()));
     }
 
     private static <T> T edt(Callable<T> task) throws Exception {

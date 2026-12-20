@@ -14,6 +14,7 @@ import java.util.function.Function;
 
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
 import gr.tuc.tuclines.interfaces.BookingException;
+import gr.tuc.tuclines.interfaces.BookingException.Reason;
 import gr.tuc.tuclines.interfaces.BookingQueryService;
 import gr.tuc.tuclines.interfaces.BookingRequest;
 import gr.tuc.tuclines.interfaces.BookingService;
@@ -23,6 +24,7 @@ import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.PendingBooking;
 import gr.tuc.tuclines.interfaces.TripSearchService;
 import gr.tuc.tuclines.interfaces.VehicleRequest;
+import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.network.Route;
@@ -60,6 +62,7 @@ public final class DemoBookingsFixture {
             "Μήλος", "MLO"
     );
 
+    private final InMemoryDAOFactory daos;
     public final TripSearchService tripSearchService;
     public final InventoryService inventoryService;
     public final BookingService bookingService;
@@ -70,6 +73,7 @@ public final class DemoBookingsFixture {
     public final Set<LocalDate> scheduledDates;
 
     private DemoBookingsFixture(
+            InMemoryDAOFactory daos,
             TripSearchService tripSearchService,
             InventoryService inventoryService,
             BookingService bookingService,
@@ -78,6 +82,7 @@ public final class DemoBookingsFixture {
             List<String> portNames,
             LocalDate defaultSearchDate,
             Set<LocalDate> scheduledDates) {
+        this.daos = daos;
         this.tripSearchService = tripSearchService;
         this.inventoryService = inventoryService;
         this.bookingService = bookingService;
@@ -190,6 +195,7 @@ public final class DemoBookingsFixture {
 
         List<String> names = ports.stream().map(Port::getLocation).toList();
         return new DemoBookingsFixture(
+                daos,
                 searchService,
                 inventory,
                 lifecycle,
@@ -198,6 +204,28 @@ public final class DemoBookingsFixture {
                 names,
                 baseDate,
                 Set.copyOf(dates));
+    }
+
+    public void abandonPendingBooking(String bookingCode, String holdId) throws BookingException {
+        if (holdId != null) {
+            try {
+                inventoryService.release(holdId);
+            } catch (BookingException failure) {
+                if (failure.reason() != Reason.HOLD_EXPIRED && failure.reason() != Reason.HOLD_NOT_FOUND) {
+                    throw failure;
+                }
+            }
+        }
+        if (bookingCode != null) {
+            daos.getBookingDAO().findById(bookingCode).ifPresent(booking -> {
+                if (booking.getStatus() == BookingStatus.PENDING) {
+                    if (booking.getCustomer() != null) {
+                        booking.getCustomer().removeBooking(booking);
+                    }
+                    daos.getBookingDAO().delete(bookingCode);
+                }
+            });
+        }
     }
 
     private static String resolvePortCode(String portNameOrCode) {
@@ -266,8 +294,8 @@ public final class DemoBookingsFixture {
                     tripCode, routeCode, departureDate, CUSTOMER_ID, passengers, vehicles, null));
             lifecycle.confirmBooking(pending.bookingCode(), new PaymentRequest(
                     pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
-        } catch (BookingException ignored) {
-            // Τα αρχικά δεδομένα επίδειξης είναι έγκυρα.
+        } catch (BookingException failure) {
+            throw new IllegalStateException("Αποτυχία αρχικοποίησης δεδομένων επίδειξης.", failure);
         }
     }
 }

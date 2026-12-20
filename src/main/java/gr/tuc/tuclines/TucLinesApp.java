@@ -29,7 +29,7 @@ public final class TucLinesApp {
             searchPanel.onSearch(search::search);
 
             var bookingPanel = new BookingPanel();
-            var booking = new BookingController(bookingPanel, demo.bookingService, demo.inventoryService,
+            var booking = new BookingController(bookingPanel, demo.bookingService, demo::abandonPendingBooking,
                     demo.routeCodeLookup, DemoBookingsFixture.CUSTOMER_ID);
             bookingPanel.onReserve(booking::reserve);
             bookingPanel.onPay(booking::confirm);
@@ -51,6 +51,11 @@ public final class TucLinesApp {
             }));
             bookingPanel.onOpenMyBookings(window::showMyBookings);
             window.onLeaveBooking(next -> booking.back(ignored -> next.run()));
+            window.onLeaveMyBookings(next -> {
+                if (!myBookings.isMutating()) {
+                    next.run();
+                }
+            });
             window.setVisible(true);
         });
     }

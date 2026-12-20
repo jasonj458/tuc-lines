@@ -106,7 +106,6 @@ public final class MyBookingsPanel extends JPanel {
     private final JLabel cancelResultLabel = new JLabel(" ");
     private final JButton finishCancelButton = UiTheme.primaryButton("Επιστροφή στις κρατήσεις μου");
 
-    // Κατάσταση προβολής (μόνο για αλληλεπίδραση UI)
     private List<Ticket> currentTickets = List.of();
     private BookingStatus currentBookingStatus;
     private boolean busy;
@@ -235,7 +234,7 @@ public final class MyBookingsPanel extends JPanel {
         bookingsTable.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent event) {
-                if (event.getClickCount() == 2 && !busy) {
+                if (event.getClickCount() == 2 && !busy && bookingsTable.rowAtPoint(event.getPoint()) >= 0) {
                     openSelectedBooking();
                 }
             }
@@ -266,7 +265,7 @@ public final class MyBookingsPanel extends JPanel {
         });
         confirmCategoryButton.addActionListener(e -> confirmCategoryAction.run());
         cancelCategoryButton.addActionListener(e -> {
-            hasCategoryQuote = false;
+            clearCategoryQuote();
             stageLayout.show(stages, STAGE_DETAILS);
             showMessage(" ");
         });
@@ -686,6 +685,12 @@ public final class MyBookingsPanel extends JPanel {
                 + escape(quote.policy()) + "</html>");
         stageLayout.show(stages, STAGE_CANCEL_RESULT);
         showMessage(" ");
+    }
+
+    public void clearCategoryQuote() {
+        hasCategoryQuote = false;
+        categoryQuotePanel.setVisible(false);
+        updateButtonStates();
     }
 
     public void showBusy(String message) {

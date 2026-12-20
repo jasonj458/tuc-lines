@@ -373,6 +373,71 @@ class MyBookingsControllerTest {
         searchController.close();
     }
 
+    @Test
+    void abandoningPendingBookingReleasesHoldAndRemovesPendingBooking() throws Exception {
+        var demo = gr.tuc.tuclines.DemoBookingsFixture.create();
+        String tripCode = demo.tripSearchService.findTripCodes("Χανιά", "Πειραιάς", demo.defaultSearchDate).get(0);
+        int deckBefore = demo.inventoryService.availability(tripCode).seats(SeatCategory.DECK);
+
+        var bookingPanel = edt(gr.tuc.tuclines.view.BookingPanel::new);
+        var bookingController = new BookingController(bookingPanel, demo.bookingService,
+                demo::abandonPendingBooking, demo.routeCodeLookup,
+                gr.tuc.tuclines.DemoBookingsFixture.CUSTOMER_ID);
+        edt(() -> {
+            bookingController.open(new gr.tuc.tuclines.view.TripSearchPanel.Selection(
+                    tripCode, "Χανιά", "Πειραιάς", demo.defaultSearchDate));
+            bookingController.reserve(
+                    List.of(new PassengerRequest("Γιώργος Νικολάου", LocalDate.of(1992, 3, 15),
+                            PassengerCategory.ADULT, SeatCategory.DECK, null, null)),
+                    List.of());
+            return null;
+        });
+
+        assertTrue(waitFor(() -> ((JButton) named(bookingPanel, "confirmBooking")).isEnabled()));
+        assertEquals(deckBefore - 1, demo.inventoryService.availability(tripCode).seats(SeatCategory.DECK));
+
+        boolean[] returned = {false};
+        edt(() -> {
+            bookingController.back(selection -> returned[0] = true);
+            return null;
+        });
+
+        assertTrue(waitFor(() -> returned[0]));
+        assertEquals(deckBefore, demo.inventoryService.availability(tripCode).seats(SeatCategory.DECK));
+
+        var myBookingsPanel = edt(gr.tuc.tuclines.view.MyBookingsPanel::new);
+        var myBookingsController = new MyBookingsController(myBookingsPanel, demo.queryService, demo.bookingService);
+        edt(() -> {
+            myBookingsController.open();
+            return null;
+        });
+        var bookingsTable = (JTable) named(myBookingsPanel, "myBookingsTable");
+        assertTrue(waitFor(() -> bookingsTable.getRowCount() == 2));
+        myBookingsController.close();
+    }
+
+    @Test
+    void birthDatePickerCellEditorCommitsSelectedCalendarDate() throws Exception {
+        var bookingPanel = edt(gr.tuc.tuclines.view.BookingPanel::new);
+        edt(() -> {
+            bookingPanel.open(new gr.tuc.tuclines.view.TripSearchPanel.Selection(
+                    "TL101", "Χανιά", "Πειραιάς", LocalDate.of(2026, 12, 23)));
+            var table = (JTable) named(bookingPanel, "bookingPassengers");
+            table.editCellAt(0, 1);
+            var editor = (gr.tuc.tuclines.view.DatePickerField) table.getEditorComponent();
+            var popupMethod = gr.tuc.tuclines.view.DatePickerField.class.getDeclaredMethod("popup");
+            popupMethod.setAccessible(true);
+            var popup = (javax.swing.JPopupMenu) popupMethod.invoke(editor);
+            ((JComboBox<?>) named(popup, "calendarYear")).setSelectedItem(1998);
+            ((JComboBox<?>) named(popup, "calendarMonth")).setSelectedIndex(6);
+            ((JButton) named(popup, "calDay-22")).doClick(0);
+            return null;
+        });
+
+        var table = (JTable) named(bookingPanel, "bookingPassengers");
+        assertTrue(waitFor(() -> !table.isEditing() && "22/07/1998".equals(table.getValueAt(0, 1))));
+    }
+
     private static <T> T edt(Callable<T> task) throws Exception {
         var future = new FutureTask<>(task);
         SwingUtilities.invokeAndWait(future);

@@ -27,6 +27,7 @@ public final class MyBookingsController {
     private final BookingService bookingService;
 
     private SwingWorker<?, ?> activeWorker;
+    private boolean mutating;
     private String selectedBookingCode;
     private String selectedTicketNumber;
     private SeatCategory requestedCategory;
@@ -43,11 +44,19 @@ public final class MyBookingsController {
         refresh();
     }
 
+    public boolean isMutating() {
+        return activeWorker != null && mutating;
+    }
+
     public void refresh() {
-        clearModificationState();
-        run("Φόρτωση κρατήσεων…",
+        if (activeWorker != null) {
+            return;
+        }
+        run("Φόρτωση κρατήσεων…", false,
                 queryService::myBookings,
                 bookings -> {
+                    clearModificationState();
+                    selectedBookingCode = null;
                     String message = bookings.isEmpty() ? "Δεν βρέθηκαν κρατήσεις για τον λογαριασμό." : " ";
                     view.showBookings(bookings, message);
                 },
@@ -57,22 +66,26 @@ public final class MyBookingsController {
 
     public void close() {
         SwingWorker<?, ?> current = activeWorker;
-        activeWorker = null;
-        if (current != null) {
+        if (current != null && !mutating) {
+            activeWorker = null;
             current.cancel(true);
+            view.showMessage(" ");
         }
+        selectedBookingCode = null;
         clearModificationState();
     }
 
     public void openBooking(String bookingCode) {
-        if (bookingCode == null || bookingCode.isBlank()) {
+        if (activeWorker != null || bookingCode == null || bookingCode.isBlank()) {
             return;
         }
-        clearModificationState();
-        selectedBookingCode = bookingCode;
-        run("Φόρτωση στοιχείων κράτησης…",
+        run("Φόρτωση στοιχείων κράτησης…", false,
                 () -> loadDetails(bookingCode),
-                details -> view.showBookingDetails(details.booking(), details.tickets(), " "),
+                details -> {
+                    clearModificationState();
+                    selectedBookingCode = bookingCode;
+                    view.showBookingDetails(details.booking(), details.tickets(), " ");
+                },
                 this::showBookingError,
                 () -> view.showError("Αδυναμία φόρτωσης στοιχείων κράτησης."));
     }
@@ -100,7 +113,7 @@ public final class MyBookingsController {
         }
         PriceDifference accepted = pendingDifference;
         String bookingCode = selectedBookingCode;
-        run("Εφαρμογή αλλαγής κατηγορίας…",
+        run("Εφαρμογή αλλαγής κατηγορίας…", true,
                 () -> {
                     bookingService.changeCategory(accepted);
                     return loadDetails(bookingCode);
@@ -113,6 +126,8 @@ public final class MyBookingsController {
                 },
                 failure -> {
                     if (failure.reason() == BookingException.Reason.PRICE_CHANGED) {
+                        pendingDifference = null;
+                        view.clearCategoryQuote();
                         requoteAfterPriceChange();
                     } else {
                         showBookingError(failure);
@@ -131,7 +146,7 @@ public final class MyBookingsController {
         }
         String bookingCode = selectedBookingCode;
         String cleaned = newFullName.strip();
-        run("Ενημέρωση ονόματος…",
+        run("Ενημέρωση ονόματος…", true,
                 () -> {
                     bookingService.renamePassenger(bookingCode, ticketNumber, cleaned);
                     return loadDetails(bookingCode);
@@ -156,7 +171,7 @@ public final class MyBookingsController {
         }
         String bookingCode = selectedBookingCode;
         List<String> targetTickets = cancelAll ? List.of() : List.copyOf(selectedTicketNumbers);
-        run("Εκτέλεση ακύρωσης…",
+        run("Εκτέλεση ακύρωσης…", true,
                 () -> bookingService.cancelBooking(bookingCode, targetTickets),
                 quote -> {
                     clearModificationState();
@@ -169,12 +184,13 @@ public final class MyBookingsController {
 
     private void requoteAfterPriceChange() {
         if (selectedBookingCode == null || selectedTicketNumber == null || requestedCategory == null) {
+            view.showError("Αδυναμία επανυπολογισμού διαφοράς τιμής.");
             return;
         }
         String bookingCode = selectedBookingCode;
         String ticketNumber = selectedTicketNumber;
         SeatCategory category = requestedCategory;
-        run("Ενημέρωση νέας διαφοράς τιμής…",
+        run("Ενημέρωση νέας διαφοράς τιμής…", false,
                 () -> bookingService.quoteCategoryChange(bookingCode, ticketNumber, category),
                 freshQuote -> {
                     this.pendingDifference = freshQuote;
@@ -207,9 +223,15 @@ public final class MyBookingsController {
 
     private <T> void run(String progress, Callable<T> operation,
             Consumer<T> success, Consumer<BookingException> bookingFailure, Runnable unexpectedFailure) {
+        run(progress, false, operation, success, bookingFailure, unexpectedFailure);
+    }
+
+    private <T> void run(String progress, boolean mutatingOperation, Callable<T> operation,
+            Consumer<T> success, Consumer<BookingException> bookingFailure, Runnable unexpectedFailure) {
         if (activeWorker != null) {
             return;
         }
+        this.mutating = mutatingOperation;
         view.showBusy(progress);
         SwingWorker<T, Void> worker = new SwingWorker<>() {
             @Override
@@ -223,6 +245,7 @@ public final class MyBookingsController {
                     return;
                 }
                 activeWorker = null;
+                mutating = false;
                 if (isCancelled()) {
                     return;
                 }

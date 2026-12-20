@@ -29,6 +29,8 @@ import javax.swing.JTextField;
 import javax.swing.SwingConstants;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 
 /** Πεδίο ημερομηνίας με αναδυόμενο μηνιαίο ημερολόγιο. */
 public final class DatePickerField extends JPanel {
@@ -46,12 +48,13 @@ public final class DatePickerField extends JPanel {
     private final JPopupMenu popup = new JPopupMenu();
     private final JComboBox<String> monthCombo = UiTheme.styleComboBox(new JComboBox<>(MONTH_NAMES));
     private final JComboBox<Integer> yearCombo = UiTheme.styleComboBox(new JComboBox<>());
-    private final JButton previousMonth = UiTheme.secondaryButton("<");
-    private final JButton nextMonth = UiTheme.secondaryButton(">");
-    private final JButton todayButton = UiTheme.secondaryButton("Σήμερα");
+    private final JButton previousMonth = UiTheme.compactSecondaryButton("<", 4, 9);
+    private final JButton nextMonth = UiTheme.compactSecondaryButton(">", 4, 9);
+    private final JButton todayButton = UiTheme.compactSecondaryButton("Σήμερα", 4, 10);
     private final JLabel legendLabel = UiTheme.hintLabel("Με χρώμα: διαθέσιμα δρομολόγια");
     private final JPanel daysGrid = new JPanel(new GridLayout(0, 7, 3, 3));
     private final List<Runnable> dateChangeListeners = new ArrayList<>();
+    private final List<Runnable> datePickedListeners = new ArrayList<>();
     private final Set<LocalDate> highlightedDates = new HashSet<>();
 
     private int minYear = 1920;
@@ -59,6 +62,7 @@ public final class DatePickerField extends JPanel {
     private YearMonth visibleMonth;
     private boolean updatingText;
     private boolean syncingHeader;
+    private long lastPopupClosedAt;
 
     public DatePickerField(LocalDate initialDate) {
         this(initialDate, false);
@@ -78,14 +82,11 @@ public final class DatePickerField extends JPanel {
 
         visibleMonth = YearMonth.from(initialDate != null ? initialDate : LocalDate.now());
 
-        trigger = UiTheme.secondaryButton(compact ? "…" : "Ημερολόγιο");
+        trigger = compact ? UiTheme.compactSecondaryButton("…", 3, 8) : UiTheme.secondaryButton("Ημερολόγιο");
         trigger.setName("openDatePicker");
         trigger.setToolTipText("Άνοιγμα ημερολογίου");
         trigger.setFocusable(false);
         if (compact) {
-            trigger.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(UiTheme.BORDER, 1),
-                    BorderFactory.createEmptyBorder(3, 8, 3, 8)));
             trigger.setPreferredSize(new Dimension(30, 28));
         }
         trigger.addActionListener(event -> togglePopup());
@@ -124,23 +125,34 @@ public final class DatePickerField extends JPanel {
         popup.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(UiTheme.BORDER, 1),
                 BorderFactory.createEmptyBorder(10, 10, 10, 10)));
+        popup.addPopupMenuListener(new PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+                lastPopupClosedAt = System.currentTimeMillis();
+            }
+
+            @Override
+            public void popupMenuCanceled(PopupMenuEvent e) {
+                lastPopupClosedAt = System.currentTimeMillis();
+            }
+        });
 
         var root = new JPanel(new BorderLayout(0, 8));
         root.setBackground(UiTheme.PANEL_BG);
 
         previousMonth.setName("prevMonth");
-        previousMonth.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
-                BorderFactory.createEmptyBorder(4, 9, 4, 9)));
+        previousMonth.setFocusable(false);
         previousMonth.addActionListener(event -> {
             visibleMonth = visibleMonth.minusMonths(1);
             renderMonth();
         });
 
         nextMonth.setName("nextMonth");
-        nextMonth.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
-                BorderFactory.createEmptyBorder(4, 9, 4, 9)));
+        nextMonth.setFocusable(false);
         nextMonth.addActionListener(event -> {
             visibleMonth = visibleMonth.plusMonths(1);
             renderMonth();
@@ -182,9 +194,7 @@ public final class DatePickerField extends JPanel {
         daysGrid.setOpaque(false);
 
         todayButton.setName("todayDateButton");
-        todayButton.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UiTheme.BORDER, 1),
-                BorderFactory.createEmptyBorder(4, 10, 4, 10)));
+        todayButton.setFocusable(false);
         todayButton.addActionListener(event -> selectDate(LocalDate.now()));
 
         legendLabel.setFont(legendLabel.getFont().deriveFont(Font.PLAIN, 11f));
@@ -204,6 +214,7 @@ public final class DatePickerField extends JPanel {
     }
 
     private void populateYearCombo() {
+        boolean wasSyncing = syncingHeader;
         syncingHeader = true;
         try {
             var model = new DefaultComboBoxModel<Integer>();
@@ -214,13 +225,16 @@ public final class DatePickerField extends JPanel {
             }
             yearCombo.setModel(model);
         } finally {
-            syncingHeader = false;
+            syncingHeader = wasSyncing;
         }
     }
 
     private void togglePopup() {
         if (popup.isVisible()) {
             popup.setVisible(false);
+            return;
+        }
+        if (System.currentTimeMillis() - lastPopupClosedAt < 200) {
             return;
         }
         openPopup();
@@ -270,6 +284,7 @@ public final class DatePickerField extends JPanel {
             var button = new JButton(String.valueOf(day));
             button.setName("calDay-" + day);
             button.setMargin(new Insets(3, 5, 3, 5));
+            button.setFocusable(false);
             button.setFocusPainted(false);
             button.setContentAreaFilled(false);
             button.setOpaque(true);
@@ -308,6 +323,9 @@ public final class DatePickerField extends JPanel {
     private void selectDate(LocalDate date) {
         setDate(date);
         popup.setVisible(false);
+        for (Runnable listener : datePickedListeners) {
+            listener.run();
+        }
     }
 
     private LocalDate tryParseDate() {
@@ -383,6 +401,10 @@ public final class DatePickerField extends JPanel {
         dateChangeListeners.add(Objects.requireNonNull(listener, "listener"));
     }
 
+    public void addDatePickedListener(Runnable listener) {
+        datePickedListeners.add(Objects.requireNonNull(listener, "listener"));
+    }
+
     public void addActionListener(ActionListener listener) {
         field.addActionListener(listener);
     }
@@ -400,5 +422,8 @@ public final class DatePickerField extends JPanel {
         super.setEnabled(enabled);
         field.setEnabled(enabled);
         trigger.setEnabled(enabled);
+        if (!enabled) {
+            popup.setVisible(false);
+        }
     }
 }

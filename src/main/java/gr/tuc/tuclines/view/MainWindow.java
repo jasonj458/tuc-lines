@@ -36,6 +36,7 @@ public final class MainWindow extends JFrame {
     private final JButton navMyBookings = UiTheme.navButton("Οι κρατήσεις μου");
     private String activeScreen = HOME;
     private Consumer<Runnable> leaveBookingGuard = Runnable::run;
+    private Consumer<Runnable> leaveMyBookingsGuard = Runnable::run;
 
     public MainWindow(TripSearchPanel search, Runnable openSearch, Runnable closeSearch,
             BookingPanel booking, Consumer<TripSearchPanel.Selection> openBooking,
@@ -75,8 +76,8 @@ public final class MainWindow extends JFrame {
         searchScreen.add(search, BorderLayout.CENTER);
 
         search.onBooking(selection -> {
-            closeSearch.run();
             openBooking.accept(selection);
+            closeSearch.run();
             setActiveScreen(BOOKING);
         });
         myBookings.onBackHome(() -> navigateTo(() -> showHome(myBookingsButton)));
@@ -88,6 +89,9 @@ public final class MainWindow extends JFrame {
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent event) {
+                if (BOOKING.equals(activeScreen)) {
+                    leaveBookingGuard.accept(() -> { });
+                }
                 closeSearch.run();
                 closeMyBookings.run();
             }
@@ -199,7 +203,7 @@ public final class MainWindow extends JFrame {
 
         var title = UiTheme.sectionLabel(heading);
         title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
-        var desc = new JLabel("<html><body style='width:340px'>" + description + "</body></html>");
+        var desc = new JLabel("<html><body style='width:290px'>" + description + "</body></html>");
         desc.setForeground(UiTheme.TEXT_SECONDARY);
         desc.setFont(desc.getFont().deriveFont(Font.PLAIN, 13f));
         desc.setBorder(BorderFactory.createEmptyBorder(8, 0, 0, 0));
@@ -221,9 +225,17 @@ public final class MainWindow extends JFrame {
         this.leaveBookingGuard = guard == null ? Runnable::run : guard;
     }
 
+    public void onLeaveMyBookings(Consumer<Runnable> guard) {
+        this.leaveMyBookingsGuard = guard == null ? Runnable::run : guard;
+    }
+
     private void navigateTo(Runnable transition) {
         if (BOOKING.equals(activeScreen)) {
             leaveBookingGuard.accept(transition);
+            return;
+        }
+        if (MY_BOOKINGS.equals(activeScreen)) {
+            leaveMyBookingsGuard.accept(transition);
             return;
         }
         transition.run();

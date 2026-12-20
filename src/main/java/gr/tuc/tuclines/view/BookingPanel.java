@@ -6,17 +6,13 @@ import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
-import java.awt.Insets;
-import java.math.BigDecimal;
-import java.text.NumberFormat;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.time.format.ResolverStyle;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -55,25 +51,16 @@ public final class BookingPanel extends JPanel {
     private static final String FORM = "form";
     private static final String PAYMENT = "payment";
     private static final String ISSUED = "issued";
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/uuuu")
-            .withResolverStyle(ResolverStyle.STRICT);
     private static final DateTimeFormatter DEADLINE = DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss");
-    private static final Map<Object, String> LABELS = Map.ofEntries(
-            Map.entry(PassengerCategory.ADULT, "Ενήλικας"),
-            Map.entry(PassengerCategory.INFANT, "Βρέφος"),
-            Map.entry(PassengerCategory.CHILD, "Παιδί"),
-            Map.entry(PassengerCategory.STUDENT, "Φοιτητής"),
-            Map.entry(PassengerCategory.ISLAND_RESIDENT, "Νησιώτης"),
-            Map.entry(PassengerCategory.LARGE_FAMILY, "Πολύτεκνος"),
-            Map.entry(PassengerCategory.DISABLED, "ΑμεΑ"),
-            Map.entry(PassengerCategory.DISABLED_COMPANION, "Συνοδός ΑμεΑ"),
-            Map.entry(SeatCategory.DECK, "Κατάστρωμα"),
-            Map.entry(SeatCategory.NUMBERED_SEAT, "Αριθμημένη θέση"),
-            Map.entry(SeatCategory.CABIN_2_BED, "Δίκλινη καμπίνα"),
-            Map.entry(SeatCategory.CABIN_4_BED, "Τετράκλινη καμπίνα"),
-            Map.entry(VehicleCategory.CAR, "Ι.Χ."),
-            Map.entry(VehicleCategory.MOTORCYCLE, "Μοτοσικλέτα"),
-            Map.entry(VehicleCategory.TRUCK, "Φορτηγό"));
+    private static final Map<PassengerCategory, String> PASSENGER_LABELS = Map.of(
+            PassengerCategory.ADULT, "Ενήλικας",
+            PassengerCategory.INFANT, "Βρέφος",
+            PassengerCategory.CHILD, "Παιδί",
+            PassengerCategory.STUDENT, "Φοιτητής",
+            PassengerCategory.ISLAND_RESIDENT, "Νησιώτης",
+            PassengerCategory.LARGE_FAMILY, "Πολύτεκνος",
+            PassengerCategory.DISABLED, "ΑμεΑ",
+            PassengerCategory.DISABLED_COMPANION, "Συνοδός ΑμεΑ");
 
     private final CardLayout layout = new CardLayout();
     private final JPanel stages = new JPanel(layout);
@@ -191,6 +178,7 @@ public final class BookingPanel extends JPanel {
         issuedHeading.setForeground(UiTheme.SUCCESS);
         issuedCard.add(issuedHeading, BorderLayout.NORTH);
         issuedCard.add(UiTheme.styleScrollPane(new JScrollPane(issuedDetails)), BorderLayout.CENTER);
+        back.addActionListener(event -> backAction.run());
         newSearchAfterIssue.addActionListener(event -> backAction.run());
         viewMyBookingsAfterIssue.addActionListener(event -> openMyBookingsAction.run());
         issuedCard.add(actions(newSearchAfterIssue, viewMyBookingsAfterIssue), BorderLayout.SOUTH);
@@ -212,7 +200,7 @@ public final class BookingPanel extends JPanel {
             try {
                 for (int i = 0; i < passengers.getRowCount(); i++) {
                     people.add(new PassengerRequest(cellText(passengers, i, 0),
-                            LocalDate.parse(cellText(passengers, i, 1), DATE),
+                            LocalDate.parse(cellText(passengers, i, 1), DatePickerField.DATE_FORMAT),
                             (PassengerCategory) passengers.getValueAt(i, 2),
                             (SeatCategory) passengers.getValueAt(i, 3), null, null));
                 }
@@ -244,7 +232,6 @@ public final class BookingPanel extends JPanel {
 
     public void onBack(Runnable action) {
         this.backAction = action;
-        back.addActionListener(event -> action.run());
     }
 
     public void onOpenMyBookings(Runnable action) {
@@ -255,11 +242,11 @@ public final class BookingPanel extends JPanel {
         finishEditing(passengerTable);
         finishEditing(vehicleTable);
         passengers.setRowCount(0);
-        passengers.addRow(new Object[] {"Δοκιμή Επιβάτη", "01/01/1990", PassengerCategory.ADULT, SeatCategory.DECK});
+        passengers.addRow(new Object[] {"Μαρία Παππά", "01/01/1990", PassengerCategory.ADULT, SeatCategory.DECK});
         vehicles.setRowCount(0);
         method.setSelectedIndex(0);
         trip.setText(selection.tripCode() + " · " + selection.origin() + " → " + selection.destination()
-                + " · " + DATE.format(selection.departureDate()));
+                + " · " + DatePickerField.DATE_FORMAT.format(selection.departureDate()));
         showForm(" ");
     }
 
@@ -277,12 +264,12 @@ public final class BookingPanel extends JPanel {
             deadline = quote.validUntil();
         }
         var details = new StringBuilder("Κράτηση ").append(pending.bookingCode())
-                .append("\nΚλειδωμένη τιμή: ").append(currency(quote.totalAmount()))
+                .append("\nΚλειδωμένη τιμή: ").append(UiTheme.formatCurrency(quote.totalAmount()))
                 .append("\nΛήξη δέσμευσης: ").append(DEADLINE.format(deadline)).append("\n\n");
         quote.passengers().forEach(person -> details.append(person.fullName()).append(" · ")
-                .append(currency(person.finalPrice())).append('\n'));
+                .append(UiTheme.formatCurrency(person.finalPrice())).append('\n'));
         quote.vehicles().forEach(vehicle -> details.append(vehicle.licensePlate()).append(" · ")
-                .append(currency(vehicle.fare())).append('\n'));
+                .append(UiTheme.formatCurrency(vehicle.fare())).append('\n'));
         paymentDetails.setText(details.toString());
         paymentDetails.setCaretPosition(0);
         paymentAvailable = true;
@@ -294,7 +281,7 @@ public final class BookingPanel extends JPanel {
     public void showIssued(BookingConfirmation confirmation) {
         paymentAvailable = false;
         issuedDetails.setText("Τα εισιτήρια εκδόθηκαν.\n\nΚράτηση: " + confirmation.bookingCode()
-                + "\nΧρεώθηκε: " + currency(confirmation.totalAmount())
+                + "\nΧρεώθηκε: " + UiTheme.formatCurrency(confirmation.totalAmount())
                 + "\n\nΑριθμοί εισιτηρίων\n" + String.join("\n", confirmation.ticketNumbers()));
         issuedDetails.setCaretPosition(0);
         setActiveStep(ISSUED);
@@ -375,26 +362,36 @@ public final class BookingPanel extends JPanel {
     }
 
     private static final class DatePickerCellEditor extends AbstractCellEditor implements TableCellEditor {
+        private final JTable owner;
         private final DatePickerField picker = new DatePickerField(LocalDate.of(1990, 1, 1), true);
 
         DatePickerCellEditor(JTable owner) {
+            this.owner = owner;
             picker.setYearRange(1920, LocalDate.now().getYear());
+            picker.addActionListener(event -> {
+                if (owner.isEditing() && owner.getCellEditor() == this) {
+                    stopCellEditing();
+                }
+            });
+            picker.addDatePickedListener(() -> SwingUtilities.invokeLater(() -> {
+                if (owner.isEditing() && owner.getCellEditor() == DatePickerCellEditor.this) {
+                    stopCellEditing();
+                }
+            }));
             picker.popup().addPopupMenuListener(new PopupMenuListener() {
                 @Override
                 public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.FALSE);
                 }
 
                 @Override
                 public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
-                    SwingUtilities.invokeLater(() -> {
-                        if (owner.isEditing()) {
-                            stopCellEditing();
-                        }
-                    });
+                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
                 }
 
                 @Override
                 public void popupMenuCanceled(PopupMenuEvent e) {
+                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
                 }
             });
         }
@@ -410,6 +407,20 @@ public final class BookingPanel extends JPanel {
             picker.setText(value == null ? "" : value.toString());
             return picker;
         }
+
+        @Override
+        public boolean stopCellEditing() {
+            picker.popup().setVisible(false);
+            owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+            return super.stopCellEditing();
+        }
+
+        @Override
+        public void cancelCellEditing() {
+            picker.popup().setVisible(false);
+            owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+            super.cancelCellEditing();
+        }
     }
 
     private static JPanel actions(Component... components) {
@@ -421,6 +432,19 @@ public final class BookingPanel extends JPanel {
         return panel;
     }
 
+    private static String optionLabel(Object value) {
+        if (value instanceof PassengerCategory passenger) {
+            return PASSENGER_LABELS.getOrDefault(passenger, "");
+        }
+        if (value instanceof SeatCategory seat) {
+            return UiTheme.seatCategoryLabel(seat);
+        }
+        if (value instanceof VehicleCategory vehicle) {
+            return UiTheme.vehicleCategoryLabel(vehicle);
+        }
+        return "";
+    }
+
     private static void choices(JTable table, int column, Object[] options) {
         var choices = new JComboBox<>(options);
         choices.setRenderer(new DefaultListCellRenderer() {
@@ -428,7 +452,7 @@ public final class BookingPanel extends JPanel {
             public Component getListCellRendererComponent(JList<?> list, Object value,
                     int index, boolean selected, boolean focus) {
                 return super.getListCellRendererComponent(list,
-                        value == null ? "" : LABELS.get(value), index, selected, focus);
+                        optionLabel(value), index, selected, focus);
             }
         });
         var tableColumn = table.getColumnModel().getColumn(column);
@@ -436,7 +460,8 @@ public final class BookingPanel extends JPanel {
         tableColumn.setCellRenderer(new DefaultTableCellRenderer() {
             @Override
             protected void setValue(Object value) {
-                super.setValue(value == null ? "" : LABELS.get(value));
+                super.setValue(optionLabel(value));
+                setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
             }
         });
     }
@@ -446,7 +471,7 @@ public final class BookingPanel extends JPanel {
     }
 
     private static String cellText(DefaultTableModel model, int row, int column) {
-        return java.util.Objects.toString(model.getValueAt(row, column), "").strip();
+        return Objects.toString(model.getValueAt(row, column), "").strip();
     }
 
     private static JTextArea summaryArea() {
@@ -455,9 +480,5 @@ public final class BookingPanel extends JPanel {
         area.setLineWrap(true);
         area.setWrapStyleWord(true);
         return area;
-    }
-
-    private static String currency(BigDecimal amount) {
-        return NumberFormat.getCurrencyInstance(Locale.forLanguageTag("el-GR")).format(amount);
     }
 }
