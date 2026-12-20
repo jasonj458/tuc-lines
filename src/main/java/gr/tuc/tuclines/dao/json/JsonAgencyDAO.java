@@ -20,6 +20,11 @@ final class JsonAgencyDAO extends JsonDAO<Agency> implements AgencyDAO {
     }
 
     @Override
+    protected String entityId(Agency agency) {
+        return agency.getAgencyCode();
+    }
+
+    @Override
     protected Map<String, Object> toJson(Agency agency) {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("agencyCode", agency.getAgencyCode());

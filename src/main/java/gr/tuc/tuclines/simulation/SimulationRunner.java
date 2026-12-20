@@ -82,10 +82,11 @@ public class SimulationRunner {
      */
     public synchronized void start(String scenarioId, LocalDate anchor, LocalDateTime startTime)
             throws IntegrationException {
+        Objects.requireNonNull(startTime, "startTime");
         scenarios.selectScenario(scenarioId, anchor);
         weather.reset();                // τα δελτία μιας νέας εκτέλεσης δεν είναι «διπλά» της προηγούμενης
         resetAgencies();
-        clock.setTime(Objects.requireNonNull(startTime, "startTime"));
+        clock.setTime(startTime);
         lastWeatherFetch = startTime;
         lastAgencyFetch = startTime;
     }
@@ -143,21 +144,23 @@ public class SimulationRunner {
     }
 
     private void advanceTrip(Trip trip, LocalDateTime now, boolean weatherKnown, List<String> events) {
-        TripStatus before = trip.getStatus();
-        trip.refreshCheckIn(config);
-        // Χωρίς γνωστό καιρό δεν φεύγει πλοίο (BR-055): η αναχώρηση είναι μη αναστρέψιμη.
-        if (trip.getStatus() == TripStatus.CHECK_IN_CLOSED && !now.isBefore(trip.getDepartureDateTime())) {
-            if (weatherKnown) {
-                trip.depart();
-            } else {
-                events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (άγνωστος καιρός)");
+        synchronized (trip) {
+            TripStatus before = trip.getStatus();
+            trip.refreshCheckIn(config);
+            // Χωρίς γνωστό καιρό δεν φεύγει πλοίο (BR-055): η αναχώρηση είναι μη αναστρέψιμη.
+            if (trip.getStatus() == TripStatus.CHECK_IN_CLOSED && !now.isBefore(trip.getDepartureDateTime())) {
+                if (weatherKnown) {
+                    trip.depart();
+                } else {
+                    events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (άγνωστος καιρός)");
+                }
             }
-        }
-        if (trip.getStatus() == TripStatus.DEPARTED && !now.isBefore(trip.getArrivalDateTime())) {
-            trip.arrive();
-        }
-        if (trip.getStatus() != before) {
-            events.add("Δρομολόγιο " + trip.getTripCode() + ": " + before + " → " + trip.getStatus());
+            if (trip.getStatus() == TripStatus.DEPARTED && !now.isBefore(trip.getArrivalDateTime())) {
+                trip.arrive();
+            }
+            if (trip.getStatus() != before) {
+                events.add("Δρομολόγιο " + trip.getTripCode() + ": " + before + " → " + trip.getStatus());
+            }
         }
     }
 

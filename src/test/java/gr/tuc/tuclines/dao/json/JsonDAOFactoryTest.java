@@ -192,4 +192,15 @@ class JsonDAOFactoryTest {
 
         assertThrows(IllegalArgumentException.class, () -> daos.getRouteDAO().save("R1", route));
     }
+
+    @Test
+    void mismatchedKeyAndEntityIdAreRejected() throws IOException {
+        JsonDAOFactory daos = new JsonDAOFactory(folder);
+        assertThrows(IllegalArgumentException.class,
+                () -> daos.getPortDAO().save("WRONG", new Port("CHQ", "Σούδα", "Χανιά", BigDecimal.ZERO)));
+
+        Files.writeString(folder.resolve("ports.json"),
+                "{\"WRONG\": {\"portCode\":\"CHQ\",\"name\":\"Σούδα\",\"location\":\"Χανιά\",\"portFee\":\"0.00\"}}");
+        assertThrows(IllegalStateException.class, () -> new JsonDAOFactory(folder));
+    }
 }

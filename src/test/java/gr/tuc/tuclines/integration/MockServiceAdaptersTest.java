@@ -19,6 +19,7 @@ import gr.tuc.plh302.mock.MockServerClient;
 import gr.tuc.plh302.mock.MockServerException;
 import gr.tuc.plh302.mock.SimpleJson;
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
+import gr.tuc.tuclines.interfaces.AgencyDAO;
 import gr.tuc.tuclines.interfaces.AgencyRequestResult;
 import gr.tuc.tuclines.interfaces.IntegrationException;
 import gr.tuc.tuclines.interfaces.ResultsReport;
@@ -311,6 +312,62 @@ class MockServiceAdaptersTest {
         assertTrue(assertThrows(IntegrationException.class, () -> adapter.fetchRequests(FROM, TO)).isTransient());
         assertThrows(IllegalArgumentException.class,                    // πάνω από 336 ώρες: λάθος δικό μας, δεν φτάνει στον server
                 () -> adapter.fetchRequests(FROM.minusDays(30), TO));
+    }
+
+    @Test
+    void failedAgencyLookupLeavesNoPartialLinksOnEarlierAgency() {
+        StubClient client = new StubClient();
+        client.reply = """
+                {"requests": [
+                  {"requestId": "R1", "agencyCode": "AEGH", "type": "RESERVE", "createdAt": "2027-07-05T09:10:00"},
+                  {"requestId": "R2", "agencyCode": "FAIL", "type": "ISSUE", "createdAt": "2027-07-05T09:20:00"}
+                ]}
+                """;
+        InMemoryDAOFactory daos = daosWithAgency();
+        AgencyDAO delegate = daos.getAgencyDAO();
+        int[] findAllCalls = {0};
+        AgencyDAO failingOnSecondLookup = new AgencyDAO() {
+            @Override
+            public void save(String id, Agency entity) {
+                delegate.save(id, entity);
+            }
+
+            @Override
+            public java.util.Optional<Agency> findById(String id) {
+                return delegate.findById(id);
+            }
+
+            @Override
+            public List<Agency> findAll() {
+                findAllCalls[0]++;
+                if (findAllCalls[0] >= 2) {
+                    throw new RuntimeException("dao failure");
+                }
+                return delegate.findAll();
+            }
+
+            @Override
+            public void delete(String id) {
+                delegate.delete(id);
+            }
+        };
+        MockAgencyAdapter adapter = new MockAgencyAdapter(client, failingOnSecondLookup);
+
+        assertThrows(IntegrationException.class, () -> adapter.fetchRequests(FROM, TO));
+        assertTrue(delegate.findById("AG1").orElseThrow().getRequests().isEmpty());
+    }
+
+    @Test
+    void nonObjectRequestItemIsRecordedAsMalformedWithoutAbortingBatch() throws Exception {
+        StubClient client = new StubClient();
+        client.reply = "{\"requests\": [\"bad\", {\"requestId\": \"R1\", \"type\": \"RESERVE\", "
+                + "\"createdAt\": \"2027-07-05T09:15:00\", \"agencyCode\": \"AG1\"}]}";
+        MockAgencyAdapter adapter = new MockAgencyAdapter(client, daosWithAgency().getAgencyDAO());
+
+        List<AgencyRequest> valid = adapter.fetchRequests(FROM, TO);
+        assertEquals(1, valid.size());
+        assertEquals("R1", valid.get(0).getRequestId());
+        assertEquals(1, adapter.takeMalformed().size());
     }
 
     // ---------------- αποτελέσματα και δηλώσεις ----------------

@@ -42,7 +42,7 @@ public class MockAgencyAdapter implements AgencyGateway {
     private final MockServerClient client;
     private final AgencyDAO agencies;
     private final MockSalesEventSender sender;
-    private List<String> malformed = List.of();          // μόνο της τελευταίας ανάκτησης
+    private final List<String> malformed = new ArrayList<>();
 
     public MockAgencyAdapter(MockServerClient client, AgencyDAO agencies) {
         this.client = Objects.requireNonNull(client, "client");
@@ -88,32 +88,48 @@ public class MockAgencyAdapter implements AgencyGateway {
 
     /** Οι περιγραφές των κακοσχηματισμένων αιτημάτων της τελευταίας ανάκτησης· η λίστα αδειάζει. */
     public synchronized List<String> takeMalformed() {
-        List<String> taken = malformed;
-        malformed = List.of();
+        List<String> taken = List.copyOf(malformed);
+        malformed.clear();
         return taken;
     }
 
     private synchronized List<AgencyRequest> parse(String json) throws IntegrationException {
         try {
             List<?> items = MockReplies.list(MockReplies.object(json), "requests");
-            List<AgencyRequest> requests = new ArrayList<>();
+            List<ParsedRequest> parsed = new ArrayList<>();
             List<String> skipped = new ArrayList<>();
             for (Object item : items) {
-                Map<?, ?> map = (Map<?, ?>) item;
-                AgencyRequest request;
                 try {
-                    request = toRequest(map);               // μόνο η μετατροπή του αιτήματος μπορεί να το «κακοσχηματίσει»
+                    if (!(item instanceof Map<?, ?> map)) {
+                        throw new IllegalArgumentException("το στοιχείο δεν είναι αντικείμενο");
+                    }
+                    AgencyRequest request = toRequest(map);
+                    parsed.add(new ParsedRequest(request, MockReplies.text(map, "agencyCode")));
                 } catch (RuntimeException e) {
                     skipped.add(e.getMessage() + " · " + item);
-                    continue;
                 }
-                requests.add(attach(request, MockReplies.text(map, "agencyCode")));
             }
-            malformed = skipped;                // μόνο αν η απάντηση ως όλο ήταν έγκυρη
+            List<ResolvedRequest> resolved = new ArrayList<>(parsed.size());
+            for (ParsedRequest entry : parsed) {
+                Agency agency = entry.agencyCode() == null ? null : findAgency(entry.agencyCode());
+                resolved.add(new ResolvedRequest(entry.request(), agency));
+            }
+            List<AgencyRequest> requests = new ArrayList<>(resolved.size());
+            for (ResolvedRequest entry : resolved) {
+                requests.add(attach(entry.request(), entry.agency()));
+            }
+            malformed.clear();
+            malformed.addAll(skipped);
             return requests;
         } catch (RuntimeException e) {
             throw MockReplies.invalid("αιτημάτων πρακτορείων", e);      // και βλάβη του DAO: η ανάκτηση ξαναγίνεται
         }
+    }
+
+    private record ParsedRequest(AgencyRequest request, String agencyCode) {
+    }
+
+    private record ResolvedRequest(AgencyRequest request, Agency agency) {
     }
 
     private static AgencyRequest toRequest(Map<?, ?> item) {
@@ -134,8 +150,7 @@ public class MockAgencyAdapter implements AgencyGateway {
      * κωδικό πρακτορείου, οπότε ψάχνουμε πρώτα με τον agencyServiceCode. Αν το πρακτορείο έχει ήδη αίτημα με το
      * ίδιο requestId (επικαλυπτόμενη ανάκτηση), επιστρέφεται εκείνο, ώστε να μη χαθεί η κατάστασή του.
      */
-    private AgencyRequest attach(AgencyRequest request, String serviceCode) {
-        Agency agency = serviceCode == null ? null : findAgency(serviceCode);
+    private static AgencyRequest attach(AgencyRequest request, Agency agency) {
         if (agency == null) {
             return request;                 // άγνωστο ή χωρίς πρακτορείο: το απορρίπτει η αλυσίδα ελέγχων
         }
