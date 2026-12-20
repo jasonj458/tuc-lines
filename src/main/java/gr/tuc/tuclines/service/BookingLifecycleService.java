@@ -253,6 +253,9 @@ public class BookingLifecycleService implements BookingService {
             if (booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED) {
                 continue;
             }
+            if (booking.getAgency() != null) {
+                continue;       // κρατήσεις πρακτορείων: πίστωση στο wallet από το AgencyRequestService
+            }
             String code = booking.getBookingCode();
             try {
                 if (unresolved.containsKey(code)) {

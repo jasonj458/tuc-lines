@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -17,8 +18,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
+import gr.tuc.tuclines.integration.fake.FakeAgencyGateway;
 import gr.tuc.tuclines.integration.fake.FakeScenarioService;
 import gr.tuc.tuclines.integration.fake.FakeWeatherService;
+import gr.tuc.tuclines.interfaces.AgencyRequestResult;
 import gr.tuc.tuclines.interfaces.BookingRequest;
 import gr.tuc.tuclines.interfaces.IntegrationException;
 import gr.tuc.tuclines.interfaces.PendingBooking;
@@ -30,9 +33,16 @@ import gr.tuc.tuclines.model.operations.ChannelType;
 import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.operations.WeatherBulletin;
 import gr.tuc.tuclines.model.operations.WeatherBulletinKind;
+import gr.tuc.tuclines.model.users.Agency;
+import gr.tuc.tuclines.model.users.AgencyRequest;
+import gr.tuc.tuclines.model.users.AgencyRequestDetails;
+import gr.tuc.tuclines.model.users.AgencyRequestStatus;
+import gr.tuc.tuclines.model.users.AgencyRequestType;
+import gr.tuc.tuclines.model.users.AgencyWallet;
 import gr.tuc.tuclines.model.users.Customer;
 import gr.tuc.tuclines.notification.SimulatedChannel;
 import gr.tuc.tuclines.notification.TripNotifier;
+import gr.tuc.tuclines.policy.ArrivalOrderPolicy;
 import gr.tuc.tuclines.policy.StandardRefundPolicy;
 import gr.tuc.tuclines.policy.StandardWeatherPolicy;
 import gr.tuc.tuclines.simulation.SimulationRunner;
@@ -53,6 +63,8 @@ class SimulationRunnerTest {
     private FakeWeatherService weatherFeed;
     private SimulationRunner runner;
     private BookingLifecycleService lifecycle;
+    private WeatherDisruptionService weather;
+    private SystemConfig config;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -60,13 +72,13 @@ class SimulationRunnerTest {
         trip = daos.getTripDAO().findById("T1").orElseThrow();
         daos.getUserDAO().save("nikos", new Customer("nikos", "x", "Νίκος", null, null, null, null));
 
-        SystemConfig config = new SystemConfig(5, 3, 30);
+        config = new SystemConfig(5, 3, 30);
         lifecycle = new BookingLifecycleService(daos, new TripInventoryService(daos.getTripDAO()),
                 new TariffPricingService(daos.getTripDAO()), new ScriptedPaymentService(), new StandardRefundPolicy());
         TripNotifier notifier = new TripNotifier(daos.getBookingDAO(), daos.getNotificationDAO(),
                 Map.of(ChannelType.IN_APP, new SimulatedChannel()));
         notifier.watch(daos.getTripDAO());
-        WeatherDisruptionService weather = new WeatherDisruptionService(daos.getTripDAO(),
+        weather = new WeatherDisruptionService(daos.getTripDAO(),
                 new StandardWeatherPolicy(Set.of()), notifier, lifecycle, config);
 
         WeatherBulletin ban = new WeatherBulletin("W1", "CHQ", LocalDateTime.of(2027, 7, 5, 18, 30),
@@ -130,6 +142,37 @@ class SimulationRunnerTest {
         assertEquals(TripStatus.DEPARTED, seen[19]);                   // 06:00: ακόμη στη θάλασσα
         assertEquals(TripStatus.COMPLETED, seen[20]);                  // 07:00 της επομένης (22:00 + 9 ώρες)
         assertTrue(log.contains("Καιρός: T1 → DELAY"));
+    }
+
+    @Test
+    void agencyRequestsAreFetchedAgainAfterAFailureProcessedAndAnswered() throws Exception {
+        Agency agency = new Agency("AEGH", "Αιγαίο", null, "AEGH", new BigDecimal("8.00"), true,
+                new AgencyWallet(null, new BigDecimal("1000.00")));
+        daos.getAgencyDAO().save("AEGH", agency);
+        AgencyRequest reserve = new AgencyRequest("R1", AgencyRequestType.BOOK, null, START.plusMinutes(30),
+                AgencyRequestStatus.RECEIVED);
+        agency.addRequest(reserve);
+        reserve.setDetails(new AgencyRequestDetails("AEGH-0001", "T1",
+                List.of(new AgencyRequestDetails.Accommodation(SeatCategory.DECK, 2, 1)),
+                null, 0, null, null, null, null, null, null, null));
+        FakeAgencyGateway gateway = new FakeAgencyGateway(List.of(reserve), AgencyRequest::getReceivedAt, r -> "AEGH");
+        TripInventoryService inventory = new TripInventoryService(daos.getTripDAO());
+        AgencyRequestService agencies = new AgencyRequestService(daos, inventory,
+                new TariffPricingService(daos.getTripDAO()), new StandardRefundPolicy(), new ArrivalOrderPolicy());
+        SimulationRunner withAgencies = new SimulationRunner(scenarios, weatherFeed, weather, lifecycle,
+                daos.getTripDAO(), config, gateway, agencies);
+        withAgencies.start("S1", null, START);
+
+        gateway.failWith(new IntegrationException("mock server down", true));
+        assertTrue(withAgencies.step().contains("Αποτυχία λήψης αιτημάτων πρακτορείων: mock server down"));
+        gateway.clearFailure();
+        List<String> events = withAgencies.step();                     // ξαναζητά από τις 10:00
+
+        assertTrue(events.contains("Αίτημα πρακτορείου R1: ACCEPTED"));
+        List<AgencyRequestResult> posted = gateway.postedResults();
+        assertEquals(1, posted.size());
+        assertEquals("AG0001", posted.get(0).bookingCode());
+        assertEquals(1, inventory.availability("T1").seats(SeatCategory.DECK));
     }
 
     @Test
