@@ -29,9 +29,9 @@ import gr.tuc.tuclines.model.users.AgencyRequestType;
  * Κακοσχηματισμένο αίτημα (χωρίς requestId ή με άγνωστο είδος) δεν επιστρέφεται, όπως ζητά ο οδηγός·
  * καταγράφεται και διαβάζεται με {@link #takeMalformed()}.</p>
  *
- * <p>Περιορισμός: το {@code AgencyRequest} του μοντέλου δεν έχει πεδία για το περιεχόμενο του αιτήματος
- * (κατηγορίες, επιβάτες, ποσό). Όταν η αλυσίδα ελέγχων τα χρειαστεί, προστίθενται εκεί και διαβάζονται
- * στη μέθοδο {@code toRequest}.</p>
+ * <p>Το περιεχόμενο κάθε αιτήματος (δρομολόγιο, θέσεις, επιβάτες, ποσό) διαβάζεται από τον
+ * {@link AgencyRequestPayload}. Αν είναι ελλιπές, το αίτημα επιστρέφεται με τον λόγο, ώστε να πάρει
+ * REJECTED με αιτιολογία.</p>
  *
  * <p>Η αποστολή αποτελεσμάτων και δηλώσεων ανατίθεται στον {@link MockSalesEventSender}.</p>
  */
@@ -121,9 +121,12 @@ public class MockAgencyAdapter implements AgencyGateway {
         if (requestId == null || requestId.isBlank()) {
             throw new IllegalArgumentException("αίτημα χωρίς requestId");
         }
-        return new AgencyRequest(requestId, type(MockReplies.text(item, "type")), null,
+        AgencyRequestType type = type(MockReplies.text(item, "type"));
+        AgencyRequest request = new AgencyRequest(requestId, type, null,
                 MockReplies.time(Objects.requireNonNull(MockReplies.text(item, "createdAt"), "createdAt")),
                 AgencyRequestStatus.RECEIVED);
+        request.setDetails(AgencyRequestPayload.read(type, item));     // ελλιπές περιεχόμενο → απόρριψη, όχι crash
+        return request;
     }
 
     /**

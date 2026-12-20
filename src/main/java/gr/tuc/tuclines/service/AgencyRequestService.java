@@ -1,0 +1,768 @@
+package gr.tuc.tuclines.service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+import gr.tuc.tuclines.interfaces.AgencyRequestResult;
+import gr.tuc.tuclines.interfaces.Availability;
+import gr.tuc.tuclines.interfaces.BookingException;
+import gr.tuc.tuclines.interfaces.DAOFactory;
+import gr.tuc.tuclines.interfaces.Hold;
+import gr.tuc.tuclines.interfaces.InventoryRequest;
+import gr.tuc.tuclines.interfaces.InventoryService;
+import gr.tuc.tuclines.interfaces.PassengerRequest;
+import gr.tuc.tuclines.interfaces.PriceQuote;
+import gr.tuc.tuclines.interfaces.PricingRequest;
+import gr.tuc.tuclines.interfaces.PricingService;
+import gr.tuc.tuclines.interfaces.SeatRequest;
+import gr.tuc.tuclines.interfaces.VehicleRequest;
+import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.PassengerCategory;
+import gr.tuc.tuclines.model.booking.PassengerTicket;
+import gr.tuc.tuclines.model.booking.Ticket;
+import gr.tuc.tuclines.model.booking.TicketStatus;
+import gr.tuc.tuclines.model.booking.VehicleTicket;
+import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.Trip;
+import gr.tuc.tuclines.model.network.TripStatus;
+import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.model.users.Agency;
+import gr.tuc.tuclines.model.users.AgencyRequest;
+import gr.tuc.tuclines.model.users.AgencyRequestDetails;
+import gr.tuc.tuclines.model.users.AgencyRequestDetails.Accommodation;
+import gr.tuc.tuclines.model.users.AgencyRequestDetails.Passenger;
+import gr.tuc.tuclines.model.users.AgencyRequestDetails.Vehicle;
+import gr.tuc.tuclines.model.users.AgencyRequestDetails.VehicleCount;
+import gr.tuc.tuclines.model.users.AgencyRequestStatus;
+import gr.tuc.tuclines.model.users.AgencyRequestType;
+import gr.tuc.tuclines.policy.RefundPolicy;
+import gr.tuc.tuclines.policy.RequestPriorityPolicy;
+import gr.tuc.tuclines.service.builder.AgencyBookingBuilder;
+import gr.tuc.tuclines.service.builder.BookingBuilder;
+import gr.tuc.tuclines.service.builder.PassengerData;
+import gr.tuc.tuclines.service.builder.VehicleData;
+import gr.tuc.tuclines.simulation.SystemClock;
+import gr.tuc.tuclines.validation.AgencyRequestChain;
+import gr.tuc.tuclines.validation.RequestCheck;
+import gr.tuc.tuclines.validation.RequestFacts;
+
+/**
+ * Εκτελεί τα αιτήματα των πρακτορείων (UC-30 έως UC-36) πάνω στο κοινό απόθεμα θέσεων.
+ *
+ * <p>Για κάθε νέο αίτημα: (1) σειρά από την πολιτική προτεραιότητας (Strategy), (2) έλεγχοι από την
+ * αλυσίδα (CoR: πρακτορείο → κράτηση του πρακτορείου → δρομολόγιο → θέσεις → πίστωση), (3) εκτέλεση,
+ * (4) ακριβώς ένα αποτέλεσμα ACCEPTED ή REJECTED με λόγο. Το ίδιο requestId εκτελείται μία φορά
+ * (κανόνας 17). Κανένα αίτημα δεν ρίχνει την προσομοίωση: κάθε πρόβλημα γίνεται REJECTED.</p>
+ *
+ * <ul>
+ *   <li><b>RESERVE</b>: δεσμεύει τις μονάδες (θέσεις, καμπίνες, γκαράζ) για 24 ώρες ή ως την αναχώρηση.
+ *       Δίνει τον κωδικό κράτησης. Η δέσμευση βρίσκεται μετά με πρακτορείο + agencyRef.</li>
+ *   <li><b>ISSUE</b>: εκδίδει εισιτήρια με τα στοιχεία των επιβατών και χρεώνει το wallet
+ *       ναύλο + λιμενικά − προμήθεια (κανόνας 18). Το τέλος υπηρεσίας αφορά μόνο απευθείας πωλήσεις
+ *       (κανόνας 9). Η καμπίνα χρεώνεται μία φορά και μοιράζεται στους επιβάτες της.</li>
+ *   <li><b>CANCEL</b>: πριν την έκδοση ελευθερώνει τη δέσμευση· μετά ακυρώνει όλα ή κάποια εισιτήρια,
+ *       πιστώνει στο wallet ό,τι ορίζει η πολιτική επιστροφής μείον την προμήθεια που του αναλογεί.</li>
+ *   <li><b>SETTLEMENT</b>: μειώνει την οφειλή· υπερπληρωμή μένει ως προπληρωμή (αρνητική οφειλή).</li>
+ * </ul>
+ *
+ * <p>Δεν κάνει κλήσεις δικτύου: τα αιτήματα τα φέρνει και τα αποτελέσματα τα στέλνει η προσομοίωση.</p>
+ */
+public class AgencyRequestService {
+
+    /** Διάρκεια δέσμευσης RESERVE (όπως στο παράδειγμα του οδηγού: «held until» +24 ώρες). */
+    public static final Duration RESERVATION_HOLD = Duration.ofHours(24);
+
+    /** Μια δέσμευση πρακτορείου από το RESERVE ως το ISSUE και τις ακυρώσεις. */
+    private static final class Reservation {
+        final Agency agency;
+        final Trip trip;
+        final String bookingCode;
+        final AgencyRequestDetails reserved;           // το αρχικό RESERVE
+        final Hold hold;
+        Booking booking;                               // μετά το ISSUE
+        final Map<Integer, PassengerTicket> passengers = new HashMap<>();    // index του πρακτορείου → εισιτήριο
+        final Map<Integer, VehicleTicket> vehicles = new HashMap<>();
+        final Map<PassengerTicket, String> cabinOf = new HashMap<>();       // π.χ. "0/1": γραμμή 0, καμπίνα 1
+        final Set<PassengerTicket> withoutSeat = new HashSet<>();           // βρέφη χωρίς θέση
+
+        Reservation(Agency agency, Trip trip, String bookingCode, AgencyRequestDetails reserved, Hold hold) {
+            this.agency = agency;
+            this.trip = trip;
+            this.bookingCode = bookingCode;
+            this.reserved = reserved;
+            this.hold = hold;
+        }
+    }
+
+    private final DAOFactory daos;
+    private final InventoryService inventory;
+    private final PricingService pricing;
+    private final RefundPolicy refunds;
+    private RequestPriorityPolicy priority;
+    private final RequestCheck checks = AgencyRequestChain.standard();
+
+    private final Map<String, Reservation> reservations = new HashMap<>();   // "AEGH/AEGH-0001" → δέσμευση
+    private final Set<String> processed = new HashSet<>();                  // requestId που εκτελέστηκαν
+    private int nextCode = 1;
+
+    public AgencyRequestService(DAOFactory daos, InventoryService inventory, PricingService pricing,
+            RefundPolicy refunds, RequestPriorityPolicy priority) {
+        this.daos = Objects.requireNonNull(daos, "daos");
+        this.inventory = Objects.requireNonNull(inventory, "inventory");
+        this.pricing = Objects.requireNonNull(pricing, "pricing");
+        this.refunds = Objects.requireNonNull(refunds, "refunds");
+        this.priority = Objects.requireNonNull(priority, "priority");
+    }
+
+    /** Ο διαχειριστής αλλάζει πολιτική προτεραιότητας· ισχύει από την επόμενη παρτίδα. */
+    public synchronized void setPriorityPolicy(RequestPriorityPolicy priority) {
+        this.priority = Objects.requireNonNull(priority, "priority");
+    }
+
+    /**
+     * Νέα εκτέλεση προσομοίωσης: τα αιτήματα της προηγούμενης δεν θεωρούνται «ήδη εκτελεσμένα» και οι
+     * δεσμεύσεις χωρίς εισιτήρια ελευθερώνονται. Τα εκδομένα εισιτήρια μένουν (είναι πραγματικές κρατήσεις).
+     */
+    public synchronized void reset() {
+        for (Reservation r : List.copyOf(reservations.values())) {
+            if (r.booking == null) {
+                releaseQuietly(r);
+            }
+        }
+        reservations.clear();
+        processed.clear();
+    }
+
+    /**
+     * Εκτελεί τα νέα αιτήματα με τη σειρά της πολιτικής. Όσα έχουν ήδη εκτελεστεί αγνοούνται.
+     *
+     * @return ένα αποτέλεσμα για κάθε νέο αίτημα, με τη σειρά εκτέλεσης
+     */
+    public synchronized List<AgencyRequestResult> process(List<AgencyRequest> requests) {
+        List<AgencyRequest> fresh = new ArrayList<>();
+        for (AgencyRequest request : requests) {
+            if (processed.add(request.getRequestId())) {
+                fresh.add(request);
+            }
+        }
+        List<AgencyRequestResult> results = new ArrayList<>();
+        List<AgencyRequest> ordered;
+        try {
+            ordered = priority.order(fresh);
+        } catch (RuntimeException e) {
+            ordered = fresh;            // μια πολιτική με σφάλμα δεν χάνει την παρτίδα: σειρά λήψης
+        }
+        for (AgencyRequest request : ordered) {
+            AgencyRequestResult result;
+            try {
+                result = handle(request);
+            } catch (BookingException e) {
+                result = rejected(request, e.getMessage());
+            } catch (RuntimeException e) {
+                // Π.χ. λάθος στοιχεία επιβάτη: το αίτημα απορρίπτεται, η προσομοίωση συνεχίζει.
+                result = rejected(request, "Μη έγκυρο αίτημα: " + e.getMessage());
+            }
+            request.setStatus(result.status() == AgencyRequestResult.Status.ACCEPTED
+                    ? AgencyRequestStatus.ACCEPTED : AgencyRequestStatus.REJECTED);
+            daos.getAgencyRequestDAO().save(request.getRequestId(), request);
+            results.add(result);
+        }
+        return results;
+    }
+
+    /**
+     * Ακύρωση δρομολογίου (π.χ. λόγω καιρού): οι δεσμεύσεις ελευθερώνονται και οι εκδομένες κρατήσεις
+     * ακυρώνονται με πίστωση όλου του ποσού που χρεώθηκε (100%, όπως στους πελάτες).
+     *
+     * @return οι κωδικοί των κρατήσεων που ακυρώθηκαν
+     */
+    public synchronized List<String> tripCancelled(Trip trip) {
+        List<String> cancelled = new ArrayList<>();
+        for (Reservation r : List.copyOf(reservations.values())) {
+            if (r.trip != trip) {
+                continue;
+            }
+            try {
+                if (r.booking == null) {
+                    releaseQuietly(r);
+                } else if (!active(r).isEmpty()) {
+                    BigDecimal credit = BigDecimal.ZERO;
+                    for (Ticket ticket : active(r)) {
+                        credit = credit.add(net(r, ticket, ticket.getFinalPrice()));
+                    }
+                    BigDecimal total = credit;
+                    inventory.settle(r.hold.holdId(), Optional.empty(), () -> {
+                        r.booking.tripCancelled();
+                        addDebt(r.agency, total.negate());
+                    });
+                    daos.getBookingDAO().save(r.bookingCode, r.booking);
+                    cancelled.add(r.bookingCode);
+                }
+            } catch (BookingException e) {
+                // η δέσμευση είχε ήδη λήξει: δεν υπάρχει κάτι να ελευθερωθεί
+            }
+        }
+        return cancelled;
+    }
+
+    // ---------------------------------------------------------------- τα τέσσερα είδη
+
+    private AgencyRequestResult handle(AgencyRequest request) throws BookingException {
+        AgencyRequestDetails details = request.getDetails();
+        if (details == null) {
+            return rejected(request, "Ελλιπές αίτημα");
+        }
+        if (details.problem() != null) {
+            return rejected(request, details.problem());
+        }
+        if (request.getRequestType() == null) {
+            return rejected(request, "Άγνωστο είδος αιτήματος");
+        }
+        switch (request.getRequestType()) {
+            case BOOK:
+                return reserve(request, details);
+            case ISSUE:
+                return issue(request, details);
+            case CANCEL:
+                return cancel(request, details);
+            default:
+                return settlement(request, details);
+        }
+    }
+
+    private AgencyRequestResult reserve(AgencyRequest request, AgencyRequestDetails details) throws BookingException {
+        requireValidReservation(details);
+        Agency agency = request.getAgency();
+        Trip trip = details.sailingId() == null ? null : daos.getTripDAO().findById(details.sailingId()).orElse(null);
+        Availability free = trip == null ? null : inventory.availability(trip.getTripCode());
+        InventoryRequest wanted = unitsOf(details);
+
+        // Πόσες από τις ζητούμενες μονάδες χωρούν: ίσο με το ζητούμενο μόνο αν χωρούν όλες οι κατηγορίες.
+        int requested = 0;
+        int fits = 0;
+        for (SeatRequest seats : wanted.seats()) {
+            requested += seats.count();
+            fits += free == null ? 0 : Math.min(seats.count(), free.seats(seats.category()));
+        }
+        for (Map.Entry<VehicleCategory, Integer> count : countByCategory(wanted.vehicles()).entrySet()) {
+            requested += count.getValue();
+            fits += free == null ? 0 : Math.min(count.getValue(), free.vehicles().getOrDefault(count.getKey(), 0));
+        }
+        Optional<String> rejection = checks.check(facts(AgencyRequestType.BOOK, agency, false,
+                free != null && free.salesOpen(), requested, fits, BigDecimal.ZERO));
+        if (rejection.isPresent()) {
+            return rejected(request, rejection.get());
+        }
+        if (!Boolean.TRUE.equals(agency.getIsActive())) {
+            return rejected(request, "Το πρακτορείο είναι ανενεργό");
+        }
+        String key = key(agency, details.agencyRef());
+        if (reservations.containsKey(key)) {
+            return rejected(request, "Η αναφορά " + details.agencyRef() + " υπάρχει ήδη");
+        }
+        Hold hold = inventory.hold(trip.getTripCode(), wanted, RESERVATION_HOLD, trip.getDepartureDateTime());
+        Reservation reservation = new Reservation(agency, trip, newBookingCode(), details, hold);
+        reservations.put(key, reservation);
+        return AgencyRequestResult.accepted(request.getRequestId(), reservation.bookingCode, null,
+                debt(agency), now());
+    }
+
+    private AgencyRequestResult issue(AgencyRequest request, AgencyRequestDetails details) throws BookingException {
+        Agency agency = request.getAgency();
+        Reservation r = find(agency, details.agencyRef());
+        if (r == null) {
+            return rejectedByChain(request, AgencyRequestType.ISSUE, agency);
+        }
+        if (r.booking != null) {
+            return rejected(request, "Τα εισιτήρια της " + details.agencyRef() + " έχουν ήδη εκδοθεί");
+        }
+        List<Passenger> passengers = details.passengers();
+        requireFitsReservation(r, passengers, details.vehicles());
+
+        // Τιμή πριν φτιαχτεί η κράτηση, για τον έλεγχο πίστωσης.
+        List<PassengerRequest> pricedPassengers = new ArrayList<>();
+        for (Passenger p : passengers) {
+            pricedPassengers.add(new PassengerRequest(p.fullName(), p.birthDate(), p.category(), seatOf(r, p),
+                    p.discountDocument(), null));
+        }
+        List<VehicleRequest> pricedVehicles = new ArrayList<>();
+        for (Vehicle v : details.vehicles()) {
+            pricedVehicles.add(new VehicleRequest(v.category(), v.plateNumber(), positionOf(passengers, v.driverIndex())));
+        }
+        PriceQuote quote = pricing.quote(new PricingRequest(r.trip.getTripCode(), r.trip.getRoute().getRouteCode(),
+                r.trip.getDepartureDateTime().toLocalDate(), pricedPassengers, pricedVehicles, null));
+        List<BigDecimal[]> prices = agencyPrices(r, passengers, quote);
+        BigDecimal charge = BigDecimal.ZERO;
+        for (BigDecimal[] price : prices) {
+            charge = charge.add(price[0].subtract(price[1]).add(price[2]));            // ναύλος − έκπτωση + λιμενικά
+        }
+        charge = charge.subtract(commission(agency, prices)).setScale(2, RoundingMode.HALF_UP);
+
+        Optional<String> rejection = checks.check(facts(AgencyRequestType.ISSUE, agency, true,
+                inventory.availability(r.trip.getTripCode()).salesOpen(), 0, 0, charge));
+        if (rejection.isPresent()) {
+            return rejected(request, rejection.get());
+        }
+
+        // Η κράτηση και τα εισιτήρια, με τις τιμές του πρακτορείου.
+        BookingBuilder builder = new AgencyBookingBuilder().forAgency(agency)
+                .withBookingCode(r.bookingCode).forTrip(r.trip)
+                .withHoldMinutes(minutesUntil(r.hold.expiresAt()));
+        for (Passenger p : passengers) {
+            builder.addPassenger(new PassengerData(p.fullName(), p.idDocument(), p.category(), seatOf(r, p),
+                    p.discountDocument(), null));
+        }
+        for (Vehicle v : details.vehicles()) {
+            builder.addVehicle(new VehicleData(v.plateNumber(), v.category(),
+                    passengers.get(positionOf(passengers, v.driverIndex())).idDocument()));
+        }
+        Booking booking = builder.build();
+        List<Ticket> tickets = booking.getTickets();
+        for (int i = 0; i < tickets.size(); i++) {
+            BigDecimal[] price = prices.get(i);
+            tickets.get(i).setPrice(price[0], price[1], price[2], BigDecimal.ZERO);      // χωρίς τέλος υπηρεσίας
+        }
+        booking.recalculateTotal();
+        for (int i = 0; i < passengers.size(); i++) {
+            PassengerTicket ticket = (PassengerTicket) tickets.get(i);
+            Passenger p = passengers.get(i);
+            r.passengers.put(p.index(), ticket);
+            if (p.accommodationIndex() == null) {
+                r.withoutSeat.add(ticket);
+            } else if (isCabin(r.reserved.accommodations().get(p.accommodationIndex()).category())) {
+                r.cabinOf.put(ticket, p.accommodationIndex() + "/" + p.cabinNo());
+            }
+        }
+        for (int i = 0; i < details.vehicles().size(); i++) {
+            r.vehicles.put(details.vehicles().get(i).index(), (VehicleTicket) tickets.get(passengers.size() + i));
+        }
+
+        // Οι μονάδες που χρησιμοποιούν οι επιβάτες μένουν πουλημένες, οι αχρησιμοποίητες ελευθερώνονται.
+        BigDecimal debit = charge;
+        try {
+            inventory.settle(r.hold.holdId(), unitsOf(r, tickets), () -> {
+                if (!booking.confirmForAgency()) {
+                    throw new BookingException("Η δέσμευση έληξε", BookingException.Reason.HOLD_EXPIRED);
+                }
+                addDebt(agency, debit);
+            });
+        } catch (BookingException | RuntimeException e) {
+            agency.removeBooking(booking);            // καμία μισή κράτηση στο πρακτορείο
+            r.passengers.clear();
+            r.vehicles.clear();
+            r.cabinOf.clear();
+            r.withoutSeat.clear();
+            if (e instanceof BookingException be) {
+                if (be.reason() == BookingException.Reason.HOLD_NOT_FOUND
+                        || be.reason() == BookingException.Reason.HOLD_EXPIRED) {
+                    reservations.values().remove(r);      // ληγμένη δέσμευση: δεν μένει πια στη λίστα
+                    throw new BookingException("Η δέσμευση έληξε", BookingException.Reason.HOLD_EXPIRED);
+                }
+                throw be;
+            }
+            throw (RuntimeException) e;
+        }
+        r.booking = booking;
+        daos.getBookingDAO().save(r.bookingCode, booking);
+        return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, charge, debt(agency), now());
+    }
+
+    private AgencyRequestResult cancel(AgencyRequest request, AgencyRequestDetails details) throws BookingException {
+        Agency agency = request.getAgency();
+        Reservation r = find(agency, details.agencyRef());
+        if (r == null) {
+            return rejectedByChain(request, AgencyRequestType.CANCEL, agency);
+        }
+        Optional<String> rejection = checks.check(facts(AgencyRequestType.CANCEL, agency, true, true, 0, 0,
+                BigDecimal.ZERO));
+        if (rejection.isPresent()) {
+            return rejected(request, rejection.get());
+        }
+        boolean whole = details.passengerIndexes().isEmpty() && details.vehicleIndexes().isEmpty();
+        if (r.booking == null) {
+            if (!now().isBefore(r.hold.expiresAt())) {
+                reservations.values().remove(r);
+                return rejected(request, "Η δέσμευση έληξε");
+            }
+            if (!whole) {
+                return rejected(request, "Δεν έχουν εκδοθεί εισιτήρια για μερική ακύρωση");
+            }
+            releaseQuietly(r);
+            return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, BigDecimal.ZERO.setScale(2),
+                    debt(agency), now());
+        }
+        if (r.trip.getStatus() != TripStatus.SCHEDULED && r.trip.getStatus() != TripStatus.CHECK_IN_OPEN
+                && r.trip.getStatus() != TripStatus.DELAYED) {
+            return rejected(request, "Η ακύρωση δεν επιτρέπεται πια για αυτό το δρομολόγιο");
+        }
+        List<Ticket> toCancel = whole ? active(r) : selected(r, details);
+        if (toCancel.isEmpty()) {
+            return rejected(request, "Δεν υπάρχουν ενεργά εισιτήρια για ακύρωση");
+        }
+        for (Map.Entry<Integer, VehicleTicket> vehicle : r.vehicles.entrySet()) {
+            VehicleTicket ticket = vehicle.getValue();
+            if (ticket.getStatus() == TicketStatus.ACTIVE && !toCancel.contains(ticket)
+                    && toCancel.contains(ticket.getDriver())) {
+                return rejected(request, "Ο οδηγός του οχήματος " + ticket.getLicensePlate()
+                        + " δεν ακυρώνεται χωρίς το όχημα");
+            }
+        }
+
+        BigDecimal credit = BigDecimal.ZERO;
+        LocalDateTime now = now();
+        for (Ticket ticket : toCancel) {
+            credit = credit.add(net(r, ticket, refunds.refund(ticket, r.trip, now)));
+        }
+        List<Ticket> remaining = new ArrayList<>(active(r));
+        remaining.removeAll(toCancel);
+        boolean onlyInfantsLeft = !remaining.isEmpty() && remaining.stream().allMatch(r.withoutSeat::contains);
+        if (onlyInfantsLeft) {
+            return rejected(request, "Βρέφος χωρίς θέση δεν ταξιδεύει χωρίς συνοδό· ακυρώστε και το βρέφος");
+        }
+        BigDecimal total = credit;
+        inventory.settle(r.hold.holdId(), unitsOf(r, remaining), () -> {
+            try {
+                r.booking.cancelTickets(toCancel);
+            } catch (IllegalStateException e) {
+                throw new BookingException("Η ακύρωση δεν επιτρέπεται πια", BookingException.Reason.NOT_CANCELLABLE);
+            }
+            addDebt(agency, total.negate());
+        });
+        daos.getBookingDAO().save(r.bookingCode, r.booking);
+        return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, credit.negate(), debt(agency), now);
+    }
+
+    private AgencyRequestResult settlement(AgencyRequest request, AgencyRequestDetails details) {
+        Agency agency = request.getAgency();
+        Optional<String> rejection = checks.check(facts(AgencyRequestType.SETTLEMENT, agency, false, false, 0, 0,
+                BigDecimal.ZERO));
+        if (rejection.isPresent()) {
+            return rejected(request, rejection.get());
+        }
+        if (details.amount() == null || details.amount().signum() <= 0) {
+            return rejected(request, "Μη έγκυρο ποσό εξόφλησης");
+        }
+        addDebt(agency, details.amount().negate());     // υπερπληρωμή: αρνητική οφειλή = προπληρωμή (κανόνας 18)
+        return AgencyRequestResult.accepted(request.getRequestId(), null, details.amount().negate(), debt(agency),
+                now());
+    }
+
+    // ---------------------------------------------------------------- έλεγχοι και ποσά
+
+    /** Η αλυσίδα για αίτημα χωρίς δέσμευση του πρακτορείου: απορρίπτει με τον σωστό λόγο. */
+    private AgencyRequestResult rejectedByChain(AgencyRequest request, AgencyRequestType type, Agency agency) {
+        String reason = checks.check(facts(type, agency, false, false, 0, 0, BigDecimal.ZERO))
+                .orElse("Η κράτηση δεν ανήκει στο πρακτορείο");
+        return rejected(request, reason);
+    }
+
+    private static RequestFacts facts(AgencyRequestType type, Agency agency, boolean ownsBooking, boolean tripBookable,
+            int seatsRequested, int seatsAvailable, BigDecimal amount) {
+        BigDecimal credit = BigDecimal.ZERO;
+        if (agency != null) {
+            BigDecimal limit = agency.getWallet().getCreditLimit();
+            credit = (limit == null ? BigDecimal.ZERO : limit).subtract(debt(agency));
+        }
+        return new RequestFacts(type, agency != null, ownsBooking, tripBookable, seatsRequested, seatsAvailable,
+                amount, credit);
+    }
+
+    /** Οι επιβάτες και τα οχήματα του ISSUE πρέπει να χωρούν σε ό,τι δεσμεύτηκε στο RESERVE. */
+    private static void requireFitsReservation(Reservation r, List<Passenger> passengers, List<Vehicle> vehicles) {
+        if (passengers.stream().allMatch(p -> p.accommodationIndex() == null)) {
+            throw new IllegalArgumentException("χρειάζεται τουλάχιστον ένας επιβάτης με θέση");
+        }
+        List<Accommodation> lines = r.reserved.accommodations();
+        Set<Integer> indexes = new HashSet<>();
+        Map<String, Integer> perUnit = new HashMap<>();       // "γραμμή" ή "γραμμή/καμπίνα" → επιβάτες
+        int infants = 0;
+        for (Passenger p : passengers) {
+            if (!indexes.add(p.index())) {
+                throw new IllegalArgumentException("ο επιβάτης " + p.index() + " υπάρχει δύο φορές");
+            }
+            Integer line = p.accommodationIndex();
+            if (line == null) {
+                if (p.category() != PassengerCategory.INFANT) {
+                    throw new IllegalArgumentException("μόνο βρέφος ταξιδεύει χωρίς θέση");
+                }
+                infants++;
+                continue;
+            }
+            if (line < 0 || line >= lines.size()) {
+                throw new IllegalArgumentException("ο επιβάτης " + p.index() + " δείχνει σε άγνωστη γραμμή θέσεων");
+            }
+            Accommodation reserved = lines.get(line);
+            if (isCabin(reserved.category())) {
+                if (p.cabinNo() == null || p.cabinNo() < 1 || p.cabinNo() > reserved.quantity()) {
+                    throw new IllegalArgumentException("ο επιβάτης " + p.index() + " δείχνει σε άγνωστη καμπίνα");
+                }
+                if (perUnit.merge(line + "/" + p.cabinNo(), 1, Integer::sum) > reserved.occupantsPerCabin()) {
+                    throw new IllegalArgumentException("η καμπίνα " + p.cabinNo() + " γέμισε");
+                }
+            } else if (perUnit.merge(String.valueOf(line), 1, Integer::sum) > reserved.quantity()) {
+                throw new IllegalArgumentException("περισσότεροι επιβάτες από τις δεσμευμένες θέσεις");
+            }
+        }
+        if (infants > r.reserved.infantsWithoutSeat()) {
+            throw new IllegalArgumentException("περισσότερα βρέφη χωρίς θέση από όσα δηλώθηκαν");
+        }
+        Map<VehicleCategory, Integer> reservedVehicles = new EnumMap<>(VehicleCategory.class);
+        for (VehicleCount count : r.reserved.vehicleCounts()) {
+            reservedVehicles.merge(count.category(), count.quantity(), Integer::sum);
+        }
+        Set<Integer> vehicleIndexes = new HashSet<>();
+        for (Vehicle v : vehicles) {
+            if (!vehicleIndexes.add(v.index())) {
+                throw new IllegalArgumentException("το όχημα " + v.index() + " υπάρχει δύο φορές");
+            }
+            if (reservedVehicles.merge(v.category(), -1, Integer::sum) < 0) {
+                throw new IllegalArgumentException("το όχημα " + v.plateNumber() + " δεν δεσμεύτηκε");
+            }
+            positionOf(passengers, v.driverIndex());
+        }
+    }
+
+    /**
+     * Ναύλος, έκπτωση και λιμενικά ανά εισιτήριο (επιβάτες και μετά οχήματα, όπως η κράτηση).
+     * Η καμπίνα χρεώνεται μία φορά: ο ναύλος της μοιράζεται ισόποσα στους επιβάτες της, και κάθε
+     * έκπτωση εφαρμόζεται στη «μερίδα» του επιβάτη (συνέντευξη εμπορικής διευθύντριας).
+     */
+    private static List<BigDecimal[]> agencyPrices(Reservation r, List<Passenger> passengers, PriceQuote quote) {
+        Map<String, Integer> occupants = new HashMap<>();
+        for (Passenger p : passengers) {
+            if (p.accommodationIndex() != null && p.cabinNo() != null) {
+                occupants.merge(p.accommodationIndex() + "/" + p.cabinNo(), 1, Integer::sum);
+            }
+        }
+        List<BigDecimal[]> prices = new ArrayList<>();
+        for (int i = 0; i < passengers.size(); i++) {
+            Passenger p = passengers.get(i);
+            PriceQuote.PassengerPrice line = quote.passengers().get(i);
+            BigDecimal share = BigDecimal.ONE;
+            if (p.accommodationIndex() != null && isCabin(seatOf(r, p))) {
+                share = BigDecimal.valueOf(occupants.get(p.accommodationIndex() + "/" + p.cabinNo()));
+            }
+            prices.add(new BigDecimal[] {line.fare().divide(share, 2, RoundingMode.HALF_UP),
+                    line.discount().divide(share, 2, RoundingMode.HALF_UP), line.portFee()});
+        }
+        for (PriceQuote.VehiclePrice vehicle : quote.vehicles()) {
+            prices.add(new BigDecimal[] {vehicle.fare(), BigDecimal.ZERO, BigDecimal.ZERO});
+        }
+        return prices;
+    }
+
+    /** Προμήθεια: ποσοστό του πρακτορείου επί του εκπτωμένου ναύλου, χωρίς λιμενικά (κανόνας 18). */
+    private static BigDecimal commission(Agency agency, List<BigDecimal[]> prices) {
+        BigDecimal fares = BigDecimal.ZERO;
+        for (BigDecimal[] price : prices) {
+            fares = fares.add(price[0].subtract(price[1]));
+        }
+        return fares.multiply(rate(agency)).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Το ποσό που πιστώνεται για ένα εισιτήριο: η επιστροφή μείον η προμήθεια που αναλογεί στο
+     * ναύλο της (το πρακτορείο κρατά προμήθεια μόνο για ό,τι μένει πληρωμένο).
+     */
+    private static BigDecimal net(Reservation r, Ticket ticket, BigDecimal refund) {
+        BigDecimal refundedFare = refund.subtract(ticket.getPortFee()).max(BigDecimal.ZERO);
+        return refund.subtract(refundedFare.multiply(rate(r.agency))).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal rate(Agency agency) {
+        BigDecimal percent = agency.getCommissionRate();
+        return percent == null ? BigDecimal.ZERO : percent.movePointLeft(2);          // 8.00 → 0.08
+    }
+
+    // ---------------------------------------------------------------- μονάδες αποθέματος
+
+    /** Οι μονάδες του RESERVE: μία ανά θέση, καμπίνα (όχι ανά επιβάτη της) ή χώρο γκαράζ. */
+    private static InventoryRequest unitsOf(AgencyRequestDetails details) {
+        Map<SeatCategory, Integer> seats = new EnumMap<>(SeatCategory.class);
+        for (Accommodation line : details.accommodations()) {
+            seats.merge(line.category(), line.quantity(), Integer::sum);
+        }
+        List<VehicleRequest> vehicles = new ArrayList<>();
+        for (VehicleCount count : details.vehicleCounts()) {
+            for (int i = 0; i < count.quantity(); i++) {
+                // Στη δέσμευση δεν υπάρχουν ακόμη πινακίδες: προσωρινή, ώσπου να έρθει το ISSUE.
+                vehicles.add(new VehicleRequest(count.category(), details.agencyRef() + "-" + (vehicles.size() + 1), 0));
+            }
+        }
+        return new InventoryRequest(seatRequests(seats), vehicles);
+    }
+
+    /** Οι μονάδες που χρησιμοποιούν τα δοσμένα εισιτήρια· κενό αν δεν μένει καμία. */
+    private static Optional<InventoryRequest> unitsOf(Reservation r, List<Ticket> tickets) {
+        Map<SeatCategory, Integer> seats = new EnumMap<>(SeatCategory.class);
+        Set<String> cabins = new HashSet<>();
+        List<VehicleRequest> vehicles = new ArrayList<>();
+        for (Ticket ticket : tickets) {
+            if (ticket instanceof VehicleTicket vehicle) {
+                vehicles.add(new VehicleRequest(vehicle.getVehicleCategory(), vehicle.getLicensePlate(), 0));
+            } else if (!r.withoutSeat.contains(ticket)) {
+                PassengerTicket passenger = (PassengerTicket) ticket;
+                String cabin = r.cabinOf.get(passenger);
+                if (cabin == null || cabins.add(cabin)) {         // μια καμπίνα μετρά μία φορά
+                    seats.merge(passenger.getSeatCategory(), 1, Integer::sum);
+                }
+            }
+        }
+        if (seats.isEmpty() && vehicles.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new InventoryRequest(seatRequests(seats), vehicles));
+    }
+
+    private static List<SeatRequest> seatRequests(Map<SeatCategory, Integer> seats) {
+        List<SeatRequest> requests = new ArrayList<>();
+        seats.forEach((category, count) -> requests.add(new SeatRequest(category, count)));
+        return requests;
+    }
+
+    private static Map<VehicleCategory, Integer> countByCategory(List<VehicleRequest> vehicles) {
+        Map<VehicleCategory, Integer> counts = new LinkedHashMap<>();
+        for (VehicleRequest vehicle : vehicles) {
+            counts.merge(vehicle.category(), 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    // ---------------------------------------------------------------- βοηθητικά
+
+    private Reservation find(Agency agency, String agencyRef) {
+        return agency == null || agencyRef == null ? null : reservations.get(key(agency, agencyRef));
+    }
+
+    private static String key(Agency agency, String agencyRef) {
+        return agency.getAgencyCode() + "/" + agencyRef;
+    }
+
+    /** Η κατηγορία θέσης του επιβάτη· το βρέφος χωρίς θέση γράφεται ως κατάστρωμα, χωρίς μονάδα. */
+    private static SeatCategory seatOf(Reservation r, Passenger p) {
+        return p.accommodationIndex() == null ? SeatCategory.DECK
+                : r.reserved.accommodations().get(p.accommodationIndex()).category();
+    }
+
+    private static boolean isCabin(SeatCategory category) {
+        return category == SeatCategory.CABIN_2_BED || category == SeatCategory.CABIN_4_BED;
+    }
+
+    /** Η θέση του επιβάτη με το δοσμένο index του πρακτορείου στη λίστα. */
+    private static int positionOf(List<Passenger> passengers, int index) {
+        for (int i = 0; i < passengers.size(); i++) {
+            if (passengers.get(i).index() == index) {
+                return i;
+            }
+        }
+        throw new IllegalArgumentException("ο οδηγός " + index + " δεν είναι επιβάτης");
+    }
+
+    private static List<Ticket> active(Reservation r) {
+        return r.booking.getTickets().stream().filter(t -> t.getStatus() == TicketStatus.ACTIVE).toList();
+    }
+
+    private static List<Ticket> selected(Reservation r, AgencyRequestDetails details) {
+        if (new HashSet<>(details.passengerIndexes()).size() != details.passengerIndexes().size()
+                || new HashSet<>(details.vehicleIndexes()).size() != details.vehicleIndexes().size()) {
+            throw new IllegalArgumentException("το ίδιο εισιτήριο ζητήθηκε δύο φορές");
+        }
+        List<Ticket> tickets = new ArrayList<>();
+        for (int index : details.passengerIndexes()) {
+            tickets.add(activeOrFail(r.passengers.get(index), "επιβάτη " + index));
+        }
+        for (int index : details.vehicleIndexes()) {
+            tickets.add(activeOrFail(r.vehicles.get(index), "οχήματος " + index));
+        }
+        // Η καμπίνα ακυρώνεται ολόκληρη (κανόνας 15): μαζί και οι συνεπιβάτες της.
+        for (Map.Entry<PassengerTicket, String> cabin : r.cabinOf.entrySet()) {
+            boolean sameCabin = tickets.stream().anyMatch(t -> cabin.getValue().equals(r.cabinOf.get(t)));
+            if (sameCabin && !tickets.contains(cabin.getKey()) && cabin.getKey().getStatus() == TicketStatus.ACTIVE) {
+                tickets.add(cabin.getKey());
+            }
+        }
+        return tickets;
+    }
+
+    private static Ticket activeOrFail(Ticket ticket, String what) {
+        if (ticket == null || ticket.getStatus() != TicketStatus.ACTIVE) {
+            throw new IllegalArgumentException("δεν υπάρχει ενεργό εισιτήριο " + what);
+        }
+        return ticket;
+    }
+
+    private void releaseQuietly(Reservation r) {
+        try {
+            inventory.release(r.hold.holdId());
+        } catch (BookingException e) {
+            // είχε ήδη λήξει: οι θέσεις είναι ήδη ελεύθερες
+        }
+        reservations.values().remove(r);
+    }
+
+    private void addDebt(Agency agency, BigDecimal amount) {
+        BigDecimal before = agency.getWallet().getCurrentDebt();
+        agency.getWallet().setCurrentDebt(debt(agency).add(amount));
+        try {
+            daos.getAgencyDAO().save(agency.getAgencyCode(), agency);    // με JSON DAO: το wallet γράφεται στο αρχείο
+        } catch (RuntimeException e) {
+            agency.getWallet().setCurrentDebt(before);                   // μνήμη και αρχείο μένουν ίδια
+            throw e;
+        }
+    }
+
+    /** Ποσότητες θετικές, επιβάτες καμπίνας από 1 ως τις κλίνες της, βρέφη χωρίς θέση όχι αρνητικά. */
+    private static void requireValidReservation(AgencyRequestDetails details) {
+        if (details.infantsWithoutSeat() < 0) {
+            throw new IllegalArgumentException("αρνητικός αριθμός βρεφών");
+        }
+        for (Accommodation line : details.accommodations()) {
+            int beds = line.category() == SeatCategory.CABIN_2_BED ? 2 : line.category() == SeatCategory.CABIN_4_BED ? 4 : 1;
+            if (line.quantity() <= 0 || line.occupantsPerCabin() < 1 || line.occupantsPerCabin() > beds) {
+                throw new IllegalArgumentException("μη έγκυρη γραμμή θέσεων " + line.category());
+            }
+        }
+        for (VehicleCount count : details.vehicleCounts()) {
+            if (count.quantity() <= 0) {
+                throw new IllegalArgumentException("μη έγκυρος αριθμός οχημάτων " + count.category());
+            }
+        }
+    }
+
+    private static BigDecimal debt(Agency agency) {
+        BigDecimal debt = agency.getWallet().getCurrentDebt();
+        return debt == null ? BigDecimal.ZERO : debt;
+    }
+
+    private String newBookingCode() {
+        String code;
+        do {
+            code = String.format("AG%04d", nextCode++);              // εξαψήφιος, π.χ. AG0001
+        } while (daos.getBookingDAO().findById(code).isPresent());
+        return code;
+    }
+
+    private static int minutesUntil(LocalDateTime expiry) {
+        return (int) Math.max(1, Duration.between(now(), expiry).toMinutes());
+    }
+
+    private static AgencyRequestResult rejected(AgencyRequest request, String reason) {
+        return AgencyRequestResult.rejected(request.getRequestId(), reason, now());
+    }
+
+    private static LocalDateTime now() {
+        return SystemClock.getInstance().now();
+    }
+}
