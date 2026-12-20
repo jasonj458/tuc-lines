@@ -25,7 +25,7 @@ class MainWindowTest {
         AtomicInteger bookingsOpened = new AtomicInteger();
         AtomicInteger bookingsClosed = new AtomicInteger();
 
-        MainWindow window = edt(() -> new MainWindow(
+        MainWindow.Shell shell = edt(() -> new MainWindow.Shell(
                 new TripSearchPanel(List.of("Χανιά", "Πειραιάς"), LocalDate.of(2026, 12, 23)),
                 searchOpened::incrementAndGet,
                 searchClosed::incrementAndGet,
@@ -37,28 +37,27 @@ class MainWindowTest {
 
         try {
             edt(() -> {
-                ((JButton) named(window, "navSearch")).doClick(0);
+                ((JButton) named(shell, "navSearch")).doClick(0);
                 return null;
             });
             assertEquals(1, searchOpened.get());
-            assertTrue(edt(() -> named(window, "tripSearchPanel").isShowing()
-                    || named(window, "tripSearchPanel").isVisible()));
+            assertTrue(edt(() -> named(shell, "tripSearchPanel").isVisible()));
 
             edt(() -> {
-                ((JButton) named(window, "navMyBookings")).doClick(0);
+                ((JButton) named(shell, "navMyBookings")).doClick(0);
                 return null;
             });
             assertEquals(1, searchClosed.get());
             assertEquals(1, bookingsOpened.get());
 
             edt(() -> {
-                ((JButton) named(window, "navHome")).doClick(0);
+                ((JButton) named(shell, "navHome")).doClick(0);
                 return null;
             });
             assertEquals(1, bookingsClosed.get());
         } finally {
             edt(() -> {
-                window.dispose();
+                shell.onWindowClosed();
                 return null;
             });
         }
