@@ -551,6 +551,53 @@ class Phase3HardeningRegressionTest {
     }
 
     @Test
+    void tripCancelledAfterNoShowDoesNotRefundThePortFeeTwice() throws BookingException {
+        SystemClock.getInstance().setTime(ServiceFixtures.NOW);
+        InMemoryDAOFactory daos = ServiceFixtures.daos();
+        daos.getUserDAO().save("maria", new Customer("maria", "pw", "Μαρία", "m@tuc.gr", null, null, ChannelType.IN_APP));
+        SystemConfig cfg = new SystemConfig(5, 3, 30);
+        List<BigDecimal> refunded = new ArrayList<>();
+        PaymentService payments = new PaymentService() {
+            @Override
+            public PaymentReceipt charge(PaymentRequest req, UUID attempt) {
+                return new PaymentReceipt("CH-" + attempt, req.bookingCode(), req.amount(),
+                        req.method(), TransactionStatus.SUCCEEDED, SystemClock.getInstance().now());
+            }
+
+            @Override
+            public RefundReceipt refund(RefundRequest req, UUID attempt) {
+                refunded.add(req.amount());
+                return new RefundReceipt("RF-" + attempt, req.bookingCode(), req.amount(),
+                        TransactionStatus.SUCCEEDED, SystemClock.getInstance().now());
+            }
+
+            @Override
+            public boolean hasNoPaymentEffect(UUID attempt) { return true; }
+        };
+        BookingLifecycleService bookings = new BookingLifecycleService(daos,
+                new TripInventoryService(daos.getTripDAO(), cfg), new TariffPricingService(daos.getTripDAO()),
+                payments, new StandardRefundPolicy(cfg), cfg);
+        PendingBooking pending = bookings.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria",
+                List.of(ServiceFixtures.adult("Μαρία", SeatCategory.DECK)), List.of(), null));
+        BigDecimal paid = pending.quote().totalAmount();
+        bookings.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), paid, PaymentMethodType.CARD));
+
+        // Κλείνει το check-in: NO_SHOW και επιστροφή λιμενικού τέλους.
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(10));
+        Trip trip = daos.getTripDAO().findById("T1").orElseThrow();
+        trip.refreshCheckIn(cfg);
+        bookings.synchronizeVoyageBookings(trip);
+        assertEquals(List.of(ServiceFixtures.PORT_FEE), refunded);
+
+        // Μετά ακυρώνεται το δρομολόγιο: επιστρέφεται μόνο ό,τι δεν έχει ήδη επιστραφεί.
+        trip.cancel("Απαγόρευση απόπλου");
+        assertEquals(List.of(), bookings.refundCancelledTrip(trip));
+        assertEquals(paid, refunded.stream().reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    @Test
     void noShowAtCheckInClosedRefundsPortFeesForCustomerAndAgency() throws BookingException {
         SystemClock.getInstance().setTime(ServiceFixtures.NOW);
         InMemoryDAOFactory daos = ServiceFixtures.daos();

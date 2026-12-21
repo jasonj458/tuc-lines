@@ -186,6 +186,9 @@ public final class FleetAdministrationService {
                 Trip a = sailings.get(i);
                 for (int j = i + 1; j < sailings.size(); j++) {
                     Trip b = sailings.get(j);
+                    if (TripReadiness.isConcurrentOppositePairing(a, b)) {
+                        continue;       // αδελφά πλοία της ίδιας γραμμής (βλ. TripReadiness)
+                    }
                     if (a.getDepartureDateTime().isBefore(b.getArrivalDateTime().plus(next.getGettingReadyTime()))
                             && b.getDepartureDateTime().isBefore(a.getArrivalDateTime().plus(next.getGettingReadyTime()))) {
                         throw new IllegalStateException(

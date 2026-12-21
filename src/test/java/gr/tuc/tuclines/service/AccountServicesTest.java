@@ -77,6 +77,14 @@ class AccountServicesTest {
     }
 
     @Test
+    void staffUsernamesAreReservedForStaffAccounts() {
+        for (String name : List.of("admin", "Admin", "port-staff", "port-staff-chq")) {
+            AccountException failure = assertThrows(AccountException.class, () -> accounts.register(registration(name)));
+            assertEquals(Reason.USERNAME_TAKEN, failure.reason());
+        }
+    }
+
+    @Test
     void invalidRegistrationsAreRejected() {
         List<RegistrationRequest> bad = List.of(
                 new RegistrationRequest("", "secret1", "Μαρία", "m@x.gr", "69", ChannelType.SMS),

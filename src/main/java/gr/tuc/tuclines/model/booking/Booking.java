@@ -42,6 +42,7 @@ public class Booking {
     private final List<Ticket> tickets = new ArrayList<>();   // Booking 1 *-- 1..* Ticket «contains»
     private final List<Payment> payments = new ArrayList<>(); // Booking 0..1 -- 0..* Payment «settled by»
     private DiscountRule promoCode;                           // Booking 0..* -- 0..1 DiscountRule «uses promo code»
+    private boolean changeInProgress;                         // ακύρωση/αλλαγή σε εξέλιξη: το check-in περιμένει
 
     public Booking(String bookingCode, Trip trip, LocalDateTime createdAt, LocalDateTime expiresAt) {
         this.bookingCode = Objects.requireNonNull(bookingCode, "bookingCode is required");
@@ -269,6 +270,23 @@ public class Booking {
             cancelAllTickets();     // και τα NO_SHOW που τυχόν έμειναν γίνονται CANCELLED
         }
     }
+
+    /**
+     * beginChange(tickets): η υπηρεσία κρατήσεων ξεκινά ακύρωση ή αλλαγή. Επιστρέφει false αν κάποιο από τα
+     * εισιτήρια έκανε ήδη check-in ή αν τρέχει ήδη άλλη αλλαγή. Όσο κρατά η αλλαγή, το check-in απορρίπτεται.
+     */
+    public synchronized boolean beginChange(List<? extends Ticket> affected) {
+        if (changeInProgress || affected.stream().anyMatch(Ticket::isCheckedIn)) {
+            return false;
+        }
+        changeInProgress = true;
+        return true;
+    }
+
+    /** endChange(): τέλος της αλλαγής (καλείται πάντα σε finally). */
+    public synchronized void endChange() { changeInProgress = false; }
+
+    public synchronized boolean isChangeInProgress() { return changeInProgress; }
 
     /** tripCancelled(): CONFIRMED → CANCELLED, επιστροφή 100% από το service (UC-32 · BR-020). */
     public synchronized void tripCancelled() {
