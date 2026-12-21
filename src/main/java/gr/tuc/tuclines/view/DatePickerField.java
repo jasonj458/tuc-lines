@@ -2,12 +2,21 @@ package gr.tuc.tuclines.view;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Dialog.ModalityType;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.GraphicsConfiguration;
 import java.awt.GridLayout;
 import java.awt.Insets;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.Window;
 import java.awt.event.ActionListener;
+import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -18,19 +27,21 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JPopupMenu;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.event.PopupMenuEvent;
-import javax.swing.event.PopupMenuListener;
 
 /** Πεδίο ημερομηνίας με αναδυόμενο μηνιαίο ημερολόγιο. */
 public final class DatePickerField extends JPanel {
@@ -45,7 +56,8 @@ public final class DatePickerField extends JPanel {
 
     private final JTextField field;
     private final JButton trigger;
-    private final JPopupMenu popup = new JPopupMenu();
+    private final JPanel popupContent = new JPanel(new BorderLayout(0, 8));
+    private JDialog popupDialog;
     private final JComboBox<String> monthCombo = UiTheme.styleComboBox(new JComboBox<>(MONTH_NAMES));
     private final JComboBox<Integer> yearCombo = UiTheme.styleComboBox(new JComboBox<>());
     private final JButton previousMonth = UiTheme.compactSecondaryButton("<", 4, 9);
@@ -55,6 +67,7 @@ public final class DatePickerField extends JPanel {
     private final JPanel daysGrid = new JPanel(new GridLayout(0, 7, 3, 3));
     private final List<Runnable> dateChangeListeners = new ArrayList<>();
     private final List<Runnable> datePickedListeners = new ArrayList<>();
+    private final List<Consumer<Boolean>> popupVisibilityListeners = new ArrayList<>();
     private final Set<LocalDate> highlightedDates = new HashSet<>();
 
     private int minYear = 1920;
@@ -122,28 +135,12 @@ public final class DatePickerField extends JPanel {
     }
 
     private void buildPopup() {
-        popup.setName("datePickerPopup");
-        popup.setBorder(BorderFactory.createCompoundBorder(
+        popupContent.setName("datePickerPopup");
+        popupContent.setBackground(UiTheme.PANEL_BG);
+        popupContent.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(UiTheme.BORDER, 1),
                 BorderFactory.createEmptyBorder(10, 10, 10, 10)));
-        popup.addPopupMenuListener(new PopupMenuListener() {
-            @Override
-            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
-            }
-
-            @Override
-            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
-                lastPopupClosedAt = System.currentTimeMillis();
-            }
-
-            @Override
-            public void popupMenuCanceled(PopupMenuEvent e) {
-                lastPopupClosedAt = System.currentTimeMillis();
-            }
-        });
-
-        var root = new JPanel(new BorderLayout(0, 8));
-        root.setBackground(UiTheme.PANEL_BG);
+        popupContent.setVisible(false);
 
         previousMonth.setName("prevMonth");
         previousMonth.setFocusable(false);
@@ -207,11 +204,9 @@ public final class DatePickerField extends JPanel {
         footer.add(legendLabel, BorderLayout.WEST);
         footer.add(todayButton, BorderLayout.EAST);
 
-        root.add(header, BorderLayout.NORTH);
-        root.add(daysGrid, BorderLayout.CENTER);
-        root.add(footer, BorderLayout.SOUTH);
-
-        popup.add(root);
+        popupContent.add(header, BorderLayout.NORTH);
+        popupContent.add(daysGrid, BorderLayout.CENTER);
+        popupContent.add(footer, BorderLayout.SOUTH);
         renderMonth();
     }
 
@@ -232,8 +227,8 @@ public final class DatePickerField extends JPanel {
     }
 
     private void togglePopup() {
-        if (popup.isVisible()) {
-            popup.setVisible(false);
+        if (isPopupVisible()) {
+            closePopup();
             return;
         }
         if (System.currentTimeMillis() - lastPopupClosedAt < 200) {
@@ -242,12 +237,113 @@ public final class DatePickerField extends JPanel {
         openPopup();
     }
 
+    public boolean isPopupVisible() {
+        return popupDialog != null && popupDialog.isVisible();
+    }
+
     public void openPopup() {
         LocalDate parsed = tryParseDate();
-        visibleMonth = parsed != null ? YearMonth.from(parsed) : YearMonth.from(gr.tuc.tuclines.simulation.SystemClock.getInstance().now());
+        visibleMonth = parsed != null ? YearMonth.from(parsed)
+                : YearMonth.from(gr.tuc.tuclines.simulation.SystemClock.getInstance().now());
+        popupContent.setVisible(true);
         renderMonth();
-        if (isShowing()) {
-            popup.show(this, 0, getHeight());
+        if (!isShowing()) {
+            return;
+        }
+        JDialog dialog = ensurePopupDialog();
+        dialog.pack();
+        Point screenLocation = getLocationOnScreen();
+        int x = screenLocation.x;
+        int y = screenLocation.y + getHeight();
+        Rectangle usableBounds = usableScreenBounds();
+        if (usableBounds != null) {
+            x = Math.max(usableBounds.x, Math.min(x, usableBounds.x + usableBounds.width - dialog.getWidth()));
+            if (y + dialog.getHeight() > usableBounds.y + usableBounds.height) {
+                int above = screenLocation.y - dialog.getHeight();
+                if (above >= usableBounds.y) {
+                    y = above;
+                } else {
+                    y = Math.max(usableBounds.y, usableBounds.y + usableBounds.height - dialog.getHeight());
+                }
+            }
+        }
+        dialog.setLocation(x, y);
+        notifyPopupVisibility(true);
+        dialog.setVisible(true);
+        dialog.requestFocus();
+    }
+
+    public void closePopup() {
+        boolean wasVisible = isPopupVisible();
+        if (popupDialog != null && popupDialog.isVisible()) {
+            popupDialog.setVisible(false);
+        }
+        popupContent.setVisible(false);
+        if (wasVisible) {
+            lastPopupClosedAt = System.currentTimeMillis();
+            notifyPopupVisibility(false);
+        }
+    }
+
+    private JDialog ensurePopupDialog() {
+        Window owner = SwingUtilities.getWindowAncestor(this);
+        if (popupDialog != null && popupDialog.getOwner() != owner) {
+            popupDialog.dispose();
+            popupDialog = null;
+        }
+        if (popupDialog == null) {
+            popupDialog = new JDialog(owner, ModalityType.MODELESS);
+            popupDialog.setUndecorated(true);
+            popupDialog.setFocusableWindowState(true);
+            popupDialog.getContentPane().add(popupContent);
+            popupDialog.getRootPane().registerKeyboardAction(
+                    event -> closePopup(),
+                    KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                    JComponent.WHEN_IN_FOCUSED_WINDOW);
+            popupDialog.addWindowFocusListener(new WindowAdapter() {
+                @Override
+                public void windowLostFocus(WindowEvent e) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (popupDialog != null && popupDialog.isVisible()
+                                && !popupDialog.isFocused()
+                                && !monthCombo.isPopupVisible()
+                                && !yearCombo.isPopupVisible()
+                                && !isOwnedWindowFocused(popupDialog)) {
+                            closePopup();
+                        }
+                    });
+                }
+            });
+        }
+        return popupDialog;
+    }
+
+    private static boolean isOwnedWindowFocused(Window parent) {
+        for (Window child : parent.getOwnedWindows()) {
+            if (child.isVisible() && (child.isFocused() || isOwnedWindowFocused(child))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Rectangle usableScreenBounds() {
+        GraphicsConfiguration gc = getGraphicsConfiguration();
+        if (gc == null) {
+            return null;
+        }
+        Rectangle bounds = gc.getBounds();
+        Insets insets = Toolkit.getDefaultToolkit().getScreenInsets(gc);
+        return new Rectangle(
+                bounds.x + insets.left,
+                bounds.y + insets.top,
+                bounds.width - insets.left - insets.right,
+                bounds.height - insets.top - insets.bottom);
+    }
+
+    private void notifyPopupVisibility(boolean visible) {
+        for (Consumer<Boolean> listener : popupVisibilityListeners) {
+            listener.accept(visible);
         }
     }
 
@@ -319,12 +415,14 @@ public final class DatePickerField extends JPanel {
 
         daysGrid.revalidate();
         daysGrid.repaint();
-        popup.pack();
+        if (popupDialog != null && popupDialog.isVisible()) {
+            popupDialog.pack();
+        }
     }
 
     private void selectDate(LocalDate date) {
         setDate(date);
-        popup.setVisible(false);
+        closePopup();
         for (Runnable listener : datePickedListeners) {
             listener.run();
         }
@@ -344,8 +442,12 @@ public final class DatePickerField extends JPanel {
         }
     }
 
-    JPopupMenu popup() {
-        return popup;
+    JPanel popup() {
+        return popupContent;
+    }
+
+    public void addPopupVisibilityListener(Consumer<Boolean> listener) {
+        popupVisibilityListeners.add(Objects.requireNonNull(listener, "listener"));
     }
 
     public void setFieldName(String name) {
@@ -381,7 +483,7 @@ public final class DatePickerField extends JPanel {
         if (parsed != null) {
             visibleMonth = YearMonth.from(parsed);
         }
-        if (popup.isVisible()) {
+        if (popupContent.isVisible()) {
             renderMonth();
         }
     }
@@ -425,7 +527,16 @@ public final class DatePickerField extends JPanel {
         field.setEnabled(enabled);
         trigger.setEnabled(enabled);
         if (!enabled) {
-            popup.setVisible(false);
+            closePopup();
         }
+    }
+
+    @Override
+    public void removeNotify() {
+        if (popupDialog != null) {
+            popupDialog.dispose();
+            popupDialog = null;
+        }
+        super.removeNotify();
     }
 }

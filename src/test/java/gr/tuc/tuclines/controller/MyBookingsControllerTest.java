@@ -432,7 +432,7 @@ class MyBookingsControllerTest {
             var editor = (gr.tuc.tuclines.view.DatePickerField) table.getEditorComponent();
             var popupMethod = gr.tuc.tuclines.view.DatePickerField.class.getDeclaredMethod("popup");
             popupMethod.setAccessible(true);
-            var popup = (javax.swing.JPopupMenu) popupMethod.invoke(editor);
+            var popup = (Container) popupMethod.invoke(editor);
             ((JComboBox<?>) named(popup, "calendarYear")).setSelectedItem(1998);
             ((JComboBox<?>) named(popup, "calendarMonth")).setSelectedIndex(6);
             ((JButton) named(popup, "calDay-22")).doClick(0);

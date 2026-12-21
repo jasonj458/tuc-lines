@@ -31,8 +31,6 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
-import javax.swing.event.PopupMenuEvent;
-import javax.swing.event.PopupMenuListener;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableCellEditor;
@@ -439,22 +437,8 @@ public final class BookingPanel extends JPanel {
                     stopCellEditing();
                 }
             }));
-            picker.popup().addPopupMenuListener(new PopupMenuListener() {
-                @Override
-                public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
-                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.FALSE);
-                }
-
-                @Override
-                public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
-                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-                }
-
-                @Override
-                public void popupMenuCanceled(PopupMenuEvent e) {
-                    owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
-                }
-            });
+            picker.addPopupVisibilityListener(
+                    open -> owner.putClientProperty("terminateEditOnFocusLost", !open));
         }
 
         @Override
@@ -471,14 +455,14 @@ public final class BookingPanel extends JPanel {
 
         @Override
         public boolean stopCellEditing() {
-            picker.popup().setVisible(false);
+            picker.closePopup();
             owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
             return super.stopCellEditing();
         }
 
         @Override
         public void cancelCellEditing() {
-            picker.popup().setVisible(false);
+            picker.closePopup();
             owner.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
             super.cancelCellEditing();
         }
