@@ -9,7 +9,9 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -54,6 +56,7 @@ public final class TripSearchPanel extends JPanel {
     private LocalDate displayedDate;
     private String displayedOrigin;
     private String displayedDestination;
+    private BiFunction<String, String, Set<LocalDate>> routeDatesResolver;
 
     public TripSearchPanel(List<String> ports, LocalDate initialDate) {
         this(ports, initialDate, Set.of());
@@ -78,6 +81,7 @@ public final class TripSearchPanel extends JPanel {
             Object to = destination.getSelectedItem();
             origin.setSelectedItem(to);
             destination.setSelectedItem(from);
+            refreshHighlightedDates();
             clearSearch();
         });
         departureDate.setFieldName("departureDate");
@@ -144,8 +148,14 @@ public final class TripSearchPanel extends JPanel {
             int row = table.getSelectedRow();
             book.setEnabled(row >= 0 && displayedTrips.get(table.convertRowIndexToModel(row)).salesOpen());
         });
-        origin.addItemListener(event -> clearSearch());
-        destination.addItemListener(event -> clearSearch());
+        origin.addItemListener(event -> {
+            refreshHighlightedDates();
+            clearSearch();
+        });
+        destination.addItemListener(event -> {
+            refreshHighlightedDates();
+            clearSearch();
+        });
         departureDate.addDateChangeListener(this::clearSearch);
 
         var scroll = UiTheme.styleScrollPane(new JScrollPane(table));
@@ -209,8 +219,32 @@ public final class TripSearchPanel extends JPanel {
         }
     }
 
+    public void setRouteDatesResolver(BiFunction<String, String, Set<LocalDate>> resolver) {
+        this.routeDatesResolver = resolver;
+        refreshHighlightedDates();
+    }
+
     public void updateAvailableDates(Set<LocalDate> dates) {
         departureDate.setHighlightedDates(dates);
+    }
+
+    private Set<LocalDate> availableDatesForCurrentRoute() {
+        if (routeDatesResolver == null) {
+            return Set.of();
+        }
+        var from = (String) origin.getSelectedItem();
+        var to = (String) destination.getSelectedItem();
+        if (from == null || to == null || from.equals(to)) {
+            return Set.of();
+        }
+        Set<LocalDate> dates = routeDatesResolver.apply(from, to);
+        return dates == null ? Set.of() : dates;
+    }
+
+    private void refreshHighlightedDates() {
+        if (routeDatesResolver != null) {
+            departureDate.setHighlightedDates(availableDatesForCurrentRoute());
+        }
     }
 
     public void onBooking(Consumer<Selection> action) {
@@ -260,7 +294,25 @@ public final class TripSearchPanel extends JPanel {
                     trip.vehicles(VehicleCategory.CAR), trip.vehicles(VehicleCategory.MOTORCYCLE),
                     trip.vehicles(VehicleCategory.TRUCK)});
         }
-        status.setText(trips.isEmpty() ? "Δεν βρέθηκαν δρομολόγια." : "Δρομολόγια: " + trips.size());
+        if (trips.isEmpty()) {
+            if (routeDatesResolver != null) {
+                Set<LocalDate> routeDates = availableDatesForCurrentRoute();
+                if (routeDates.isEmpty()) {
+                    status.setText("Δεν υπάρχει απευθείας γραμμή μεταξύ των επιλεγμένων λιμανιών.");
+                } else {
+                    String formatted = routeDates.stream()
+                            .sorted()
+                            .limit(5)
+                            .map(DatePickerField.DATE_FORMAT::format)
+                            .collect(Collectors.joining(", "));
+                    status.setText("Δεν βρέθηκαν δρομολόγια για αυτή την ημερομηνία. Διαθέσιμες: " + formatted);
+                }
+            } else {
+                status.setText("Δεν βρέθηκαν δρομολόγια.");
+            }
+        } else {
+            status.setText("Δρομολόγια: " + trips.size());
+        }
         setSearching(false);
     }
 

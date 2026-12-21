@@ -107,6 +107,19 @@ public final class TucLinesApp {
         UiTheme.installLookAndFeel();
 
         var searchPanel = new TripSearchPanel(ports, openingDate, dates);
+        searchPanel.setRouteDatesResolver((fromLabel, toLabel) -> {
+            String fromCode = portCode.apply(fromLabel);
+            String toCode = portCode.apply(toLabel);
+            if (fromCode == null || toCode == null) {
+                return Set.of();
+            }
+            return context.daos.getTripDAO().findAll().stream()
+                    .filter(trip -> trip.getStatus() != gr.tuc.tuclines.model.network.TripStatus.CANCELLED)
+                    .filter(trip -> trip.getRoute().getDeparturePort().getPortCode().equals(fromCode)
+                            && trip.getRoute().getArrivalPort().getPortCode().equals(toCode))
+                    .map(trip -> trip.getDepartureDateTime().toLocalDate())
+                    .collect(Collectors.toUnmodifiableSet());
+        });
         var search = new TripSearchController(searchPanel, (from, to, date) ->
                 context.search.findTripCodes(portCode.apply(from), portCode.apply(to), date),
                 context.inventory, tripEvents);
