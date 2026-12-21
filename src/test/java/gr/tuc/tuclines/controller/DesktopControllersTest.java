@@ -256,22 +256,41 @@ class DesktopControllersTest {
     @Test
     void bookingControllerShowsReconcileWhenResumingUnresolvedBooking() throws Exception {
         var panel = onEdt(BookingPanel::new);
+        var reconciled = new java.util.concurrent.atomic.AtomicBoolean(false);
         BookingService unresolvedResume = (BookingService) java.lang.reflect.Proxy.newProxyInstance(
                 BookingService.class.getClassLoader(), new Class<?>[] {BookingService.class},
                 (proxy, method, args) -> {
                     if ("resumePending".equals(method.getName())) {
-                        throw new BookingException("Εκκρεμής συναλλαγή", Reason.PAYMENT_UNRESOLVED);
+                        if (!reconciled.get()) {
+                            throw new BookingException("Εκκρεμής συναλλαγή", Reason.PAYMENT_UNRESOLVED);
+                        }
+                        return new gr.tuc.tuclines.interfaces.PendingBooking("BK-UNR", "cust",
+                                new gr.tuc.tuclines.interfaces.Hold("H-UNR", "T101", LocalDateTime.now(),
+                                        LocalDateTime.now().plusMinutes(5)),
+                                new gr.tuc.tuclines.interfaces.PriceQuote(BigDecimal.TEN, BigDecimal.TEN,
+                                        BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                                        List.of(), List.of(), LocalDateTime.now().plusMinutes(5)));
+                    }
+                    if ("reconcileBookingPayment".equals(method.getName())) {
+                        reconciled.set(true);
+                        return java.util.Optional.empty();
                     }
                     throw new UnsupportedOperationException(method.getName());
                 });
         var controller = BookingController.withCustomerSupplier(panel, unresolvedResume, null,
                 t -> "T101", () -> "cust");
+        panel.onReconcile(controller::reconcile);
         var failureCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
         onEdt(() -> controller.resume("BK-UNR",
                 t -> new TripSearchPanel.Selection(t, "CHQ", "PIR", LocalDate.of(2027, 7, 6)),
                 msg -> failureCalled.set(true)));
-        waitUntil(() -> onEdt(() -> find(panel, "reconcilePayment", JButton.class).isVisible()));
+        waitUntil(() -> onEdt(() -> find(panel, "reconcilePayment", JButton.class).isVisible()
+                && !find(panel, "confirmBooking", JButton.class).isEnabled()
+                && find(panel, "reconcilePayment", JButton.class).getParent().isVisible()));
         assertFalse(failureCalled.get());
+        onEdt(() -> find(panel, "reconcilePayment", JButton.class).doClick());
+        waitUntil(() -> reconciled.get()
+                && onEdt(() -> find(panel, "confirmBooking", JButton.class).isEnabled()));
     }
 
     private static <T> T onEdt(java.util.concurrent.Callable<T> action) throws Exception {

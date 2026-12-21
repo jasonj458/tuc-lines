@@ -231,6 +231,9 @@ public class Booking {
             if (ticket.getStatus() != TicketStatus.ACTIVE) {
                 throw new IllegalStateException("ticket " + ticket.getTicketNumber() + " is already " + ticket.getStatus());
             }
+            if (ticket.isCheckedIn()) {
+                throw new IllegalStateException("ticket " + ticket.getTicketNumber() + " is already checked in");
+            }
         }
         for (Ticket ticket : toCancel) {
             ticket.setStatus(TicketStatus.CANCELLED);

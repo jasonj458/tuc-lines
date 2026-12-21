@@ -557,11 +557,11 @@ public class BookingLifecycleService implements BookingService {
         BigDecimal extraCharge = plan.extraCharge();
         Tracking info = tracking.get(bookingCode);
         inventory.settle(info.hold.holdId(), inventoryOf(plan.remaining()), () -> {
-            if (refundAmount.signum() > 0) {
-                refund(booking, refundAmount, "Ακύρωση εισιτηρίων");
-            }
             if (extraCharge.signum() > 0) {
                 booking.addPayment(charge(booking, new PaymentRequest(bookingCode, extraCharge, info.method), null));
+            }
+            if (refundAmount.signum() > 0) {
+                refund(booking, refundAmount, "Ακύρωση εισιτηρίων");
             }
         });
         plan.repriced().forEach((ticket, price) -> ticket.setPrice(price.fare(), price.discount(),
@@ -1284,6 +1284,7 @@ public class BookingLifecycleService implements BookingService {
     /** Επιβεβαιωμένη κράτηση πριν το κλείσιμο του check-in, αλλιώς σφάλμα με τον δοσμένο λόγο. */
     private Booking findIssued(String bookingCode, Reason notAllowed) throws BookingException {
         Booking booking = find(bookingCode);
+        booking.getTrip().refreshCheckIn(new gr.tuc.tuclines.model.operations.SystemConfig(5, 3, 30));
         TripStatus trip = booking.getTrip().getStatus();
         // Σε ακυρωμένο δρομολόγιο η επιστροφή 100% γίνεται από τη ροή ακύρωσης δρομολογίου (BR-20).
         boolean closed = trip == TripStatus.CHECK_IN_CLOSED || trip == TripStatus.DEPARTED

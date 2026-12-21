@@ -55,10 +55,10 @@ final class JsonNotificationDAO implements NotificationDAO {
         String customer = notification.getCustomer() == null ? null : notification.getCustomer().getUsername();
         String agency = notification.getAgency() == null ? null : notification.getAgency().getAgencyCode();
         String trip = notification.getTrip() == null ? null : notification.getTrip().getTripCode();
-        runtime.save(notificationId, notification);
         file.save(notificationId, new Snapshot(notification.getNotificationId(), notification.getChannel(),
                 notification.getMessage(), notification.getSentAt(), notification.getStatus(),
                 customer, agency, trip));
+        runtime.save(notificationId, notification);
     }
 
     @Override

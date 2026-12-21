@@ -88,6 +88,7 @@ public final class BookingPanel extends JPanel {
     private Runnable backAction = () -> { };
     private Runnable openMyBookingsAction = () -> { };
     private boolean paymentAvailable;
+    private SeatCategory defaultSeatCategory = SeatCategory.DECK;
 
     public BookingPanel() {
         super(new BorderLayout(0, 12));
@@ -163,7 +164,7 @@ public final class BookingPanel extends JPanel {
         var lists = new JPanel(new GridLayout(2, 1, 0, 10));
         lists.setOpaque(false);
         lists.add(rows("Επιβάτες", passengerTable, passengers,
-                () -> new Object[] {"", "", PassengerCategory.ADULT, SeatCategory.DECK, "", ""}, 1, "Passenger"));
+                () -> new Object[] {"", "", PassengerCategory.ADULT, defaultSeatCategory, "", ""}, 1, "Passenger"));
         lists.add(rows("Οχήματα (προαιρετικά)", vehicleTable, vehicles,
                 () -> new Object[] {VehicleCategory.CAR, "", 1}, 0, "Vehicle"));
         form.add(lists, BorderLayout.CENTER);
@@ -273,6 +274,10 @@ public final class BookingPanel extends JPanel {
         this.openMyBookingsAction = action;
     }
 
+    public void setDefaultSeatCategory(SeatCategory category) {
+        this.defaultSeatCategory = category != null ? category : SeatCategory.DECK;
+    }
+
     public void open(TripSearchPanel.Selection selection) {
         clearForResume();
         trip.setText(selection.tripCode() + " · " + selection.origin() + " → " + selection.destination()
@@ -283,7 +288,7 @@ public final class BookingPanel extends JPanel {
         finishEditing(passengerTable);
         finishEditing(vehicleTable);
         passengers.setRowCount(0);
-        passengers.addRow(new Object[] {"", "", PassengerCategory.ADULT, SeatCategory.DECK, "", ""});
+        passengers.addRow(new Object[] {"", "", PassengerCategory.ADULT, defaultSeatCategory, "", ""});
         promoCode.setText("");
         vehicles.setRowCount(0);
         method.setSelectedIndex(0);
@@ -339,7 +344,13 @@ public final class BookingPanel extends JPanel {
 
     public void showPaymentUnresolved() {
         paymentAvailable = false;
+        if (paymentDetails.getText().isBlank()) {
+            paymentDetails.setText("Κράτηση σε εκκρεμή έλεγχο συναλλαγής.\n"
+                    + "Πάτησε «Έλεγχος συναλλαγής» για επαλήθευση με τον πάροχο.");
+        }
         reconcile.setVisible(true);
+        setActiveStep(PAYMENT);
+        layout.show(stages, PAYMENT);
         showMessage("Η κατάσταση πληρωμής είναι άγνωστη. Πάτησε «Έλεγχος συναλλαγής» πριν ξαναπροσπαθήσεις.");
     }
 
@@ -501,7 +512,9 @@ public final class BookingPanel extends JPanel {
             }
         });
         var tableColumn = table.getColumnModel().getColumn(column);
-        tableColumn.setCellEditor(new DefaultCellEditor(choices));
+        var editor = new DefaultCellEditor(choices);
+        editor.setClickCountToStart(1);
+        tableColumn.setCellEditor(editor);
         tableColumn.setCellRenderer(new DefaultTableCellRenderer() {
             @Override
             protected void setValue(Object value) {

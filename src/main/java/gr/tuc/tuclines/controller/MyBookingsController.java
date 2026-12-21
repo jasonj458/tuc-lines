@@ -74,6 +74,7 @@ public final class MyBookingsController {
             return;
         }
         if (isMutating()) {
+            view.showMessage("Αναμονή ολοκλήρωσης ενέργειας…");
             pendingLeave = next;
             return;
         }

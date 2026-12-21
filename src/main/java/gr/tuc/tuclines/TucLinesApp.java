@@ -171,7 +171,10 @@ public final class TucLinesApp {
 
         var window = new MainWindow(
                 searchPanel, search::open, search::close,
-                bookingPanel, booking::open,
+                bookingPanel, selection -> {
+                    bookingPanel.setDefaultSeatCategory(defaultSeatFor(context, selection.tripCode()));
+                    booking.open(selection);
+                },
                 myBookingsPanel, myBookings::open, myBookings::close,
                 authPanel, auth::openLogin, auth::close,
                 profilePanel, profile::open, profile::close,
@@ -180,6 +183,7 @@ public final class TucLinesApp {
                     context.setCurrentUser(null);
                     currentRole[0] = null;
                     closeRoleWindows[0].run();
+                    booking.resetSession();
                     profilePanel.clear();
                     notificationsPanel.clear();
                     myBookingsPanel.clear();
@@ -226,6 +230,23 @@ public final class TucLinesApp {
         });
         scheduleExpiry(context, window, booking, myBookings);
         window.setVisible(true);
+    }
+
+    private static gr.tuc.tuclines.model.network.SeatCategory defaultSeatFor(AppContext context, String tripCode) {
+        return context.daos.getTripDAO().findById(tripCode)
+                .map(trip -> {
+                    var caps = trip.getShip().getSeatCapacities();
+                    if (caps.stream().anyMatch(c -> c.getSeatCategory() == gr.tuc.tuclines.model.network.SeatCategory.DECK
+                            && c.getTotalSeats() > 0)) {
+                        return gr.tuc.tuclines.model.network.SeatCategory.DECK;
+                    }
+                    return caps.stream()
+                            .filter(c -> c.getTotalSeats() > 0)
+                            .map(gr.tuc.tuclines.model.network.ShipSeatCapacity::getSeatCategory)
+                            .findFirst()
+                            .orElse(gr.tuc.tuclines.model.network.SeatCategory.DECK);
+                })
+                .orElse(gr.tuc.tuclines.model.network.SeatCategory.DECK);
     }
 
     private static String portLabel(Port port) {

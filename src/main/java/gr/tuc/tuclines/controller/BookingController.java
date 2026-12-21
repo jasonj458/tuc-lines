@@ -36,6 +36,10 @@ public final class BookingController {
     private TripSearchPanel.Selection trip;
     private PendingBooking pending;
     private String unresolvedBookingCode;
+    private Function<String, TripSearchPanel.Selection> resumedSelectionMapper;
+    private Consumer<String> resumedFailureHandler;
+    private int revision;
+    private SwingWorker<?, ?> activeWorker;
     private boolean busy;
     private Runnable pendingBack;
     private final List<String> pendingExpiredCodes = new java.util.ArrayList<>();
@@ -76,10 +80,30 @@ public final class BookingController {
         return new BookingController(view, bookings, pendingReleaser, routeCode, customerSupplier, true);
     }
 
+    public void resetSession() {
+        revision++;
+        unresolvedBookingCode = null;
+        resumedSelectionMapper = null;
+        resumedFailureHandler = null;
+        pending = null;
+        trip = null;
+        pendingBack = null;
+        pendingExpiredCodes.clear();
+        SwingWorker<?, ?> worker = activeWorker;
+        activeWorker = null;
+        if (worker != null) {
+            worker.cancel(true);
+        }
+        busy = false;
+    }
+
     public void open(TripSearchPanel.Selection selection) {
         if (busy || pending != null) {
             throw new IllegalStateException("The current booking is still active");
         }
+        unresolvedBookingCode = null;
+        resumedSelectionMapper = null;
+        resumedFailureHandler = null;
         trip = selection;
         view.open(selection);
     }
@@ -104,10 +128,12 @@ public final class BookingController {
         }, failure -> {
             if (failure.reason() == BookingException.Reason.PAYMENT_UNRESOLVED) {
                 unresolvedBookingCode = code;
+                resumedSelectionMapper = selection;
+                resumedFailureHandler = onResumeFailure;
                 trip = null;
                 pending = null;
-                view.showMessage(failure.getMessage());
                 view.showPaymentUnresolved();
+                view.showMessage(failure.getMessage());
                 return;
             }
             if (onResumeFailure != null) {
@@ -179,11 +205,23 @@ public final class BookingController {
                     unresolvedBookingCode = null;
                     if (confirmation.isPresent()) {
                         pending = null;
+                        resumedSelectionMapper = null;
+                        resumedFailureHandler = null;
                         view.showIssued(confirmation.get());
                     } else if (pending != null && gr.tuc.tuclines.simulation.SystemClock.getInstance().now()
                             .isAfter(pending.hold().expiresAt())) {
                         pending = null;
                         view.showForm("Ο έλεγχος ολοκληρώθηκε και η δέσμευση έχει λήξει.");
+                    } else if (pending == null) {
+                        if (resumedSelectionMapper != null) {
+                            var mapper = resumedSelectionMapper;
+                            var handler = resumedFailureHandler;
+                            resumedSelectionMapper = null;
+                            resumedFailureHandler = null;
+                            resume(code, mapper, handler);
+                        } else {
+                            view.showForm("Ο έλεγχος ολοκληρώθηκε. Ανοίξτε ξανά την κράτηση από «Οι κρατήσεις μου» για πληρωμή.");
+                        }
                     } else {
                         view.showReconciledForRetry();
                     }
@@ -196,13 +234,28 @@ public final class BookingController {
         if (busy || !result.bookingCode().equals(unresolvedBookingCode)) {
             return;
         }
+        String code = unresolvedBookingCode;
         unresolvedBookingCode = null;
         if (result.confirmation().isPresent()) {
             pending = null;
+            resumedSelectionMapper = null;
+            resumedFailureHandler = null;
             view.showIssued(result.confirmation().get());
         } else if (result.expired()) {
             pending = null;
+            resumedSelectionMapper = null;
+            resumedFailureHandler = null;
             view.showForm("Ο έλεγχος ολοκληρώθηκε και η δέσμευση έχει λήξει.");
+        } else if (pending == null) {
+            if (resumedSelectionMapper != null) {
+                var mapper = resumedSelectionMapper;
+                var handler = resumedFailureHandler;
+                resumedSelectionMapper = null;
+                resumedFailureHandler = null;
+                resume(code, mapper, handler);
+            } else {
+                view.showForm("Ο έλεγχος ολοκληρώθηκε. Ανοίξτε ξανά την κράτηση από «Οι κρατήσεις μου» για πληρωμή.");
+            }
         } else {
             view.showReconciledForRetry();
         }
@@ -214,12 +267,18 @@ public final class BookingController {
             return;
         }
         if (pending == null) {
+            unresolvedBookingCode = null;
+            resumedSelectionMapper = null;
+            resumedFailureHandler = null;
             returnToResults.accept(trip);
             return;
         }
         String code = pending.bookingCode();
         String holdId = pending.hold() != null ? pending.hold().holdId() : null;
         Runnable leave = () -> {
+            unresolvedBookingCode = null;
+            resumedSelectionMapper = null;
+            resumedFailureHandler = null;
             pending = null;
             view.showMessage(" ");
             returnToResults.accept(trip);
@@ -294,9 +353,10 @@ public final class BookingController {
 
     private <T> void run(String progress, Callable<T> operation,
             Consumer<T> success, Consumer<BookingException> failure, Runnable unexpectedFailure) {
+        int requestRevision = ++revision;
         busy = true;
         view.showBusy(progress);
-        new SwingWorker<T, Void>() {
+        SwingWorker<T, Void> worker = new SwingWorker<>() {
             @Override
             protected T doInBackground() throws Exception {
                 return operation.call();
@@ -304,6 +364,13 @@ public final class BookingController {
 
             @Override
             protected void done() {
+                if (activeWorker == this) {
+                    activeWorker = null;
+                }
+                if (requestRevision != revision || isCancelled()) {
+                    busy = false;
+                    return;
+                }
                 busy = false;
                 try {
                     success.accept(get());
@@ -330,6 +397,8 @@ public final class BookingController {
                     next.run();
                 }
             }
-        }.execute();
+        };
+        activeWorker = worker;
+        worker.execute();
     }
 }

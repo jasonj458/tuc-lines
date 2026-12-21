@@ -641,22 +641,34 @@ public class AgencyRequestService {
      * έκπτωση εφαρμόζεται στη «μερίδα» του επιβάτη (συνέντευξη εμπορικής διευθύντριας).
      */
     private static List<BigDecimal[]> agencyPrices(Reservation r, List<Passenger> passengers, PriceQuote quote) {
-        Map<String, Integer> occupants = new HashMap<>();
-        for (Passenger p : passengers) {
-            if (p.accommodationIndex() != null && p.cabinNo() != null) {
-                occupants.merge(p.accommodationIndex() + "/" + p.cabinNo(), 1, Integer::sum);
+        Map<String, List<Integer>> cabinOccupants = new HashMap<>();
+        for (int i = 0; i < passengers.size(); i++) {
+            Passenger p = passengers.get(i);
+            if (p.accommodationIndex() != null && p.cabinNo() != null && isCabin(seatOf(r, p))) {
+                cabinOccupants.computeIfAbsent(p.accommodationIndex() + "/" + p.cabinNo(), ignored -> new ArrayList<>())
+                        .add(i);
             }
         }
         List<BigDecimal[]> prices = new ArrayList<>();
         for (int i = 0; i < passengers.size(); i++) {
             Passenger p = passengers.get(i);
             PriceQuote.PassengerPrice line = quote.passengers().get(i);
-            BigDecimal share = BigDecimal.ONE;
-            if (p.accommodationIndex() != null && isCabin(seatOf(r, p))) {
-                share = BigDecimal.valueOf(occupants.get(p.accommodationIndex() + "/" + p.cabinNo()));
+            if (p.accommodationIndex() != null && p.cabinNo() != null && isCabin(seatOf(r, p))) {
+                List<Integer> group = cabinOccupants.get(p.accommodationIndex() + "/" + p.cabinNo());
+                BigDecimal share = BigDecimal.valueOf(group.size());
+                BigDecimal fareEach = line.fare().divide(share, 2, RoundingMode.DOWN);
+                BigDecimal discountEach = line.discount().divide(share, 2, RoundingMode.DOWN);
+                boolean lastInCabin = group.get(group.size() - 1) == i;
+                BigDecimal fare = lastInCabin
+                        ? line.fare().subtract(fareEach.multiply(share.subtract(BigDecimal.ONE)))
+                        : fareEach;
+                BigDecimal discount = lastInCabin
+                        ? line.discount().subtract(discountEach.multiply(share.subtract(BigDecimal.ONE)))
+                        : discountEach;
+                prices.add(new BigDecimal[] {fare, discount, line.portFee()});
+            } else {
+                prices.add(new BigDecimal[] {line.fare(), line.discount(), line.portFee()});
             }
-            prices.add(new BigDecimal[] {line.fare().divide(share, 2, RoundingMode.HALF_UP),
-                    line.discount().divide(share, 2, RoundingMode.HALF_UP), line.portFee()});
         }
         for (PriceQuote.VehiclePrice vehicle : quote.vehicles()) {
             prices.add(new BigDecimal[] {vehicle.fare(), BigDecimal.ZERO, BigDecimal.ZERO});

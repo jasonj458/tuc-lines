@@ -10,6 +10,16 @@ package "Desktop MVC" {
   class BookingController
   class MyBookingsPanel
   class MyBookingsController
+  class AuthPanel
+  class AuthController
+  class ProfilePanel
+  class ProfileController
+  class NotificationsPanel
+  class NotificationsController
+  class FleetAdministrationPanel
+  class FleetAdministrationController
+  class PortOperationsPanel
+  class PortOperationsController
   class SimulationPanel
   class SimulationController
   class TucLinesApp
@@ -73,6 +83,13 @@ BookingController --> BookingPanel
 BookingController --> BookingService
 MyBookingsController --> MyBookingsPanel
 MyBookingsController --> BookingService
+AuthController --> AuthPanel
+ProfileController --> ProfilePanel
+NotificationsController --> NotificationsPanel
+FleetAdministrationController --> FleetAdministrationPanel
+FleetAdministrationController --> FleetAdministrationService
+PortOperationsController --> PortOperationsPanel
+PortOperationsController --> PortOperationsService
 SimulationController --> SimulationPanel
 SimulationController --> SimulationRunner
 BookingService <|.. BookingLifecycleService

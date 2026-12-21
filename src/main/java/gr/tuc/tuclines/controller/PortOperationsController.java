@@ -36,7 +36,11 @@ public final class PortOperationsController {
 
     public void close() {
         revision++;
+        SwingWorker<?, ?> worker = activeWorker;
         activeWorker = null;
+        if (worker != null) {
+            worker.cancel(true);
+        }
         view.setBusy(false);
         view.clear();
     }

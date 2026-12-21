@@ -50,10 +50,10 @@ final class JsonAgencyRequestDAO implements AgencyRequestDAO {
     public synchronized void save(String requestId, AgencyRequest request) {
         String agencyCode = request.getAgency() == null ? null : request.getAgency().getAgencyCode();
         String bookingCode = request.getBooking() == null ? null : request.getBooking().getBookingCode();
-        runtime.save(requestId, request);
         file.save(requestId, new Snapshot(request.getRequestId(), request.getRequestType(),
                 request.getPriorityScore(), request.getReceivedAt(), request.getStatus(),
                 agencyCode, bookingCode, request.getDetails()));
+        runtime.save(requestId, request);
     }
 
     @Override

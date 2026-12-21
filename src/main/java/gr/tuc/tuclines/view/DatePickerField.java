@@ -533,6 +533,7 @@ public final class DatePickerField extends JPanel {
 
     @Override
     public void removeNotify() {
+        closePopup();
         if (popupDialog != null) {
             popupDialog.dispose();
             popupDialog = null;

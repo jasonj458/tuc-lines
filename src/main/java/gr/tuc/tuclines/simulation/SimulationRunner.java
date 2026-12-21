@@ -264,7 +264,8 @@ public class SimulationRunner {
         try {
             ResultsReport report = agencyGateway.postResults(List.copyOf(outbox));
             outbox.removeIf(result -> report.unknownRequestIds().contains(result.requestId()));
-            if (outbox.size() == report.stored() || !report.errors().isEmpty()) {
+            if (outbox.size() == report.stored()
+                    || (!report.errors().isEmpty() && report.stored() + report.errors().size() >= outbox.size())) {
                 outbox.clear();
             } else {
                 events.add("Μερική αποδοχή αποτελεσμάτων πρακτορείων (" + report.stored() + "/" + outbox.size() + ")");

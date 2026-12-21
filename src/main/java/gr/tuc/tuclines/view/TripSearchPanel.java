@@ -268,6 +268,7 @@ public final class TripSearchPanel extends JPanel {
     }
 
     public void reset() {
+        departureDate.closePopup();
         clearSearch();
         setSearching(false);
     }
@@ -298,7 +299,7 @@ public final class TripSearchPanel extends JPanel {
             if (routeDatesResolver != null) {
                 Set<LocalDate> routeDates = availableDatesForCurrentRoute();
                 if (routeDates.isEmpty()) {
-                    status.setText("Δεν υπάρχει απευθείας γραμμή μεταξύ των επιλεγμένων λιμανιών.");
+                    status.setText("Δεν υπάρχουν διαθέσιμα δρομολόγια για αυτή τη διαδρομή.");
                 } else {
                     String formatted = routeDates.stream()
                             .sorted()

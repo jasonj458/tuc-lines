@@ -117,7 +117,8 @@ public final class MockPaymentGateway implements PaymentService {
             String reference = id.toString();
             GatewayCharge result = request.method() == PaymentMethodType.CARD
                     ? chargeCard(request, reference) : chargeIris(request, reference);
-            if (result.status() == TransactionStatus.SUCCEEDED) {
+            if (result.status() == TransactionStatus.SUCCEEDED
+                    && ledger.charges.stream().noneMatch(b -> b.id.equals(result.id()))) {
                 ledger.charges.add(new Balance(result.id(), request.method(), request.amount()));
             }
             // Ο πάροχος χρησιμοποιεί πραγματικό χρόνο. Η επιβεβαίωση ανήκει στο κοινό ρολόι της εφαρμογής.
