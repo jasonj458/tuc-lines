@@ -79,7 +79,7 @@ public final class BookingPanel extends JPanel {
     private final JTextArea issuedDetails = summaryArea();
     private final JTextField promoCode = UiTheme.styleCompactTextField(new JTextField(12));
     private final DefaultTableModel passengers = new DefaultTableModel(
-            new String[] {"Ονοματεπώνυμο", "Γέννηση", "Κατηγορία", "Θέση",
+            new String[] {"Ονοματεπώνυμο", "Γέννηση (ΗΗ/ΜΜ/ΕΕΕΕ)", "Κατηγορία", "Θέση",
                     "Ταυτότητα / διαβατήριο", "Αρ. δικαιολογητικού"}, 0);
     private final DefaultTableModel vehicles = new DefaultTableModel(
             new String[] {"Κατηγορία", "Πινακίδα", "Αριθμός επιβάτη-οδηγού"}, 0);
@@ -124,6 +124,8 @@ public final class BookingPanel extends JPanel {
         passengerTable.getColumnModel().getColumn(1).setPreferredWidth(180);
         passengerTable.getColumnModel().getColumn(2).setPreferredWidth(150);
         passengerTable.getColumnModel().getColumn(3).setPreferredWidth(160);
+        passengerTable.getColumnModel().getColumn(4).setPreferredWidth(160);
+        passengerTable.getColumnModel().getColumn(5).setPreferredWidth(160);
 
         choices(vehicleTable, 0, VehicleCategory.values());
         vehicleTable.getColumnModel().getColumn(1).setCellEditor(textCellEditor());
@@ -206,6 +208,8 @@ public final class BookingPanel extends JPanel {
             var cars = new ArrayList<VehicleRequest>();
             try {
                 for (int i = 0; i < passengers.getRowCount(); i++) {
+                    String name = cellText(passengers, i, 0);
+                    LocalDate birth = LocalDate.parse(cellText(passengers, i, 1), DatePickerField.DATE_FORMAT);
                     String id = cellText(passengers, i, 4);
                     if (id.isBlank()) {
                         showMessage("Συμπλήρωσε ταυτότητα ή διαβατήριο για κάθε επιβάτη.");
@@ -217,12 +221,11 @@ public final class BookingPanel extends JPanel {
                         showMessage("Συμπλήρωσε αριθμό δικαιολογητικού για τους επιβάτες με έκπτωση.");
                         return;
                     }
-                    people.add(new PassengerRequest(cellText(passengers, i, 0),
-                            LocalDate.parse(cellText(passengers, i, 1), DatePickerField.DATE_FORMAT),
-                            category, (SeatCategory) passengers.getValueAt(i, 3), proof, null, id));
+                    people.add(new PassengerRequest(name, birth, category,
+                            (SeatCategory) passengers.getValueAt(i, 3), proof, null, id));
                 }
             } catch (IllegalArgumentException | DateTimeParseException invalid) {
-                showMessage("Συμπλήρωσε όνομα και έγκυρη ημερομηνία γέννησης για κάθε επιβάτη.");
+                showMessage("Συμπλήρωσε όνομα και έγκυρη ημερομηνία γέννησης (ΗΗ/ΜΜ/ΕΕΕΕ) για κάθε επιβάτη.");
                 return;
             }
             try {
@@ -402,7 +405,10 @@ public final class BookingPanel extends JPanel {
 
         DatePickerCellEditor(JTable owner) {
             this.owner = owner;
-            picker.setYearRange(1920, LocalDate.now().getYear());
+            int maxYear = Math.max(LocalDate.now().getYear(),
+                    Math.max(gr.tuc.tuclines.simulation.SystemClock.getInstance().now().getYear(),
+                            gr.tuc.tuclines.AppContext.DEMO_TO.getYear()));
+            picker.setYearRange(1920, maxYear);
             picker.addActionListener(event -> {
                 if (owner.isEditing() && owner.getCellEditor() == this) {
                     stopCellEditing();

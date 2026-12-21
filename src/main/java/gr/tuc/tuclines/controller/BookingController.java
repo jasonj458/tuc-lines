@@ -37,6 +37,7 @@ public final class BookingController {
     private PendingBooking pending;
     private boolean busy;
     private Runnable pendingBack;
+    private final List<String> pendingExpiredCodes = new java.util.ArrayList<>();
 
     public BookingController(BookingPanel view, BookingService bookings,
             Function<String, String> routeCode, String customer) {
@@ -83,6 +84,11 @@ public final class BookingController {
     }
 
     public void resume(String code, Function<String, TripSearchPanel.Selection> selection) {
+        resume(code, selection, null);
+    }
+
+    public void resume(String code, Function<String, TripSearchPanel.Selection> selection,
+            Consumer<String> onResumeFailure) {
         if (busy || pending != null) {
             return;
         }
@@ -94,7 +100,19 @@ public final class BookingController {
             view.open(trip);
             pending = restored;
             view.showQuote(restored);
-        }, this::showFailure, this::showUnexpectedFailure);
+        }, failure -> {
+            if (onResumeFailure != null) {
+                onResumeFailure.accept(failure.getMessage());
+            } else {
+                showFailure(failure);
+            }
+        }, () -> {
+            if (onResumeFailure != null) {
+                onResumeFailure.accept("Η ανάκτηση της κράτησης απέτυχε.");
+            } else {
+                showUnexpectedFailure();
+            }
+        });
     }
 
     public void reserve(List<PassengerRequest> passengers, List<VehicleRequest> vehicles) {
@@ -171,7 +189,14 @@ public final class BookingController {
     }
 
     public void onExpired(List<String> codes) {
-        if (!busy && pending != null && codes.contains(pending.bookingCode())) {
+        if (codes == null || codes.isEmpty()) {
+            return;
+        }
+        if (busy) {
+            pendingExpiredCodes.addAll(codes);
+            return;
+        }
+        if (pending != null && codes.contains(pending.bookingCode())) {
             pending = null;
             view.showForm("Η δέσμευση έληξε. Δέσμευσε ξανά τις θέσεις.");
         }
@@ -188,7 +213,9 @@ public final class BookingController {
                 pending = null;
                 view.showAlreadyIssued();
             }
-            case PAYMENT_FAILED -> view.showMessage("Η πληρωμή απορρίφθηκε. Μπορείς να δοκιμάσεις ξανά.");
+            case PAYMENT_FAILED -> view.showMessage(failure.getMessage() != null && !failure.getMessage().isBlank()
+                    ? failure.getMessage() + " Μπορείς να δοκιμάσεις ξανά."
+                    : "Η πληρωμή απορρίφθηκε. Μπορείς να δοκιμάσεις ξανά.");
             default -> showFailure(failure);
         }
     }
@@ -234,6 +261,13 @@ public final class BookingController {
                     } else {
                         unexpectedFailure.run();
                     }
+                } catch (RuntimeException unexpected) {
+                    unexpectedFailure.run();
+                }
+                if (!pendingExpiredCodes.isEmpty()) {
+                    var expired = List.copyOf(pendingExpiredCodes);
+                    pendingExpiredCodes.clear();
+                    onExpired(expired);
                 }
                 if (pendingBack != null) {
                     Runnable next = pendingBack;

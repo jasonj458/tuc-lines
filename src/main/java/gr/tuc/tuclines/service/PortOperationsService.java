@@ -4,6 +4,7 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 import gr.tuc.tuclines.interfaces.DAOFactory;
+import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
 import gr.tuc.tuclines.model.booking.TicketStatus;
@@ -48,15 +49,17 @@ public final class PortOperationsService {
                 if (ticket.getStatus() != TicketStatus.ACTIVE || ticket.isCheckedIn()) {
                     throw new IllegalStateException("Το εισιτήριο δεν είναι διαθέσιμο για νέο check-in.");
                 }
+                String doc = document == null ? "" : document.strip();
+                String cleanProof = proof == null ? "" : proof.strip();
                 if (ticket instanceof PassengerTicket passenger
-                        && (!passenger.getIdDocument().equalsIgnoreCase(document)
+                        && (!passenger.getIdDocument().equalsIgnoreCase(doc)
                                 || (passenger.getDiscountDocumentNumber() != null
                                         && !passenger.getDiscountDocumentNumber().isBlank()
-                                        && !passenger.getDiscountDocumentNumber().equalsIgnoreCase(proof)))) {
+                                        && !passenger.getDiscountDocumentNumber().equalsIgnoreCase(cleanProof)))) {
                     throw new IllegalArgumentException("Τα στοιχεία ταυτότητας ή έκπτωσης δεν συμφωνούν.");
                 }
                 if (ticket instanceof VehicleTicket vehicle
-                        && (!vehicle.getLicensePlate().equalsIgnoreCase(document)
+                        && (!vehicle.getLicensePlate().equalsIgnoreCase(doc)
                                 || !vehicle.getDriver().isCheckedIn())) {
                     throw new IllegalArgumentException("Έλεγξε την πινακίδα και το check-in του οδηγού.");
                 }
@@ -75,7 +78,23 @@ public final class PortOperationsService {
                 throw new IllegalStateException("Η ώρα αναχώρησης δεν έχει φτάσει.");
             }
             trip.refreshCheckIn(config);
-            trip.depart();
+            try {
+                trip.depart();
+            } catch (IllegalStateException invalid) {
+                throw new IllegalStateException("Το δρομολόγιο δεν μπορεί να αναχωρήσει στην παρούσα κατάσταση.",
+                        invalid);
+            }
+            daos.getTripDAO().save(tripCode, trip);
+        }
+        for (Booking booking : daos.getBookingDAO().findAll()) {
+            if (booking.getTrip().equals(trip) && booking.getStatus() == BookingStatus.CONFIRMED) {
+                synchronized (booking) {
+                    if (booking.getStatus() == BookingStatus.CONFIRMED) {
+                        booking.boardingListFinalized();
+                        daos.getBookingDAO().save(booking.getBookingCode(), booking);
+                    }
+                }
+            }
         }
     }
 
@@ -84,8 +103,28 @@ public final class PortOperationsService {
         Trip trip = trip(tripCode);
         requirePort(staff, trip.getRoute().getArrivalPort().getPortCode());
         synchronized (trip) {
-            trip.arrive();
+            try {
+                trip.arrive();
+            } catch (IllegalStateException invalid) {
+                throw new IllegalStateException("Το δρομολόγιο δεν μπορεί να ολοκληρωθεί πριν αναχωρήσει.",
+                        invalid);
+            }
+            daos.getTripDAO().save(tripCode, trip);
         }
+        for (Booking booking : daos.getBookingDAO().findAll()) {
+            if (booking.getTrip().equals(trip) && booking.getStatus() == BookingStatus.CONFIRMED) {
+                synchronized (booking) {
+                    if (booking.getStatus() == BookingStatus.CONFIRMED) {
+                        booking.tripCompleted();
+                        daos.getBookingDAO().save(booking.getBookingCode(), booking);
+                    }
+                }
+            }
+        }
+    }
+
+    public String assignedPortCode() {
+        return staff().getPort().getPortCode();
     }
 
     private Trip trip(String code) {

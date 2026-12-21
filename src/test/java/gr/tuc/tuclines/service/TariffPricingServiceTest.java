@@ -213,4 +213,25 @@ class TariffPricingServiceTest {
                 PassengerCategory.INFANT, SeatCategory.DECK, null, null);
         assertEquals(euros("3.50"), quote(newborn).totalAmount());
     }
+
+    @Test
+    void disabledCompanionGetsFiftyPercentWithDocumentAndPromoLookupIsCaseInsensitive() throws BookingException {
+        PassengerRequest companionWithDoc = new PassengerRequest("Συνοδός",
+                ServiceFixtures.DEPARTURE.toLocalDate().minusYears(30),
+                PassengerCategory.DISABLED_COMPANION, SeatCategory.DECK, "DOC-1", null);
+        PassengerRequest companionWithoutDoc = new PassengerRequest("Συνοδός 2",
+                ServiceFixtures.DEPARTURE.toLocalDate().minusYears(30),
+                PassengerCategory.DISABLED_COMPANION, SeatCategory.DECK, null, null);
+
+        assertEquals(euros("20.00"), quote(companionWithDoc).discountTotal());
+        assertEquals(euros("0.00"), quote(companionWithoutDoc).discountTotal());
+
+        var promos = Map.of("DEMO10", new DiscountRule("DEMO10", DiscountType.PROMO_PERCENTAGE,
+                BigDecimal.TEN, null));
+        var pricingWithPromo = new TariffPricingService(ServiceFixtures.daos().getTripDAO(), promos);
+        var q = pricingWithPromo.quote(new PricingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(),
+                List.of(ServiceFixtures.adult("Ενήλικας", SeatCategory.DECK)), List.of(), " demo10 "));
+        assertEquals(euros("4.00"), q.discountTotal());
+    }
 }

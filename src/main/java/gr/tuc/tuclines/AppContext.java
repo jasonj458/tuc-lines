@@ -156,25 +156,70 @@ public final class AppContext {
      * Χωρίς κλειδί η εφαρμογή ανοίγει χωρίς mock server.
      */
     public static AppContext fromEnvironment() {
-        Path storage = storagePath();
-        String key = System.getenv("TUC_MOCK_API_KEY");
-        String url = System.getenv().getOrDefault("TUC_MOCK_URL", "http://147.27.70.44:8000");
-        String weather = System.getenv().getOrDefault("TUC_WEATHER_PROVIDER", "METEOSUB");
+        Map<String, String> env = mergedEnvironment(Path.of(".env"));
+        Path storage = Path.of(envOrDefault(env, "TUC_STORAGE_DIR", "data/runtime"));
+        String key = env.get("TUC_MOCK_API_KEY");
+        String url = envOrDefault(env, "TUC_MOCK_URL", "http://147.27.70.44:8000");
+        String weather = envOrDefault(env, "TUC_WEATHER_PROVIDER", "METEOSUB");
+        WeatherProvider provider;
+        try {
+            provider = WeatherProvider.valueOf(weather.strip().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Μη έγκυρος πάροχος καιρού TUC_WEATHER_PROVIDER: " + weather, invalid);
+        }
         Function<AgencyDAO, MockServices> connect = key == null || key.isBlank() ? null
-                : agencies -> MockServices.connect(url, key, agencies,
-                        WeatherProvider.valueOf(weather.strip().toUpperCase(Locale.ROOT)));
+                : agencies -> MockServices.connect(url, key.strip(), agencies, provider);
         var daos = load(storage, Path.of("data/demo/legacy"));
-        daos.simulationTime().ifPresent(time -> SystemClock.getInstance().setTime(time));
+        if (connect != null) {
+            daos.simulationTime().ifPresent(time -> SystemClock.getInstance().setTime(time));
+        }
         var context = new AppContext(daos, connect);
         if (context.simulation != null) {
             context.simulation.onTimeCheckpoint(daos::saveSimulationTime);
         }
-        context.configureLocalRoles(System.getenv("TUC_ADMIN_PASSWORD"), System.getenv("TUC_PORT_STAFF_PASSWORD"));
+        context.configureLocalRoles(env.get("TUC_ADMIN_PASSWORD"), env.get("TUC_PORT_STAFF_PASSWORD"));
         return context;
     }
 
     static Path storagePath() {
-        return Path.of(System.getenv().getOrDefault("TUC_STORAGE_DIR", "data/runtime"));
+        Map<String, String> env = mergedEnvironment(Path.of(".env"));
+        return Path.of(envOrDefault(env, "TUC_STORAGE_DIR", "data/runtime"));
+    }
+
+    static Map<String, String> mergedEnvironment(Path dotEnv) {
+        var merged = new java.util.LinkedHashMap<String, String>();
+        if (dotEnv != null && java.nio.file.Files.isRegularFile(dotEnv)) {
+            try {
+                for (String rawLine : java.nio.file.Files.readAllLines(dotEnv, java.nio.charset.StandardCharsets.UTF_8)) {
+                    String line = rawLine.strip();
+                    if (line.isEmpty() || line.startsWith("#")) {
+                        continue;
+                    }
+                    int eq = line.indexOf('=');
+                    if (eq <= 0) {
+                        continue;
+                    }
+                    String name = line.substring(0, eq).strip();
+                    String value = line.substring(eq + 1).strip();
+                    if ((value.startsWith("\"") && value.endsWith("\""))
+                            || (value.startsWith("'") && value.endsWith("'"))) {
+                        if (value.length() >= 2) {
+                            value = value.substring(1, value.length() - 1);
+                        }
+                    }
+                    merged.put(name, value);
+                }
+            } catch (java.io.IOException ignored) {
+                // Αν το .env δεν διαβάζεται, συνεχίζουμε με τις μεταβλητές συστήματος.
+            }
+        }
+        merged.putAll(System.getenv());
+        return merged;
+    }
+
+    private static String envOrDefault(Map<String, String> env, String key, String fallback) {
+        String value = env.get(key);
+        return value == null || value.isBlank() ? fallback : value.strip();
     }
 
     private void configureLocalRoles(String adminPassword, String staffPassword) {
@@ -182,9 +227,18 @@ public final class AppContext {
         if (adminPassword != null && !adminPassword.isBlank() && users.findById("admin").isEmpty()) {
             users.save("admin", new Admin("admin", adminPassword, "ADM-01"));
         }
-        if (staffPassword != null && !staffPassword.isBlank() && users.findById("port-staff").isEmpty()) {
-            daos.getPortDAO().findAll().stream().findFirst().ifPresent(port ->
-                    users.save("port-staff", new PortStaff("port-staff", staffPassword, "PS-01", port)));
+        if (staffPassword != null && !staffPassword.isBlank()) {
+            var ports = daos.getPortDAO().findAll();
+            if (users.findById("port-staff").isEmpty()) {
+                ports.stream().findFirst().ifPresent(port ->
+                        users.save("port-staff", new PortStaff("port-staff", staffPassword, "PS-01", port)));
+            }
+            for (var port : ports) {
+                String username = "port-staff-" + port.getPortCode().toLowerCase(Locale.ROOT);
+                if (users.findById(username).isEmpty()) {
+                    users.save(username, new PortStaff(username, staffPassword, "PS-" + port.getPortCode(), port));
+                }
+            }
         }
     }
 

@@ -142,9 +142,11 @@ public final class MainWindow extends JFrame {
     }
 
     public void openRestoredBooking(Runnable open) {
-        shell.leaveCurrentNonBookingScreen();
-        shell.setActiveScreen(BOOKING);
-        open.run();
+        shell.navigateTo(() -> {
+            shell.leaveCurrentNonBookingScreen();
+            shell.setActiveScreen(BOOKING);
+            open.run();
+        });
     }
 
     public void showAuth() {
@@ -468,10 +470,11 @@ public final class MainWindow extends JFrame {
                         "Προβολή όλων των ειδοποιήσεων για τα δρομολόγια και τις κρατήσεις σας.",
                         notificationsButton));
             } else if (currentSession.role() == Role.PORT_STAFF) {
-                homeCards.setLayout(new GridLayout(1, portOperationsAction == null ? 2 : 3, 20, 20));
+                homeCards.setLayout(new GridLayout(0, 2, 20, 20));
                 homeCards.add(infoCard(
                         "Προσωπικό Λιμένα",
-                        "Επιβεβαίωση check-in και παρακολούθηση επιβίβασης λιμένα (" + currentSession.username() + ")."));
+                        "Επιβεβαίωση check-in και παρακολούθηση επιβίβασης λιμένα ("
+                                + escapeHtml(currentSession.username()) + ")."));
                 homeCards.add(actionCard(
                         "Δρομολόγια & Διαθεσιμότητα",
                         "Αναζήτηση δρομολογίων και έλεγχος διαθεσιμότητας θέσεων/οχημάτων.",
@@ -487,7 +490,8 @@ public final class MainWindow extends JFrame {
                 homeCards.setLayout(new GridLayout(0, 2, 20, 20));
                 homeCards.add(infoCard(
                         "Διαχειριστής Συστήματος",
-                        "Διαχείριση δικτύου δρομολογίων, πρακτορείων και ρυθμίσεων (" + currentSession.username() + ")."));
+                        "Διαχείριση δικτύου δρομολογίων, πρακτορείων και ρυθμίσεων ("
+                                + escapeHtml(currentSession.username()) + ")."));
                 homeCards.add(actionCard(
                         "Δρομολόγια & Διαθεσιμότητα",
                         "Προβολή δρομολογίων, διαθεσιμότητας και καταστάσεων απόπλου.",
@@ -719,6 +723,17 @@ public final class MainWindow extends JFrame {
             UiTheme.setNavButtonActive(navNotifications, NOTIFICATIONS.equals(activeScreen));
             UiTheme.setNavButtonActive(navAuth, AUTH.equals(activeScreen));
             UiTheme.setNavButtonActive(navLogout, false);
+        }
+
+        private static String escapeHtml(String text) {
+            if (text == null) {
+                return "";
+            }
+            return text.replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                    .replace("\"", "&quot;")
+                    .replace("'", "&#39;");
         }
     }
 }

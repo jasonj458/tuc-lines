@@ -23,10 +23,12 @@ public final class SimulationPanel extends JPanel {
     private final JTextField to;
     private final JButton start = UiTheme.primaryButton("Έναρξη");
     private final JButton stop = UiTheme.secondaryButton("Παύση μετά το βήμα");
+    private final JButton reset = UiTheme.secondaryButton("Επαναφορά");
     private final JTextArea events = new JTextArea(15, 58);
 
     public SimulationPanel(LocalDate first, LocalDate last) {
         super(new BorderLayout(8, 8));
+        setName("simulationPanel");
         setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
         from = new JTextField(first + "T00:00");
         to = new JTextField(last + "T23:00");
@@ -35,13 +37,12 @@ public final class SimulationPanel extends JPanel {
         to.setName("simulationTo");
         start.setName("simulationStart");
         stop.setName("simulationStop");
+        reset.setName("simulationReset");
         events.setName("simulationEvents");
         events.setEditable(false);
-        scenarios.setRenderer((list, value, index, selected, focused) -> {
-            var renderer = new javax.swing.DefaultListCellRenderer();
-            return renderer.getListCellRendererComponent(list,
-                    value == null ? "" : value.id() + "  " + value.description(), index, selected, focused);
-        });
+        var cellRenderer = new javax.swing.DefaultListCellRenderer();
+        scenarios.setRenderer((list, value, index, selected, focused) -> cellRenderer.getListCellRendererComponent(
+                list, value == null ? "" : value.id() + "  " + value.description(), index, selected, focused));
         var fields = new JPanel(new GridLayout(0, 2, 8, 6));
         fields.add(UiTheme.hintLabel("Σενάριο"));
         fields.add(scenarios);
@@ -49,9 +50,14 @@ public final class SimulationPanel extends JPanel {
         fields.add(from);
         fields.add(UiTheme.hintLabel("Λήξη (ΕΕΕΕ-ΜΜ-ΗΗTΩΩ:00)"));
         fields.add(to);
-        fields.add(start);
-        fields.add(stop);
-        add(fields, BorderLayout.NORTH);
+        var controls = new JPanel();
+        controls.add(start);
+        controls.add(stop);
+        controls.add(reset);
+        var north = new JPanel(new BorderLayout(0, 8));
+        north.add(fields, BorderLayout.CENTER);
+        north.add(controls, BorderLayout.SOUTH);
+        add(north, BorderLayout.NORTH);
         add(new JScrollPane(events), BorderLayout.CENTER);
         setRunning(false);
     }
@@ -65,6 +71,14 @@ public final class SimulationPanel extends JPanel {
         stop.addActionListener(event -> action.run());
     }
 
+    public void onReset(Runnable action) {
+        reset.addActionListener(event -> action.run());
+    }
+
+    public void setFrom(String value) {
+        from.setText(value);
+    }
+
     public void showScenarios(List<ScenarioInfo> entries) {
         scenarios.removeAllItems();
         entries.forEach(scenarios::addItem);
@@ -74,6 +88,7 @@ public final class SimulationPanel extends JPanel {
     public void setRunning(boolean running) {
         start.setEnabled(!running && scenarios.getItemCount() > 0);
         stop.setEnabled(running);
+        reset.setEnabled(!running);
         scenarios.setEnabled(!running);
         from.setEnabled(!running);
         to.setEnabled(!running);

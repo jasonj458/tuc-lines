@@ -30,6 +30,7 @@ public final class MyBookingsController {
 
     private SwingWorker<?, ?> activeWorker;
     private boolean mutating;
+    private boolean closed;
     private Runnable pendingLeave;
     private String selectedBookingCode;
     private String selectedTicketNumber;
@@ -45,12 +46,22 @@ public final class MyBookingsController {
     }
 
     public void open() {
+        closed = false;
         refresh();
     }
 
     public void refreshAfterExpiry() {
-        if (view.isShowing() && selectedBookingCode == null) {
+        refreshAfterExpiry(List.of());
+    }
+
+    public void refreshAfterExpiry(List<String> expiredCodes) {
+        if (!view.isShowing()) {
+            return;
+        }
+        if (selectedBookingCode == null) {
             refresh();
+        } else if (expiredCodes != null && expiredCodes.contains(selectedBookingCode)) {
+            openBooking(selectedBookingCode);
         }
     }
 
@@ -86,6 +97,7 @@ public final class MyBookingsController {
     }
 
     public void close() {
+        closed = true;
         pendingLeave = null;
         SwingWorker<?, ?> current = activeWorker;
         if (current != null && !mutating) {
@@ -185,7 +197,7 @@ public final class MyBookingsController {
     }
 
     public void confirmCancellation(boolean cancelAll, List<String> selectedTicketNumbers) {
-        if (selectedBookingCode == null) {
+        if (activeWorker != null || selectedBookingCode == null) {
             return;
         }
         if (!cancelAll && (selectedTicketNumbers == null || selectedTicketNumbers.isEmpty())) {
@@ -298,7 +310,12 @@ public final class MyBookingsController {
                 }
                 activeWorker = null;
                 mutating = false;
-                if (isCancelled()) {
+                if (isCancelled() || closed) {
+                    if (pendingLeave != null) {
+                        Runnable next = pendingLeave;
+                        pendingLeave = null;
+                        next.run();
+                    }
                     return;
                 }
                 try {

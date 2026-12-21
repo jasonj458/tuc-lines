@@ -42,6 +42,10 @@ class HnmsWeatherAdapterTest {
         var failure = assertThrows(IntegrationException.class,
                 () -> adapter("<error/>").fetchBulletins(FROM, TO));
         assertTrue(failure.isTransient());
+        assertThrows(IntegrationException.class,
+                () -> adapter("<!DOCTYPE deltia SYSTEM \"file:///etc/passwd\"><deltia/>").fetchBulletins(FROM, TO));
+        assertThrows(IntegrationException.class,
+                () -> adapter("<deltia>corrupted</deltia>").fetchBulletins(FROM, TO));
     }
 
     private static HnmsWeatherAdapter adapter(String response) {

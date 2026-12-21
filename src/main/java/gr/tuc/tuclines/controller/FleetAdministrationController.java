@@ -10,7 +10,8 @@ import gr.tuc.tuclines.view.FleetAdministrationPanel;
 public final class FleetAdministrationController {
     private final FleetAdministrationPanel view;
     private final FleetAdministrationService service;
-    private boolean running;
+    private SwingWorker<Overview, Void> activeWorker;
+    private long revision;
 
     public FleetAdministrationController(FleetAdministrationPanel view, FleetAdministrationService service) {
         this.view = view;
@@ -38,13 +39,20 @@ public final class FleetAdministrationController {
         run(() -> { }, " ");
     }
 
+    public void close() {
+        revision++;
+        activeWorker = null;
+        view.setBusy(false);
+        view.showStatus(" ");
+    }
+
     private void run(Change change, String success) {
-        if (running) {
+        if (activeWorker != null) {
             return;
         }
-        running = true;
+        long requestRevision = revision;
         view.setBusy(true);
-        new SwingWorker<Overview, Void>() {
+        SwingWorker<Overview, Void> worker = new SwingWorker<>() {
             @Override
             protected Overview doInBackground() throws BookingException {
                 change.run();
@@ -53,18 +61,26 @@ public final class FleetAdministrationController {
 
             @Override
             protected void done() {
-                running = false;
+                if (revision != requestRevision || activeWorker != this) {
+                    return;
+                }
+                activeWorker = null;
                 view.setBusy(false);
                 try {
                     view.showOverview(get());
                     view.showStatus(success);
                 } catch (ExecutionException failed) {
-                    view.showStatus(failed.getCause().getMessage());
+                    Throwable cause = failed.getCause();
+                    String msg = cause == null || cause.getMessage() == null || cause.getMessage().isBlank()
+                            ? "Η ενέργεια απέτυχε." : cause.getMessage();
+                    view.showStatus(msg);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }
             }
-        }.execute();
+        };
+        activeWorker = worker;
+        worker.execute();
     }
 
     @FunctionalInterface

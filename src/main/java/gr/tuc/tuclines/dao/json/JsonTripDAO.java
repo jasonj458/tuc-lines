@@ -17,10 +17,14 @@ import gr.tuc.tuclines.model.network.TripStatus;
 final class JsonTripDAO implements TripDAO {
     private final JsonSnapshots<Snapshot> file;
     private final InMemoryTripDAO runtime = new InMemoryTripDAO();
+    private final RouteDAO routes;
+    private final ShipDAO ships;
     private final gr.tuc.tuclines.interfaces.TripStatusListener persist = (trip, previous, current) ->
             save(trip.getTripCode(), trip);
 
     JsonTripDAO(Path path, RouteDAO routes, ShipDAO ships) {
+        this.routes = routes;
+        this.ships = ships;
         file = new JsonSnapshots<>(path, Snapshot.class, Snapshot::code);
         for (Snapshot entry : file.findAll()) {
             var route = routes.findById(entry.route()).orElseThrow();
@@ -54,14 +58,24 @@ final class JsonTripDAO implements TripDAO {
 
     @Override
     public synchronized void save(String code, Trip trip) {
+        var storedRoute = routes.findById(trip.getRoute().getRouteCode())
+                .orElseThrow(() -> new IllegalStateException("Άγνωστη γραμμή " + trip.getRoute().getRouteCode()));
+        if (storedRoute != trip.getRoute()) {
+            throw new IllegalStateException("Η γραμμή του δρομολογίου δεν αντιστοιχεί στο RouteDAO.");
+        }
+        var storedShip = ships.findById(trip.getShip().getShipId())
+                .orElseThrow(() -> new IllegalStateException("Άγνωστο πλοίο " + trip.getShip().getShipId()));
+        if (storedShip != trip.getShip()) {
+            throw new IllegalStateException("Το πλοίο του δρομολογίου δεν αντιστοιχεί στο ShipDAO.");
+        }
         boolean first = runtime.findById(code).isEmpty();
         if (!first && runtime.findById(code).orElseThrow() != trip) {
             runtime.save(code, trip);             // ο ίδιος έλεγχος μοναδικότητας και αποσύνδεση του αντιγράφου
         }
+        runtime.save(code, trip);
         file.save(code, new Snapshot(trip.getTripCode(), trip.getRoute().getRouteCode(), trip.getShip().getShipId(),
                 trip.getOriginalDepartureDateTime(), trip.getDepartureDateTime(), trip.getArrivalDateTime(),
                 trip.getActualDepartureTime(), trip.getActualArrivalTime(), trip.getCancellationReason(), trip.getStatus()));
-        runtime.save(code, trip);
         if (first) {
             trip.attach(persist);
         }

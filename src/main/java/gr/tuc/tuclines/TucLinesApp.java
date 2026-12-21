@@ -64,17 +64,17 @@ public final class TucLinesApp {
             var portCodes = ports.stream().collect(Collectors.toMap(
                     TucLinesApp::portLabel, Port::getPortCode,
                     (first, second) -> first, java.util.LinkedHashMap::new));
-            var routeCodes = sailings.stream().collect(Collectors.toMap(Trip::getTripCode,
-                    trip -> trip.getRoute().getRouteCode()));
-            var tripsByCode = sailings.stream().collect(Collectors.toMap(Trip::getTripCode, Function.identity()));
             var tripEvents = new TripStatusEvents();
             sailings.forEach(trip -> trip.attach(tripEvents::notifyTripStatusChanged));
             SwingUtilities.invokeLater(() -> open(context, List.copyOf(portCodes.keySet()),
-                    openingDate, dates, portCodes::get, routeCodes::get, tripsByCode::get, tripEvents));
+                    openingDate, dates, portCodes::get, tripEvents));
         } catch (IOException | RuntimeException failure) {
-            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(null,
-                    "Η εφαρμογή δεν μπόρεσε να φορτώσει τα δεδομένα.\n" + failure.getMessage(),
-                    "TUC Lines", JOptionPane.ERROR_MESSAGE));
+            SwingUtilities.invokeLater(() -> {
+                UiTheme.installLookAndFeel();
+                JOptionPane.showMessageDialog(null,
+                        "Η εφαρμογή δεν μπόρεσε να φορτώσει τα δεδομένα.\n" + failure.getMessage(),
+                        "TUC Lines", JOptionPane.ERROR_MESSAGE);
+            });
         }
     }
 
@@ -102,8 +102,7 @@ public final class TucLinesApp {
     }
 
     private static void open(AppContext context, List<String> ports, LocalDate openingDate,
-            Set<LocalDate> dates, Function<String, String> portCode,
-            Function<String, String> routeCode, Function<String, Trip> tripByCode, TripStatusEvents tripEvents) {
+            Set<LocalDate> dates, Function<String, String> portCode, TripStatusEvents tripEvents) {
         UiTheme.installLookAndFeel();
 
         var searchPanel = new TripSearchPanel(ports, openingDate, dates);
@@ -113,8 +112,11 @@ public final class TucLinesApp {
         searchPanel.onSearch(search::search);
 
         var bookingPanel = new BookingPanel();
+        Function<String, String> liveRouteCode = tripCode -> context.daos.getTripDAO().findById(tripCode)
+                .map(trip -> trip.getRoute().getRouteCode())
+                .orElseThrow(() -> new IllegalArgumentException("Άγνωστο δρομολόγιο " + tripCode));
         var booking = BookingController.withCustomerSupplier(bookingPanel, context.bookings,
-                (code, hold) -> context.bookings.abandonPendingBooking(code), routeCode, context::getCurrentUser);
+                (code, hold) -> context.bookings.abandonPendingBooking(code), liveRouteCode, context::getCurrentUser);
         bookingPanel.onReserve((people, vehicles) -> booking.reserve(people, vehicles, bookingPanel.promoCode()));
         bookingPanel.onPay(booking::confirm);
 
@@ -173,9 +175,16 @@ public final class TucLinesApp {
         holder[0] = window;
         window.setSession(null);
         myBookingsPanel.onResumeBooking(code -> window.openRestoredBooking(() -> booking.resume(code, tripCode -> {
-            Trip restored = tripByCode.apply(tripCode);
-            return new TripSearchPanel.Selection(tripCode, portLabel(restored.getRoute().getDeparturePort()),
-                    portLabel(restored.getRoute().getArrivalPort()), restored.getDepartureDateTime().toLocalDate());
+            Trip restored = context.daos.getTripDAO().findById(tripCode)
+                    .orElseThrow(() -> new IllegalStateException("Άγνωστο δρομολόγιο " + tripCode));
+            synchronized (restored) {
+                return new TripSearchPanel.Selection(tripCode, portLabel(restored.getRoute().getDeparturePort()),
+                        portLabel(restored.getRoute().getArrivalPort()),
+                        restored.getDepartureDateTime().toLocalDate());
+            }
+        }, error -> {
+            window.showMyBookings();
+            myBookingsPanel.showError(error);
         })));
 
         bookingPanel.onBack(() -> booking.back(selection -> {
@@ -184,6 +193,7 @@ public final class TucLinesApp {
                 return;
             }
             window.showSearch();
+            searchPanel.setCriteria(selection.origin(), selection.destination(), selection.departureDate());
             search.search(selection.origin(), selection.destination(), selection.departureDate());
         }));
         bookingPanel.onOpenMyBookings(window::showMyBookings);
@@ -193,6 +203,12 @@ public final class TucLinesApp {
         window.onLeaveProfile(profile::requestLeave);
         window.onLeaveAuth(auth::requestLeave);
         closeRoleWindows[0] = wireRoleWindows(context, window, currentRole);
+        window.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent event) {
+                closeRoleWindows[0].run();
+            }
+        });
         scheduleExpiry(context, window, booking, myBookings);
         window.setVisible(true);
     }
@@ -204,8 +220,15 @@ public final class TucLinesApp {
     private static Runnable wireRoleWindows(AppContext context, MainWindow window, Role[] role) {
         var fleetPanel = new FleetAdministrationPanel();
         var fleetController = new FleetAdministrationController(fleetPanel,
-                new FleetAdministrationService(context.daos, context.inventory, context::getCurrentUser));
+                new FleetAdministrationService(context.daos, context.inventory, context::getCurrentUser,
+                        AppContext.CONFIG));
         var fleetDialog = roleDialog(window, "Στόλος και τιμοκατάλογοι", fleetPanel);
+        fleetDialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+                fleetController.close();
+            }
+        });
         window.onOpenFleet(() -> {
             if (role[0] == Role.ADMIN) {
                 fleetController.open();
@@ -216,8 +239,15 @@ public final class TucLinesApp {
         var portController = new PortOperationsController(portPanel,
                 new PortOperationsService(context.daos, context::getCurrentUser, AppContext.CONFIG));
         var portDialog = roleDialog(window, "Λειτουργίες λιμένα", portPanel);
+        portDialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+                portController.close();
+            }
+        });
         window.onOpenPortOperations(() -> {
             if (role[0] == Role.PORT_STAFF) {
+                portController.open();
                 portDialog.setVisible(true);
             }
         });
@@ -227,16 +257,26 @@ public final class TucLinesApp {
             var controller = new SimulationController(panel, context.simulation, AppContext.DEMO_FROM,
                     AppContext.DEMO_TO, () -> role[0] == Role.ADMIN);
             var dialog = roleDialog(window, "Ωριαία προσομοίωση", panel);
+            dialog.addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowClosing(WindowEvent event) {
+                    controller.close();
+                }
+            });
             window.onOpenSimulation(() -> {
                 if (role[0] == Role.ADMIN) {
                     controller.open();
                     dialog.setVisible(true);
                 }
             });
-            closeSimulation = () -> dialog.setVisible(false);
+            closeSimulation = () -> {
+                controller.close();
+                dialog.setVisible(false);
+            };
         }
         Runnable hideSimulation = closeSimulation;
         return () -> {
+            fleetController.close();
             fleetDialog.setVisible(false);
             portController.close();
             portDialog.setVisible(false);
@@ -266,11 +306,11 @@ public final class TucLinesApp {
                     SwingUtilities.invokeLater(() -> {
                         if (window.isDisplayable()) {
                             booking.onExpired(expired);
-                            myBookings.refreshAfterExpiry();
+                            myBookings.refreshAfterExpiry(expired);
                         }
                     });
                 }
-            } catch (BookingException failure) {
+            } catch (BookingException | RuntimeException failure) {
                 System.getLogger(TucLinesApp.class.getName()).log(System.Logger.Level.WARNING,
                         "Αποτυχία λήξης κράτησης", failure);
             }

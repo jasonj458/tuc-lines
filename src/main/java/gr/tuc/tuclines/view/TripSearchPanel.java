@@ -51,6 +51,8 @@ public final class TripSearchPanel extends JPanel {
     private final JTable table = new JTable(results);
     private List<Availability> displayedTrips = List.of();
     private LocalDate displayedDate;
+    private String displayedOrigin;
+    private String displayedDestination;
 
     public TripSearchPanel(List<String> ports, LocalDate initialDate) {
         this(ports, initialDate, Set.of());
@@ -192,13 +194,33 @@ public final class TripSearchPanel extends JPanel {
         departureDate.addActionListener(event -> search.doClick(0));
     }
 
+    public void setCriteria(String originLabel, String destinationLabel, LocalDate date) {
+        if (originLabel != null) {
+            origin.setSelectedItem(originLabel);
+            displayedOrigin = originLabel;
+        }
+        if (destinationLabel != null) {
+            destination.setSelectedItem(destinationLabel);
+            displayedDestination = destinationLabel;
+        }
+        if (date != null) {
+            departureDate.setDate(date);
+            displayedDate = date;
+        }
+    }
+
+    public void updateAvailableDates(Set<LocalDate> dates) {
+        departureDate.setHighlightedDates(dates);
+    }
+
     public void onBooking(Consumer<Selection> action) {
         book.addActionListener(event -> {
             int row = table.getSelectedRow();
             if (row >= 0) {
                 Availability trip = displayedTrips.get(table.convertRowIndexToModel(row));
-                action.accept(new Selection(trip.tripCode(), (String) origin.getSelectedItem(),
-                        (String) destination.getSelectedItem(), displayedDate));
+                String from = displayedOrigin != null ? displayedOrigin : (String) origin.getSelectedItem();
+                String to = displayedDestination != null ? displayedDestination : (String) destination.getSelectedItem();
+                action.accept(new Selection(trip.tripCode(), from, to, displayedDate));
             }
         });
     }
@@ -217,6 +239,8 @@ public final class TripSearchPanel extends JPanel {
     }
 
     public void showLoading() {
+        displayedOrigin = (String) origin.getSelectedItem();
+        displayedDestination = (String) destination.getSelectedItem();
         clearSearch();
         status.setText("Αναζήτηση σε εξέλιξη…");
         setSearching(true);

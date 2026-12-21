@@ -832,4 +832,25 @@ class BookingLifecycleServiceTest {
         assertEquals(BookingStatus.EXPIRED, stored(pending.bookingCode()).getStatus());
         assertEquals(3, freeDeck());
     }
+
+    @Test
+    void droppingBelowTenPreservesLockedTicketPricesAcrossAdminTariffChanges() throws BookingException {
+        var ship = daos.getTripDAO().findById("T1").orElseThrow().getShip();
+        ship.getSeatCapacities().stream().filter(capacity -> capacity.getSeatCategory() == SeatCategory.DECK)
+                .findFirst().orElseThrow().setTotalSeats(12);
+        var group = Collections.nCopies(10, deck("Επιβάτης")).toArray(PassengerRequest[]::new);
+        PendingBooking pending = book(group);
+        service.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+
+        Booking booking = stored(pending.bookingCode());
+        var route = booking.getTrip().getRoute();
+        route.putRouteTariff(new gr.tuc.tuclines.model.network.RouteTariff(
+                gr.tuc.tuclines.model.network.TariffCategoryType.SEAT, "DECK",
+                gr.tuc.tuclines.model.network.Season.HIGH, euros("60.00"), null));
+
+        List<String> cancelled = List.of(booking.getTickets().get(0).getTicketNumber());
+        // Το κλειδωμένο ναύλο παραμένει 40,00 € (χωρίς αναδρομική αύξηση στα 60,00 €).
+        assertEquals(euros("54.00"), service.cancellationCharge(pending.bookingCode(), cancelled));
+    }
 }

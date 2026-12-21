@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -37,14 +38,20 @@ public final class MockPaymentGateway implements PaymentService {
 
     private final MockServerClient client;
     private final Supplier<LocalDateTime> clock;
+    private final Sleeper sleeper;
     private final int demoCardExpiryYear = LocalDate.now().getYear() + 2;
     private final Map<String, Ledger> ledgers = new ConcurrentHashMap<>();
     private final Map<UUID, ChargeAttempt> charges = new ConcurrentHashMap<>();
     private final Map<UUID, RefundAttempt> refunds = new ConcurrentHashMap<>();
 
     public MockPaymentGateway(MockServerClient client, Supplier<LocalDateTime> clock) {
-        this.client = client;
-        this.clock = clock;
+        this(client, clock, Thread::sleep);
+    }
+
+    MockPaymentGateway(MockServerClient client, Supplier<LocalDateTime> clock, Sleeper sleeper) {
+        this.client = Objects.requireNonNull(client, "client");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
     }
 
     @Override
@@ -82,8 +89,13 @@ public final class MockPaymentGateway implements PaymentService {
 
     @Override
     public PaymentReceipt charge(PaymentRequest request, UUID id) throws BookingException {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(id, "id");
+        if (refunds.containsKey(id)) {
+            throw unresolved();
+        }
         var attempt = charges.computeIfAbsent(id, ignored -> new ChargeAttempt(request));
-        if (!attempt.request.equals(request)) {
+        if (!samePaymentRequest(attempt.request, request)) {
             throw unresolved();
         }
         var ledger = ledgers.computeIfAbsent(request.bookingCode(), ignored -> new Ledger());
@@ -98,16 +110,27 @@ public final class MockPaymentGateway implements PaymentService {
                 ledger.charges.add(new Balance(result.id(), request.method(), request.amount()));
             }
             // Ο πάροχος χρησιμοποιεί πραγματικό χρόνο. Η επιβεβαίωση ανήκει στο κοινό ρολόι της εφαρμογής.
-            attempt.receipt = new PaymentReceipt(result.id(), request.bookingCode(), request.amount(), request.method(),
+            var receipt = new PaymentReceipt(result.id(), request.bookingCode(), request.amount(), request.method(),
                     result.status(), clock.get());
-            return attempt.receipt;
+            if (result.status() == TransactionStatus.SUCCEEDED || result.status() == TransactionStatus.FAILED) {
+                attempt.receipt = receipt;
+            }
+            if (result.status() == TransactionStatus.FAILED && result.failureMessage() != null) {
+                throw failed(result.failureMessage());
+            }
+            return receipt;
         }
     }
 
     @Override
     public RefundReceipt refund(RefundRequest request, UUID id) throws BookingException {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(id, "id");
+        if (charges.containsKey(id)) {
+            throw unresolved();
+        }
         var attempt = refunds.computeIfAbsent(id, ignored -> new RefundAttempt(request));
-        if (!attempt.request.equals(request)) {
+        if (!sameRefundRequest(attempt.request, request)) {
             throw unresolved();
         }
         var ledger = ledgers.get(request.bookingCode());
@@ -129,13 +152,13 @@ public final class MockPaymentGateway implements PaymentService {
                 String reference = id + "-" + i;
                 try {
                     if (part.balance().method == PaymentMethodType.CARD) {
-                        refundCard(part, reference);
+                        refundCard(part, reference, request.reason());
                     } else {
-                        refundIris(part, reference);
+                        refundIris(part, reference, request.reason());
                     }
                 } catch (BookingException failure) {
                     if (attempt.completed > 0) {
-                        throw unresolved();
+                        throw unresolved(failure);
                     }
                     throw failure;
                 }
@@ -150,32 +173,71 @@ public final class MockPaymentGateway implements PaymentService {
 
     @Override
     public boolean hasNoPaymentEffect(UUID id) throws BookingException {
+        Objects.requireNonNull(id, "id");
+        String reference = id.toString();
         ChargeAttempt attempt = charges.get(id);
         if (attempt == null) {
-            return false;
+            return hasNoPelagosChargeEffect(reference, null) || hasNoErmisChargeEffect(reference, null);
         }
-        synchronized (ledgers.get(attempt.request.bookingCode())) {
+        var ledger = ledgers.computeIfAbsent(attempt.request.bookingCode(), ignored -> new Ledger());
+        synchronized (ledger) {
             if (attempt.receipt != null && attempt.receipt.status() == TransactionStatus.FAILED) {
                 return true;
             }
-            String reference = id.toString();
             PaymentRequest request = attempt.request;
             if (request.method() == PaymentMethodType.IRIS) {
-                return invoke(() -> parseIris(client.ermisFindPayment(reference), reference, request.amount()))
-                        .status() == TransactionStatus.FAILED;
+                return hasNoErmisChargeEffect(reference, request.amount());
             }
-            return invoke(() -> {
-                Object response = SimpleJson.parse(client.pelagosFindCharges(reference));
-                Object items = response instanceof Map<?, ?> page ? page.get("data") : response;
-                if (!(items instanceof List<?> list) || list.size() != 1
-                        || !(list.get(0) instanceof Map<?, ?> charge)) {
+            return hasNoPelagosChargeEffect(reference, request.amount());
+        }
+    }
+
+    private boolean hasNoPelagosChargeEffect(String reference, BigDecimal expectedAmount) throws BookingException {
+        return invoke(() -> {
+            Object response = SimpleJson.parse(client.pelagosFindCharges(reference));
+            Object items = response instanceof Map<?, ?> page ? page.get("data") : response;
+            if (!(items instanceof List<?> list) || list.size() != 1
+                    || !(list.get(0) instanceof Map<?, ?> charge)) {
+                return false;
+            }
+            BigDecimal amount = expectedAmount != null ? expectedAmount : cents(charge.get("amount"));
+            GatewayCharge result = parseCard(charge, reference, amount);
+            return result.status() == TransactionStatus.FAILED
+                    || (charge.get("amount_refunded") != null
+                            && amount.compareTo(cents(charge.get("amount_refunded"))) == 0);
+        });
+    }
+
+    private boolean hasNoErmisChargeEffect(String reference, BigDecimal expectedAmount) throws BookingException {
+        return invoke(() -> {
+            String xml = client.ermisFindPayment(reference);
+            Element root = MockXml.parse(xml);
+            requireEqual("apantisi", root.getTagName());
+            var resultNode = root.getElementsByTagName("apotelesma").item(0);
+            if (resultNode != null && "SFALMA".equals(resultNode.getTextContent().strip())
+                    && root.getElementsByTagName("sfalma").item(0) instanceof Element error) {
+                if ("E05".equals(error.getAttribute("kodikos"))) {
                     return false;
                 }
-                GatewayCharge result = parseCard(charge, reference, request.amount());
-                return result.status() == TransactionStatus.FAILED
-                        || request.amount().compareTo(cents(charge.get("amount_refunded"))) == 0;
-            });
-        }
+            }
+            Element transaction = ermisElement(xml, "synallagi");
+            requireEqual(reference, transaction.getAttribute("monadikos_kodikos"));
+            requireEqual("IRIS", transaction.getAttribute("methodos"));
+            requireEqual("EUR", transaction.getAttribute("nomisma"));
+            BigDecimal poso = decimal(transaction.getAttribute("poso"));
+            if (expectedAmount != null) {
+                requireAmount(expectedAmount, poso);
+            }
+            String status = transaction.getAttribute("katastasi");
+            if ("APORRIFTHIKE".equals(status) || "ELIXE".equals(status)) {
+                return true;
+            }
+            if ("EPISTRAFIKE".equals(status)) {
+                String refunded = transaction.getAttribute("epistrafike");
+                return !refunded.isBlank() && poso.compareTo(decimal(refunded)) == 0;
+            }
+            return false;
+        });
     }
 
     private GatewayCharge chargeCard(PaymentRequest request, String reference) throws BookingException {
@@ -203,10 +265,10 @@ public final class MockPaymentGateway implements PaymentService {
         GatewayCharge result = invoke(() -> parseIris(client.ermisCreatePayment(payload), reference, request.amount()));
         for (int poll = 0; poll < 6 && result.status() == TransactionStatus.PENDING; poll++) {
             try {
-                Thread.sleep(500);
+                sleeper.sleep(500);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
-                throw unresolved();
+                throw unresolved(interrupted);
             }
             String transaction = result.id();
             result = invoke(() -> parseIris(client.ermisGetPayment(transaction), reference, request.amount()));
@@ -218,10 +280,13 @@ public final class MockPaymentGateway implements PaymentService {
         return result;
     }
 
-    private void refundCard(RefundPart part, String reference) throws BookingException {
+    private void refundCard(RefundPart part, String reference, String reason) throws BookingException {
         var body = new JsonObject();
         body.addProperty("charge", part.balance().id);
         body.addProperty("amount", part.amount().movePointRight(2).longValueExact());
+        if (reason != null && !reason.isBlank()) {
+            body.addProperty("reason", reason.strip());
+        }
         String payload = body.toString();
         invoke(() -> {
             var result = SimpleJson.parseObject(client.pelagosCreateRefund(payload, reference));
@@ -233,10 +298,12 @@ public final class MockPaymentGateway implements PaymentService {
         });
     }
 
-    private void refundIris(RefundPart part, String reference) throws BookingException {
+    private void refundIris(RefundPart part, String reference, String reason) throws BookingException {
+        String reasonTag = reason == null || reason.isBlank()
+                ? "" : "<aitiologia>" + MockXml.escape(reason.strip()) + "</aitiologia>";
         String payload = """
-                <epistrofi><monadikos_kodikos>%s</monadikos_kodikos><poso>%s</poso></epistrofi>
-                """.formatted(reference, xmlAmount(part.amount()));
+                <epistrofi><monadikos_kodikos>%s</monadikos_kodikos><poso>%s</poso>%s</epistrofi>
+                """.formatted(reference, xmlAmount(part.amount()), reasonTag);
         invoke(() -> {
             Element result = ermisElement(client.ermisRefund(part.balance().id, payload), "epistrofi");
             requireEqual(reference, result.getAttribute("monadikos_kodikos"));
@@ -252,12 +319,13 @@ public final class MockPaymentGateway implements PaymentService {
         requireEqual("eur", reply.get("currency"));
         requireAmount(amount, cents(reply.get("amount")));
         String status = String.valueOf(reply.get("status"));
-        return new GatewayCharge(requiredId(reply.get("id")), switch (status) {
+        TransactionStatus mapped = switch (status) {
             case "succeeded" -> TransactionStatus.SUCCEEDED;
             case "failed" -> TransactionStatus.FAILED;
             case "pending" -> TransactionStatus.PENDING;
             default -> throw unresolved();
-        });
+        };
+        return new GatewayCharge(requiredId(reply.get("id")), mapped, null);
     }
 
     private static GatewayCharge parseIris(String xml, String reference, BigDecimal amount)
@@ -267,12 +335,28 @@ public final class MockPaymentGateway implements PaymentService {
         requireEqual("IRIS", transaction.getAttribute("methodos"));
         requireEqual("EUR", transaction.getAttribute("nomisma"));
         requireAmount(amount, decimal(transaction.getAttribute("poso")));
-        return new GatewayCharge(requiredId(transaction.getAttribute("kodikos")), switch (transaction.getAttribute("katastasi")) {
-            case "EGKRITHIKE", "MERIKI_EPISTROFI", "EPISTRAFIKE" -> TransactionStatus.SUCCEEDED;
-            case "APORRIFTHIKE", "ELIXE" -> TransactionStatus.FAILED;
-            case "EKKREMEI" -> TransactionStatus.PENDING;
+        String katastasi = transaction.getAttribute("katastasi");
+        String aitia = transaction.getAttribute("aitia");
+        return switch (katastasi) {
+            case "EGKRITHIKE" -> new GatewayCharge(requiredId(transaction.getAttribute("kodikos")),
+                    TransactionStatus.SUCCEEDED, null);
+            case "APORRIFTHIKE", "ELIXE" -> new GatewayCharge(requiredId(transaction.getAttribute("kodikos")),
+                    TransactionStatus.FAILED, irisFailureMessage(katastasi, aitia));
+            case "EKKREMEI" -> new GatewayCharge(requiredId(transaction.getAttribute("kodikos")),
+                    TransactionStatus.PENDING, null);
             default -> throw unresolved();
-        });
+        };
+    }
+
+    private static String irisFailureMessage(String katastasi, String aitia) {
+        return switch (aitia) {
+            case "ARNISI_PELATI" -> "Η πληρωμή IRIS απορρίφθηκε από τον πελάτη.";
+            case "ANEPARKES_YPOLOIPO" -> "Ανεπαρκές υπόλοιπο στον λογαριασμό IRIS.";
+            case "LIXI_PROTHESMIAS" -> "Η προθεσμία έγκρισης της πληρωμής IRIS έληξε.";
+            default -> "ELIXE".equals(katastasi)
+                    ? "Η πληρωμή IRIS έληξε πριν εγκριθεί."
+                    : "Η πληρωμή IRIS απορρίφθηκε από τον πάροχο.";
+        };
     }
 
     private static Element ermisElement(String xml, String name)
@@ -313,24 +397,54 @@ public final class MockPaymentGateway implements PaymentService {
     }
 
     private static <T> T invoke(Call<T> call) throws BookingException {
+        Throwable lastFailure = null;
         for (int attempt = 0; attempt < 3; attempt++) {
             try {
                 return call.run();
             } catch (MockServerException failure) {
-                if (failure.getStatus() == 402) {
-                    throw failed("Η πληρωμή απορρίφθηκε από τον πάροχο.");
+                lastFailure = failure;
+                int status = failure.getStatus();
+                if (status == 400 || status == 401 || status == 402 || status == 404) {
+                    throw failed(pelagosFailureMessage(status, failure.getBody()));
                 }
                 if (!failure.isTransient()) {
                     break;
                 }
             } catch (ParserConfigurationException | RuntimeException | IOException | SAXException invalid) {
+                lastFailure = invalid;
                 // Το ίδιο αναγνωριστικό παραμένει ακόμη και όταν η απάντηση είναι κομμένη.
             }
         }
-        throw unresolved();
+        throw unresolved(lastFailure);
+    }
+
+    private static String pelagosFailureMessage(int status, String body) {
+        if (body != null && !body.isBlank()) {
+            try {
+                var parsed = SimpleJson.parseObject(body);
+                if (parsed.get("error") instanceof Map<?, ?> error) {
+                    String code = String.valueOf(error.get("code"));
+                    return switch (code) {
+                        case "insufficient_funds" -> "Ανεπαρκές υπόλοιπο στην κάρτα.";
+                        case "expired_card" -> "Η κάρτα έχει λήξει.";
+                        case "card_declined" -> "Η κάρτα απορρίφθηκε από την τράπεζα.";
+                        case "invalid_number", "invalid_expiry", "invalid_cvc" -> "Μη έγκυρα στοιχεία κάρτας.";
+                        case "resource_missing" -> "Η συναλλαγή δεν βρέθηκε στον πάροχο.";
+                        default -> "Η πληρωμή απορρίφθηκε από τον πάροχο (" + code + ").";
+                    };
+                }
+            } catch (RuntimeException ignored) {
+                // Αγνοούμε μη-JSON σώμα σφάλματος.
+            }
+        }
+        return status == 401 ? "Αποτυχία ταυτοποίησης με τον πάροχο πληρωμών."
+                : "Η πληρωμή απορρίφθηκε από τον πάροχο.";
     }
 
     private static BigDecimal cents(Object data) {
+        if (!(data instanceof Number) && !(data instanceof String)) {
+            throw new IllegalArgumentException("Μη έγκυρο ποσό σε λεπτά.");
+        }
         return new BigDecimal(data.toString()).movePointLeft(2);
     }
 
@@ -369,11 +483,33 @@ public final class MockPaymentGateway implements PaymentService {
         return new BookingException("Η συναλλαγή χρειάζεται επιβεβαίωση από τον πάροχο.", Reason.PAYMENT_UNRESOLVED);
     }
 
+    private static BookingException unresolved(Throwable cause) {
+        return new BookingException("Η συναλλαγή χρειάζεται επιβεβαίωση από τον πάροχο.",
+                Reason.PAYMENT_UNRESOLVED, cause);
+    }
+
+    private static boolean samePaymentRequest(PaymentRequest first, PaymentRequest second) {
+        return Objects.equals(first.bookingCode(), second.bookingCode())
+                && first.method() == second.method()
+                && first.amount().compareTo(second.amount()) == 0;
+    }
+
+    private static boolean sameRefundRequest(RefundRequest first, RefundRequest second) {
+        return Objects.equals(first.bookingCode(), second.bookingCode())
+                && Objects.equals(first.reason(), second.reason())
+                && first.amount().compareTo(second.amount()) == 0;
+    }
+
+    @FunctionalInterface
+    interface Sleeper {
+        void sleep(long millis) throws InterruptedException;
+    }
+
     private interface Call<T> {
         T run() throws MockServerException, BookingException, IOException, ParserConfigurationException, SAXException;
     }
 
-    private record GatewayCharge(String id, TransactionStatus status) { }
+    private record GatewayCharge(String id, TransactionStatus status, String failureMessage) { }
     private record RefundPart(Balance balance, BigDecimal amount) { }
 
     private static final class Ledger {

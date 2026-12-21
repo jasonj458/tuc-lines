@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.DAOFactory;
 import gr.tuc.tuclines.model.network.*;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.users.Admin;
 import gr.tuc.tuclines.simulation.SystemClock;
 
@@ -36,11 +37,18 @@ public final class FleetAdministrationService {
     private final DAOFactory daos;
     private final TripInventoryService inventory;
     private final Supplier<String> session;
+    private final SystemConfig config;
 
     public FleetAdministrationService(DAOFactory daos, TripInventoryService inventory, Supplier<String> session) {
+        this(daos, inventory, session, new SystemConfig(5, 3, 30));
+    }
+
+    public FleetAdministrationService(DAOFactory daos, TripInventoryService inventory, Supplier<String> session,
+            SystemConfig config) {
         this.daos = daos;
         this.inventory = inventory;
         this.session = session;
+        this.config = config == null ? new SystemConfig(5, 3, 30) : config;
     }
 
     public synchronized Overview overview() {
@@ -66,7 +74,8 @@ public final class FleetAdministrationService {
 
     public synchronized void createShip(ShipSpec spec) throws BookingException {
         requireAdmin();
-        if (daos.getShipDAO().findById(spec.id()).isPresent()) {
+        Ship next = buildShip(spec);
+        if (daos.getShipDAO().findById(next.getShipId()).isPresent()) {
             throw new IllegalArgumentException("Ο κωδικός πλοίου χρησιμοποιείται ήδη.");
         }
         saveShip(spec);
@@ -75,16 +84,33 @@ public final class FleetAdministrationService {
     public synchronized void saveShip(ShipSpec spec) throws BookingException {
         requireAdmin();
         Ship next = buildShip(spec);
-        Ship existing = daos.getShipDAO().findById(spec.id()).orElse(null);
+        Ship existing = daos.getShipDAO().findById(next.getShipId()).orElse(null);
         if (existing == null) {
             if (daos.getShipDAO().findAll().size() >= 4) {
                 throw new IllegalStateException("Ο στόλος μπορεί να περιλαμβάνει έως τέσσερα πλοία.");
             }
-            daos.getShipDAO().save(spec.id(), next);
+            daos.getShipDAO().save(next.getShipId(), next);
             return;
         }
         Ship previous = buildShip(readShip(existing));
-        var sailings = daos.getTripDAO().findAll().stream().filter(trip -> trip.getShip().equals(existing)).toList();
+        var sailings = daos.getTripDAO().findAll().stream()
+                .filter(trip -> trip.getShip().equals(existing)
+                        && trip.getStatus() != TripStatus.COMPLETED
+                        && trip.getStatus() != TripStatus.CANCELLED)
+                .toList();
+        if (next.getGettingReadyTime().compareTo(existing.getGettingReadyTime()) > 0) {
+            for (int i = 0; i < sailings.size(); i++) {
+                Trip a = sailings.get(i);
+                for (int j = i + 1; j < sailings.size(); j++) {
+                    Trip b = sailings.get(j);
+                    if (a.getDepartureDateTime().isBefore(b.getArrivalDateTime().plus(next.getGettingReadyTime()))
+                            && b.getDepartureDateTime().isBefore(a.getArrivalDateTime().plus(next.getGettingReadyTime()))) {
+                        throw new IllegalStateException(
+                                "Ο αυξημένος χρόνος προετοιμασίας προκαλεί επικάλυψη στα δρομολόγια του πλοίου.");
+                    }
+                }
+            }
+        }
         inventory.withCompatibleShip(sailings, next, () -> {
             existing.applySpecifications(next);
             try {
@@ -116,9 +142,10 @@ public final class FleetAdministrationService {
             if (previous.equals(next)) {
                 return;
             }
+            trip.refreshCheckIn(config);
             if (trip.getStatus() != TripStatus.SCHEDULED
                     || !SystemClock.getInstance().now().isBefore(trip.getDepartureDateTime())) {
-                throw new IllegalStateException("Αλλαγή πλοίου επιτρέπεται μόνο σε μελλοντικό προγραμματισμένο δρομολόγιο.");
+                throw new IllegalStateException("Αλλαγή πλοίου επιτρέπεται μόνο πριν ανοίξει το check-in.");
             }
             boolean overlaps = daos.getTripDAO().findAll().stream().anyMatch(other -> other != trip
                     && other.getShip().equals(next) && other.getStatus() != TripStatus.CANCELLED
@@ -141,6 +168,10 @@ public final class FleetAdministrationService {
 
     public synchronized void saveTariff(TariffSpec spec) {
         requireAdmin();
+        if (spec == null || spec.route() == null || spec.type() == null
+                || spec.category() == null || spec.season() == null) {
+            throw new IllegalArgumentException("Συμπλήρωσε όλα τα υποχρεωτικά πεδία του ναύλου.");
+        }
         Route route = route(spec.route());
         if (spec.type() == TariffCategoryType.SEAT) {
             SeatCategory.valueOf(spec.category());
@@ -177,9 +208,22 @@ public final class FleetAdministrationService {
 
     public synchronized void deleteTariff(TariffSpec spec) {
         requireAdmin();
+        if (spec == null || spec.route() == null || spec.type() == null
+                || spec.category() == null || spec.season() == null) {
+            throw new IllegalArgumentException("Συμπλήρωσε όλα τα υποχρεωτικά πεδία του ναύλου.");
+        }
         Route route = route(spec.route());
-        if (Boolean.TRUE.equals(route.getIsActive())) {
-            throw new IllegalStateException("Η διαγραφή ναύλου επιτρέπεται μόνο σε ανενεργή γραμμή.");
+        if (route.getRouteTariffs().size() <= 1) {
+            throw new IllegalStateException("Η γραμμή πρέπει να διατηρεί τουλάχιστον έναν ναύλο.");
+        }
+        boolean inUse = daos.getTripDAO().findAll().stream()
+                .filter(trip -> trip.getRoute().equals(route)
+                        && trip.getStatus() != TripStatus.COMPLETED
+                        && trip.getStatus() != TripStatus.CANCELLED
+                        && TariffPricingService.seasonOf(trip.getOriginalDepartureDateTime().toLocalDate()) == spec.season())
+                .anyMatch(trip -> hasCategoryCapacity(trip.getShip(), spec));
+        if (inUse) {
+            throw new IllegalStateException("Ο ναύλος χρησιμοποιείται από προγραμματισμένα δρομολόγια αυτής της εποχής.");
         }
         var tariff = route.getRouteTariffs().stream().filter(candidate -> matches(candidate, spec))
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Ο ναύλος δεν βρέθηκε."));
@@ -190,6 +234,17 @@ public final class FleetAdministrationService {
             route.putRouteTariff(tariff);
             throw failure;
         }
+    }
+
+    private static boolean hasCategoryCapacity(Ship ship, TariffSpec spec) {
+        if (spec.type() == TariffCategoryType.SEAT) {
+            SeatCategory seat = SeatCategory.valueOf(spec.category());
+            return ship.getSeatCapacities().stream()
+                    .anyMatch(c -> c.getSeatCategory() == seat && c.getTotalSeats() > 0);
+        }
+        VehicleCategory vehicle = VehicleCategory.valueOf(spec.category());
+        return ship.getVehicleCapacities().stream()
+                .anyMatch(c -> c.getVehicleCategory() == vehicle && c.getTotalSpots() > 0);
     }
 
     private static boolean matches(RouteTariff tariff, TariffSpec spec) {
@@ -207,12 +262,18 @@ public final class FleetAdministrationService {
     }
 
     private static Ship buildShip(ShipSpec spec) {
+        if (spec == null || spec.id() == null || spec.id().isBlank()
+                || spec.name() == null || spec.name().isBlank()) {
+            throw new IllegalArgumentException("Συμπλήρωσε κωδικό και όνομα πλοίου.");
+        }
+        String cleanId = spec.id().strip();
+        String cleanName = spec.name().strip();
         if (spec.readyMinutes() < 0 || spec.seats().values().stream().anyMatch(value -> value < 0)
                 || spec.vehicles().values().stream().anyMatch(value -> value < 0)
                 || spec.seats().values().stream().noneMatch(value -> value > 0)) {
             throw new IllegalArgumentException("Το πλοίο χρειάζεται θετική χωρητικότητα επιβατών και έγκυρους αριθμούς.");
         }
-        var ship = new Ship(spec.id(), spec.name(), Duration.ofMinutes(spec.readyMinutes()));
+        var ship = new Ship(cleanId, cleanName, Duration.ofMinutes(spec.readyMinutes()));
         for (SeatCategory seat : SeatCategory.values()) {
             ship.addSeatCapacity(new ShipSeatCapacity(seat, spec.seats().getOrDefault(seat, 0)));
         }

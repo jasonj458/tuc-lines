@@ -3,9 +3,10 @@ package gr.tuc.tuclines.view;
 import java.awt.BorderLayout;
 import java.awt.GridLayout;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.EnumMap;
 import java.util.List;
-import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.swing.*;
@@ -43,7 +44,6 @@ public final class FleetAdministrationPanel extends JPanel {
     private final JLabel status = new JLabel(" ");
     private final JTabbedPane tabs = new JTabbedPane();
     private List<TariffSpec> allTariffs = List.of();
-    private Set<String> inactiveRoutes = Set.of();
     private boolean busy;
 
     public FleetAdministrationPanel() {
@@ -56,13 +56,21 @@ public final class FleetAdministrationPanel extends JPanel {
         assignmentShip.setName("fleetAssignmentShip");
         assignmentShip.setRenderer(renderer(ship -> ship.id() + " · " + ship.name()));
         trips.setName("fleetTrips");
-        trips.setRenderer(renderer(trip -> trip.code() + " · " + trip.ship() + " · " + trip.departure()));
+        trips.setRenderer(renderer(trip -> trip.code() + " · " + trip.ship() + " · " + formatDeparture(trip.departure())));
         routes.setName("tariffRoute");
         tariffs.setName("tariffEntries");
-        tariffs.setRenderer(renderer(tariff -> tariff.season() + " · " + tariff.type() + " · " + tariff.category()));
+        tariffs.setRenderer(renderer(tariff -> seasonLabel(tariff.season()) + " · "
+                + typeLabel(tariff.type()) + " · " + categoryLabel(tariff.type(), tariff.category())));
         type.setName("tariffType");
+        type.setRenderer(renderer(FleetAdministrationPanel::typeLabel));
         category.setName("tariffCategory");
+        category.setRenderer(renderer(code -> categoryLabel((TariffCategoryType) type.getSelectedItem(), code)));
         season.setName("tariffSeason");
+        season.setRenderer(renderer(FleetAdministrationPanel::seasonLabel));
+        shipId.setToolTipText("Για νέο πλοίο πάτησε «Νέο πλοίο».");
+        type.setToolTipText("Για νέο συνδυασμό ναύλου πάτησε «Νέος ναύλος».");
+        category.setToolTipText("Για νέο συνδυασμό ναύλου πάτησε «Νέος ναύλος».");
+        season.setToolTipText("Για νέο συνδυασμό ναύλου πάτησε «Νέος ναύλος».");
         tabs.setName("fleetTabs");
         tabs.addTab("Στόλος", buildFleet());
         tabs.addTab("Ανάθεση πλοίου", buildAssignment());
@@ -83,6 +91,8 @@ public final class FleetAdministrationPanel extends JPanel {
         });
         type.addActionListener(event -> showCategories());
         showCategories();
+        updateShipControls();
+        updateAssignmentControls();
     }
 
     private JPanel buildFleet() {
@@ -101,7 +111,17 @@ public final class FleetAdministrationPanel extends JPanel {
             vehicles.put(vehicle, input);
             addField(fields, UiTheme.vehicleCategoryLabel(vehicle), input);
         }
-        return layout(fields, newShip, saveShip, deleteShip);
+        var panel = new JPanel(new BorderLayout(8, 8));
+        panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        var scroll = new JScrollPane(fields);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        panel.add(scroll, BorderLayout.CENTER);
+        var actions = new JPanel();
+        actions.add(newShip);
+        actions.add(saveShip);
+        actions.add(deleteShip);
+        panel.add(actions, BorderLayout.SOUTH);
+        return panel;
     }
 
     private JPanel buildAssignment() {
@@ -189,7 +209,6 @@ public final class FleetAdministrationPanel extends JPanel {
         assignmentShip.setModel(new DefaultComboBoxModel<>(data.ships().toArray(ShipSpec[]::new)));
         trips.setModel(new DefaultComboBoxModel<>(data.trips().toArray(TripSpec[]::new)));
         allTariffs = data.tariffs();
-        inactiveRoutes = data.inactiveRoutes();
         routes.setModel(new DefaultComboBoxModel<>(data.routes().toArray(String[]::new)));
         if (oldRoute != null && data.routes().contains(oldRoute)) {
             routes.setSelectedItem(oldRoute);
@@ -209,13 +228,28 @@ public final class FleetAdministrationPanel extends JPanel {
                     && tariff.type() == oldTariff.type() && tariff.category().equals(oldTariff.category())
                     && tariff.season() == oldTariff.season()).findFirst().ifPresent(tariffs::setSelectedItem);
         }
+        updateShipControls();
+        updateAssignmentControls();
+        updateTariffControls();
     }
 
     public void setBusy(boolean busy) {
         this.busy = busy;
-        for (var button : List.of(saveShip, deleteShip, newShip, assign, saveTariff, newTariff)) {
+        for (var button : List.of(saveShip, newShip, saveTariff, newTariff)) {
             button.setEnabled(!busy);
         }
+        for (var combo : List.<JComboBox<?>>of(ships, assignmentShip, trips, routes, tariffs)) {
+            combo.setEnabled(!busy);
+        }
+        shipId.setEnabled(!busy);
+        shipName.setEnabled(!busy);
+        ready.setEnabled(!busy);
+        seats.values().forEach(field -> field.setEnabled(!busy));
+        vehicles.values().forEach(field -> field.setEnabled(!busy));
+        fare.setEnabled(!busy);
+        discount.setEnabled(!busy);
+        updateShipControls();
+        updateAssignmentControls();
         updateTariffControls();
     }
 
@@ -230,6 +264,15 @@ public final class FleetAdministrationPanel extends JPanel {
         ready.setText(ship == null ? "0" : Integer.toString(ship.readyMinutes()));
         seats.forEach((key, input) -> input.setText(ship == null ? "0" : Integer.toString(ship.seats().getOrDefault(key, 0))));
         vehicles.forEach((key, input) -> input.setText(ship == null ? "0" : Integer.toString(ship.vehicles().getOrDefault(key, 0))));
+        updateShipControls();
+    }
+
+    private void updateShipControls() {
+        deleteShip.setEnabled(!busy && ships.getSelectedItem() != null);
+    }
+
+    private void updateAssignmentControls() {
+        assign.setEnabled(!busy && trips.getSelectedItem() != null && assignmentShip.getSelectedItem() != null);
     }
 
     private void showRouteTariffs() {
@@ -260,7 +303,36 @@ public final class FleetAdministrationPanel extends JPanel {
         type.setEnabled(!busy && creating);
         category.setEnabled(!busy && creating);
         season.setEnabled(!busy && creating);
-        deleteTariff.setEnabled(!busy && !creating && inactiveRoutes.contains(routes.getSelectedItem()));
+        deleteTariff.setEnabled(!busy && !creating);
+    }
+
+    private static String typeLabel(TariffCategoryType value) {
+        return value == TariffCategoryType.SEAT ? "Θέση" : "Όχημα";
+    }
+
+    private static String seasonLabel(Season value) {
+        return value == Season.HIGH ? "Υψηλή (Καλοκαίρι)" : "Χαμηλή";
+    }
+
+    private static String categoryLabel(TariffCategoryType type, String code) {
+        if (code == null || code.isBlank()) {
+            return "";
+        }
+        try {
+            return type == TariffCategoryType.VEHICLE
+                    ? UiTheme.vehicleCategoryLabel(VehicleCategory.valueOf(code))
+                    : UiTheme.seatCategoryLabel(SeatCategory.valueOf(code));
+        } catch (IllegalArgumentException unknown) {
+            return code;
+        }
+    }
+
+    private static String formatDeparture(String iso) {
+        try {
+            return DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm").format(LocalDateTime.parse(iso));
+        } catch (RuntimeException ignored) {
+            return iso;
+        }
     }
 
     private void showCategories() {

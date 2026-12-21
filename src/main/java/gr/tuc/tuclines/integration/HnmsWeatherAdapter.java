@@ -37,7 +37,9 @@ public final class HnmsWeatherAdapter implements WeatherService {
         } catch (MockServerException failure) {
             throw new IntegrationException("Η υπηρεσία ΕΜΥ δεν απάντησε: " + failure.getMessage(),
                     failure.isTransient(), failure);
-        } catch (ParserConfigurationException | SAXException | IOException | RuntimeException failure) {
+        } catch (ParserConfigurationException failure) {
+            throw new IntegrationException("Σφάλμα ρυθμίσεων XML ΕΜΥ: " + failure.getMessage(), false, failure);
+        } catch (SAXException | IOException | RuntimeException failure) {
             throw new IntegrationException("Άκυρη απάντηση της ΕΜΥ: " + failure.getMessage(), true, failure);
         }
     }
@@ -55,6 +57,8 @@ public final class HnmsWeatherAdapter implements WeatherService {
                     throw new IllegalArgumentException("Άγνωστο στοιχείο: " + bulletin.getTagName());
                 }
                 result.add(toBulletin(bulletin));
+            } else if (child.getNodeValue() != null && !child.getNodeValue().isBlank()) {
+                throw new IllegalArgumentException("Μη αναμενόμενο κείμενο στη λίστα δελτίων.");
             }
         }
         return List.copyOf(result);
@@ -66,8 +70,8 @@ public final class HnmsWeatherAdapter implements WeatherService {
             case "PROGNOSI_ANEMOY" -> WeatherBulletinKind.WIND_FORECAST;
             default -> throw new IllegalArgumentException("Άγνωστο είδος δελτίου.");
         };
-        String wind = bulletin.getAttribute("mpofor");
-        String replaces = bulletin.getAttribute("antikathista");
+        String wind = bulletin.getAttribute("mpofor").strip();
+        String replaces = bulletin.getAttribute("antikathista").strip();
         return new WeatherBulletin(bulletin.getAttribute("kodikos"), bulletin.getAttribute("limani"),
                 LocalDateTime.parse(bulletin.getAttribute("ekdosi"), SERVER_TIME), kind,
                 LocalDateTime.parse(bulletin.getAttribute("isxys_apo"), SERVER_TIME),

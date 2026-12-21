@@ -12,7 +12,7 @@ public enum PassengerCategory {
 
     public boolean requiresDiscountDocument() {
         return switch (this) {
-            case STUDENT, ISLAND_RESIDENT, LARGE_FAMILY, DISABLED -> true;
+            case STUDENT, ISLAND_RESIDENT, LARGE_FAMILY, DISABLED, DISABLED_COMPANION -> true;
             default -> false;
         };
     }

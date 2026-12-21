@@ -16,7 +16,7 @@ import gr.tuc.tuclines.simulation.SystemClock;
  * Μόνο εδώ (πακέτο integration) δημιουργείται ο {@code MockServerClient} του μαθήματος.
  *
  * @param scenarios σενάρια προσομοίωσης
- * @param weather   δελτία καιρού (MeteoSub)
+ * @param weather   δελτία καιρού (MeteoSub ή ΕΜΥ)
  * @param agencies  αιτήματα πρακτορείων, αποτελέσματα και δηλώσεις πωλήσεων
  * @param payments  χρεώσεις και επιστροφές, ή null για σύνθεση δοκιμών
  */
@@ -48,6 +48,10 @@ public record MockServices(ScenarioService scenarios, WeatherService weather, Ag
     }
 
     public static MockServices connect(String url, String apiKey, AgencyDAO agencyDAO, WeatherProvider provider) {
+        Objects.requireNonNull(url, "url");
+        Objects.requireNonNull(apiKey, "apiKey");
+        Objects.requireNonNull(agencyDAO, "agencyDAO");
+        Objects.requireNonNull(provider, "provider");
         MockServerClient client = new MockServerClient(url, apiKey, TIMEOUT_SECONDS);
         WeatherService weather = switch (provider) {
             case METEOSUB -> new MeteoSubWeatherAdapter(client);

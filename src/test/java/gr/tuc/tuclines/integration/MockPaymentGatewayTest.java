@@ -120,6 +120,69 @@ class MockPaymentGatewayTest {
         assertEquals(TransactionStatus.SUCCEEDED, refund.status());
     }
 
+    @Test
+    void reconcilesCardAndIrisAfterRestartMapsErrorsAndNormalizesIdempotency() throws BookingException {
+        UUID cardFailedId = UUID.randomUUID();
+        UUID irisRefundedId = UUID.randomUUID();
+        UUID irisUnknownId = UUID.randomUUID();
+        var client = new MockServerClient("http://localhost", "test-key", 1) {
+            @Override
+            public String pelagosCreateCharge(String body, String key) throws MockServerException {
+                throw new MockServerException(402, """
+                        {"error":{"code":"insufficient_funds","message":"Insufficient funds"}}
+                        """, "Payment Required");
+            }
+
+            @Override
+            public String pelagosFindCharges(String reference) {
+                if (cardFailedId.toString().equals(reference)) {
+                    return """
+                            {"data":[{"id":"ch_f","status":"failed","reference":"%s","currency":"eur","amount":4000,"amount_refunded":0}]}
+                            """.formatted(reference);
+                }
+                return "{\"data\":[]}";
+            }
+
+            @Override
+            public String ermisFindPayment(String reference) {
+                if (irisRefundedId.toString().equals(reference)) {
+                    return """
+                            <apantisi><apotelesma>OK</apotelesma>
+                            <synallagi kodikos="EG9" monadikos_kodikos="%s" methodos="IRIS" poso="40,00" epistrafike="40,00" nomisma="EUR" katastasi="EPISTRAFIKE"/>
+                            </apantisi>
+                            """.formatted(reference);
+                }
+                if (irisUnknownId.toString().equals(reference)) {
+                    return "<apantisi><apotelesma>SFALMA</apotelesma><sfalma kodikos=\"E05\">Άγνωστη</sfalma></apantisi>";
+                }
+                return "<apantisi><apotelesma>SFALMA</apotelesma><sfalma kodikos=\"E05\">Άγνωστη</sfalma></apantisi>";
+            }
+
+            @Override
+            public String ermisCreatePayment(String xml) {
+                return """
+                        <apantisi><apotelesma>OK</apotelesma>
+                        <synallagi kodikos="EG2" monadikos_kodikos="%s" methodos="IRIS" poso="40,00" nomisma="EUR" katastasi="APORRIFTHIKE" aitia="ARNISI_PELATI"/>
+                        </apantisi>
+                        """.formatted(irisUnknownId);
+            }
+        };
+        var freshAfterRestart = new MockPaymentGateway(client, () -> NOW, millis -> { });
+        org.junit.jupiter.api.Assertions.assertTrue(freshAfterRestart.hasNoPaymentEffect(cardFailedId));
+        org.junit.jupiter.api.Assertions.assertTrue(freshAfterRestart.hasNoPaymentEffect(irisRefundedId));
+        org.junit.jupiter.api.Assertions.assertFalse(freshAfterRestart.hasNoPaymentEffect(irisUnknownId));
+
+        var cardFailure = assertThrows(BookingException.class, () -> freshAfterRestart.charge(
+                new PaymentRequest("BK1", new BigDecimal("40.00"), PaymentMethodType.CARD), UUID.randomUUID()));
+        assertEquals(BookingException.Reason.PAYMENT_FAILED, cardFailure.reason());
+        org.junit.jupiter.api.Assertions.assertTrue(cardFailure.getMessage().contains("Ανεπαρκές"));
+
+        var irisFailure = assertThrows(BookingException.class, () -> freshAfterRestart.charge(
+                new PaymentRequest("BK1", new BigDecimal("40.0"), PaymentMethodType.IRIS), irisUnknownId));
+        assertEquals(BookingException.Reason.PAYMENT_FAILED, irisFailure.reason());
+        org.junit.jupiter.api.Assertions.assertTrue(irisFailure.getMessage().contains("πελάτη"));
+    }
+
     private static String irisResponse(UUID reference, String status) {
         return """
                 <apantisi><apotelesma>OK</apotelesma><synallagi kodikos="EG1"

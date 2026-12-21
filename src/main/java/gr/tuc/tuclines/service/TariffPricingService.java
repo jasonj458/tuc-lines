@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.Period;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -57,7 +58,13 @@ public class TariffPricingService implements PricingService {
 
     public TariffPricingService(TripDAO trips, Map<String, DiscountRule> promoCodes) {
         this.trips = Objects.requireNonNull(trips, "trips");
-        this.promoCodes = Map.copyOf(Objects.requireNonNull(promoCodes, "promoCodes"));
+        var normalized = new java.util.LinkedHashMap<String, DiscountRule>();
+        Objects.requireNonNull(promoCodes, "promoCodes").forEach((code, rule) -> {
+            if (code != null && !code.isBlank() && rule != null) {
+                normalized.put(code.strip().toUpperCase(Locale.ROOT), rule);
+            }
+        });
+        this.promoCodes = Map.copyOf(normalized);
     }
 
     public TariffPricingService(TripDAO trips) {
@@ -173,8 +180,9 @@ public class TariffPricingService implements PricingService {
         boolean wrongInfant = passenger.category() == PassengerCategory.INFANT && age > 4;
         boolean wrongChild = passenger.category() == PassengerCategory.CHILD && (age < 5 || age > 11);
         if (wrongInfant || wrongChild) {
+            String label = passenger.category() == PassengerCategory.INFANT ? "Βρέφος (0-4)" : "Παιδί (5-11)";
             throw new BookingException("Η ηλικία του " + passenger.fullName() + " δεν ταιριάζει στην κατηγορία "
-                    + passenger.category() + ".", BookingException.Reason.INVALID_DISCOUNT);
+                    + label + ".", BookingException.Reason.INVALID_DISCOUNT);
         }
     }
 
@@ -187,6 +195,7 @@ public class TariffPricingService implements PricingService {
                 return new PercentageDiscount(new BigDecimal("50"));
             case LARGE_FAMILY:
             case DISABLED:
+            case DISABLED_COMPANION:
                 return new PercentageDiscount(new BigDecimal(hasDiscountDocument(passenger) ? "50" : "0"));
             case STUDENT:
                 boolean simpleSeat = passenger.seatCategory() == SeatCategory.DECK
@@ -294,7 +303,7 @@ public class TariffPricingService implements PricingService {
         if (code == null || code.isBlank()) {
             return null;
         }
-        DiscountRule rule = promoCodes.get(code);
+        DiscountRule rule = promoCodes.get(code.strip().toUpperCase(Locale.ROOT));
         if (rule == null || (rule.getDiscountType() != DiscountType.PROMO_PERCENTAGE
                 && rule.getDiscountType() != DiscountType.PROMO_FIXED_AMOUNT)) {
             throw new BookingException("Μη έγκυρος κωδικός προσφοράς.", BookingException.Reason.INVALID_DISCOUNT);

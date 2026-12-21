@@ -206,4 +206,17 @@ class AppContextTest {
         assertFalse(sent.isEmpty());
         assertTrue(sent.stream().allMatch(n -> n.getStatus() == NotificationStatus.SENT));
     }
+
+    @Test
+    void dotEnvLoaderReadsValuesAndIgnoresComments() throws Exception {
+        Path dotEnv = storage.resolve(".env");
+        java.nio.file.Files.writeString(dotEnv, """
+                # comment
+                TUC_WEATHER_PROVIDER="HNMS"
+                TUC_ADMIN_PASSWORD='secret'
+                """);
+        var env = AppContext.mergedEnvironment(dotEnv);
+        assertEquals("HNMS", env.get("TUC_WEATHER_PROVIDER"));
+        assertEquals("secret", env.get("TUC_ADMIN_PASSWORD"));
+    }
 }

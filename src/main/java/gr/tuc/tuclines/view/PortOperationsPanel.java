@@ -20,27 +20,44 @@ public final class PortOperationsPanel extends JPanel {
     private final JButton checkIn = UiTheme.primaryButton("Καταχώριση check-in");
     private final JButton depart = UiTheme.secondaryButton("Αναχώρηση");
     private final JButton arrive = UiTheme.secondaryButton("Άφιξη");
+    private final JLabel portBanner = new JLabel(" ");
     private final JLabel status = new JLabel(" ");
 
     public PortOperationsPanel() {
         super(new BorderLayout(8, 8));
+        setName("portOperationsPanel");
         setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-        var fields = new JPanel(new GridLayout(0, 2, 8, 6));
-        addField(fields, "Κράτηση", booking, "portBooking");
-        addField(fields, "Εισιτήριο", ticket, "portTicket");
-        addField(fields, "Ταυτότητα ή πινακίδα", document, "portDocument");
-        addField(fields, "Αρ. δικαιολογητικού", proof, "portProof");
+        portBanner.setName("portAssignedBanner");
+        add(portBanner, BorderLayout.NORTH);
+
+        var checkInFields = new JPanel(new GridLayout(0, 2, 8, 6));
+        checkInFields.setBorder(BorderFactory.createTitledBorder("Check-in επιβάτη ή οχήματος"));
+        addField(checkInFields, "Κράτηση", booking, "portBooking");
+        addField(checkInFields, "Εισιτήριο", ticket, "portTicket");
+        addField(checkInFields, "Ταυτότητα ή πινακίδα", document, "portDocument");
+        addField(checkInFields, "Αρ. δικαιολογητικού", proof, "portProof");
         checkIn.setName("portCheckIn");
-        fields.add(new JLabel());
-        fields.add(checkIn);
-        addField(fields, "Κωδικός δρομολογίου", trip, "portTrip");
+        checkInFields.add(new JLabel());
+        checkInFields.add(checkIn);
+
+        var tripFields = new JPanel(new GridLayout(0, 2, 8, 6));
+        tripFields.setBorder(BorderFactory.createTitledBorder("Αναχώρηση / Άφιξη δρομολογίου"));
+        addField(tripFields, "Κωδικός δρομολογίου", trip, "portTrip");
         depart.setName("portDepart");
         arrive.setName("portArrive");
-        fields.add(depart);
-        fields.add(arrive);
-        add(fields, BorderLayout.CENTER);
+        tripFields.add(depart);
+        tripFields.add(arrive);
+
+        var center = new JPanel(new BorderLayout(8, 10));
+        center.add(checkInFields, BorderLayout.NORTH);
+        center.add(tripFields, BorderLayout.SOUTH);
+        add(center, BorderLayout.CENTER);
         status.setName("portOperationsStatus");
         add(status, BorderLayout.SOUTH);
+    }
+
+    public void setAssignedPort(String portCode) {
+        portBanner.setText(portCode == null || portCode.isBlank() ? " " : "Λιμάνι αρμοδιότητας: " + portCode);
     }
 
     private static void addField(JPanel fields, String label, JTextField input, String name) {
