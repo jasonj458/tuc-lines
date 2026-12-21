@@ -11,6 +11,9 @@ public class SystemConfig {
     private int reservationHoldMinutes;
     private int checkInOpenHoursBefore;
     private int checkInCloseMinutesBefore;
+    private int passengerSalesCloseMinutes = 30;
+    private int vehicleSalesCloseMinutes = 60;
+    private int freeCancelDelayMinutes = 90;
     private LocalDateTime currentSimulationTime;
 
     public SystemConfig(int reservationHoldMinutes, int checkInOpenHoursBefore, int checkInCloseMinutesBefore) {
@@ -65,5 +68,38 @@ public class SystemConfig {
 
     public void setCurrentSimulationTime(LocalDateTime currentSimulationTime) {
         this.currentSimulationTime = Objects.requireNonNull(currentSimulationTime, "currentSimulationTime");
+    }
+
+    public int getPassengerSalesCloseMinutes() {
+        return passengerSalesCloseMinutes;
+    }
+
+    public void setPassengerSalesCloseMinutes(int passengerSalesCloseMinutes) {
+        if (passengerSalesCloseMinutes < 0) {
+            throw new IllegalArgumentException("passengerSalesCloseMinutes must not be negative");
+        }
+        this.passengerSalesCloseMinutes = passengerSalesCloseMinutes;
+    }
+
+    public int getVehicleSalesCloseMinutes() {
+        return vehicleSalesCloseMinutes;
+    }
+
+    public void setVehicleSalesCloseMinutes(int vehicleSalesCloseMinutes) {
+        if (vehicleSalesCloseMinutes < 0) {
+            throw new IllegalArgumentException("vehicleSalesCloseMinutes must not be negative");
+        }
+        this.vehicleSalesCloseMinutes = vehicleSalesCloseMinutes;
+    }
+
+    public int getFreeCancelDelayMinutes() {
+        return freeCancelDelayMinutes;
+    }
+
+    public void setFreeCancelDelayMinutes(int freeCancelDelayMinutes) {
+        if (freeCancelDelayMinutes < 0) {
+            throw new IllegalArgumentException("freeCancelDelayMinutes must not be negative");
+        }
+        this.freeCancelDelayMinutes = freeCancelDelayMinutes;
     }
 }

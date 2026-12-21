@@ -24,6 +24,7 @@ import gr.tuc.tuclines.model.network.ShipVehicleCapacity;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.simulation.SystemClock;
 
 /**
@@ -60,11 +61,17 @@ public class TripInventoryService implements InventoryService {
 
     private final Object lock = new Object();
     private final TripDAO trips;
+    private final SystemConfig config;
     private final Map<String, Allocation> allocations = new LinkedHashMap<>();
     private int nextHoldNumber = 1;
 
     public TripInventoryService(TripDAO trips) {
+        this(trips, new SystemConfig(5, 3, 30));
+    }
+
+    public TripInventoryService(TripDAO trips, SystemConfig config) {
         this.trips = Objects.requireNonNull(trips, "trips");
+        this.config = Objects.requireNonNull(config, "config");
     }
 
     Hold recover(String bookingCode, Hold saved, InventoryRequest request, boolean issued) {
@@ -134,7 +141,7 @@ public class TripInventoryService implements InventoryService {
         }
         synchronized (lock) {
             Trip trip = findTrip(tripCode);
-            if (!salesOpen(trip)) {
+            if (!salesOpenFor(trip, request)) {
                 throw new BookingException("Οι πωλήσεις του δρομολογίου έχουν κλείσει.",
                         BookingException.Reason.SALES_CLOSED);
             }
@@ -186,7 +193,7 @@ public class TripInventoryService implements InventoryService {
                 throw expired();
             }
             Trip trip = findTrip(allocation.hold.tripCode());
-            if (!allocation.issued && !salesOpen(trip)) {
+            if (!allocation.issued && !salesOpenFor(trip, remaining.orElse(allocation.request))) {
                 // Η έκδοση γίνεται μόνο όσο οι πωλήσεις είναι ανοιχτές· η ακύρωση επιτρέπεται πάντα.
                 throw new BookingException("Οι πωλήσεις του δρομολογίου έκλεισαν.", BookingException.Reason.SALES_CLOSED);
             }
@@ -358,12 +365,22 @@ public class TripInventoryService implements InventoryService {
         return (int) value;
     }
 
-    /** Πωλήσεις ανοιχτές πριν από την αναχώρηση και όσο το δρομολόγιο δεν έχει ακυρωθεί ή κλείσει. */
+    /** Πωλήσεις ανοιχτές πριν από την αναχώρηση (BR-010: 30' επιβάτες, 60' οχήματα) και όσο το δρομολόγιο είναι ενεργό. */
     private boolean salesOpen(Trip trip) {
         TripStatus status = trip.getStatus();
         boolean openStatus = status == TripStatus.SCHEDULED || status == TripStatus.CHECK_IN_OPEN
                 || status == TripStatus.DELAYED;
-        return openStatus && now().isBefore(trip.getDepartureDateTime());
+        return openStatus && now().isBefore(trip.getDepartureDateTime().minusMinutes(config.getPassengerSalesCloseMinutes()));
+    }
+
+    private boolean salesOpenFor(Trip trip, InventoryRequest request) {
+        if (!salesOpen(trip)) {
+            return false;
+        }
+        if (request != null && !request.vehicles().isEmpty()) {
+            return now().isBefore(trip.getDepartureDateTime().minusMinutes(config.getVehicleSalesCloseMinutes()));
+        }
+        return true;
     }
 
     private boolean isExpired(Allocation allocation) {

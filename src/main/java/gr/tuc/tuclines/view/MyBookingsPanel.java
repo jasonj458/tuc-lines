@@ -35,6 +35,7 @@ import gr.tuc.tuclines.interfaces.CancellationQuote;
 import gr.tuc.tuclines.interfaces.PriceDifference;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
+import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
 import gr.tuc.tuclines.model.booking.Ticket;
 import gr.tuc.tuclines.model.booking.TicketStatus;
@@ -47,6 +48,7 @@ public final class MyBookingsPanel extends JPanel {
     private static final String STAGE_LIST = "list";
     private static final String STAGE_DETAILS = "details";
     private static final String STAGE_CHANGE_CATEGORY = "changeCategory";
+    private static final String STAGE_CHANGE_PASSENGER = "changePassenger";
     private static final String STAGE_RENAME = "rename";
     private static final String STAGE_CANCEL = "cancel";
     private static final String STAGE_CANCEL_RESULT = "cancelResult";
@@ -68,9 +70,20 @@ public final class MyBookingsPanel extends JPanel {
             "Εισιτήριο", "Τύπος", "Στοιχεία", "Κατάσταση", "Τιμή");
     private final JTable ticketsTable = new JTable(ticketsModel);
     private final JButton openChangeCategoryButton = UiTheme.primaryButton("Αλλαγή κατηγορίας");
+    private final JButton openChangePassengerButton = UiTheme.secondaryButton("Κατηγορία επιβάτη");
     private final JButton openRenameButton = UiTheme.secondaryButton("Διόρθωση ονόματος");
     private final JButton openCancelButton = UiTheme.dangerButton("Ακύρωση");
     private final JButton resumeButton = UiTheme.primaryButton("Συνέχεια πληρωμής");
+
+    private final JLabel passengerTicketLabel = new JLabel(" ");
+    private final JComboBox<PassengerCategory> newPassengerCategoryCombo = UiTheme.styleComboBox(
+            new JComboBox<>(PassengerCategory.values()));
+    private final JTextField passengerDiscountDocField = UiTheme.styleTextField(new JTextField(18));
+    private final JButton quotePassengerButton = UiTheme.primaryButton("Υπολογισμός διαφοράς");
+    private final JPanel passengerQuotePanel = UiTheme.cardPanel();
+    private final JLabel passengerQuoteLabel = new JLabel(" ");
+    private final JButton confirmPassengerButton = UiTheme.primaryButton("Επιβεβαίωση αλλαγής");
+    private final JButton cancelPassengerButton = UiTheme.secondaryButton("Επιστροφή");
 
     private final JLabel categoryTicketLabel = new JLabel(" ");
     private final JComboBox<SeatCategory> newSeatCategoryCombo = UiTheme.styleComboBox(
@@ -115,6 +128,12 @@ public final class MyBookingsPanel extends JPanel {
     private String currentBookingCode;
     private boolean busy;
     private boolean hasCategoryQuote;
+    private boolean hasPassengerQuote;
+
+    @FunctionalInterface
+    public interface PassengerQuoteAction {
+        void quote(String ticketNumber, PassengerCategory category, String discountDoc);
+    }
 
     private Runnable backHomeAction = () -> { };
     private Runnable refreshAction = () -> { };
@@ -122,6 +141,8 @@ public final class MyBookingsPanel extends JPanel {
     private Consumer<String> resumeAction = code -> { };
     private BiConsumer<String, SeatCategory> quoteCategoryAction = (ticket, cat) -> { };
     private Runnable confirmCategoryAction = () -> { };
+    private PassengerQuoteAction quotePassengerAction = (ticket, cat, doc) -> { };
+    private Runnable confirmPassengerAction = () -> { };
     private BiConsumer<String, String> confirmRenameAction = (ticket, name) -> { };
     private BiConsumer<Boolean, List<String>> confirmCancelAction = (all, tickets) -> { };
     private Runnable cancellationSelectionChanged = () -> { };
@@ -140,6 +161,7 @@ public final class MyBookingsPanel extends JPanel {
         stages.add(buildListStage(), STAGE_LIST);
         stages.add(buildDetailsStage(), STAGE_DETAILS);
         stages.add(buildChangeCategoryStage(), STAGE_CHANGE_CATEGORY);
+        stages.add(buildChangePassengerStage(), STAGE_CHANGE_PASSENGER);
         stages.add(buildRenameStage(), STAGE_RENAME);
         stages.add(buildCancelStage(), STAGE_CANCEL);
         stages.add(buildCancelResultStage(), STAGE_CANCEL_RESULT);
@@ -163,9 +185,19 @@ public final class MyBookingsPanel extends JPanel {
         detailSummaryLabel.setName("bookingDetailSummary");
         ticketsTable.setName("bookingTicketsTable");
         openChangeCategoryButton.setName("openChangeCategory");
+        openChangePassengerButton.setName("openChangePassengerCategory");
         openRenameButton.setName("openRenamePassenger");
         openCancelButton.setName("openCancelBooking");
         resumeButton.setName("resumeBooking");
+
+        passengerTicketLabel.setName("passengerTicketSummary");
+        newPassengerCategoryCombo.setName("newPassengerCategory");
+        passengerDiscountDocField.setName("passengerDiscountDoc");
+        quotePassengerButton.setName("quotePassengerCategory");
+        passengerQuotePanel.setName("passengerQuotePanel");
+        passengerQuoteLabel.setName("passengerQuoteSummary");
+        confirmPassengerButton.setName("confirmPassengerCategory");
+        cancelPassengerButton.setName("cancelPassengerFlow");
 
         categoryTicketLabel.setName("categoryTicketSummary");
         newSeatCategoryCombo.setName("newSeatCategory");
@@ -228,6 +260,15 @@ public final class MyBookingsPanel extends JPanel {
                         index, selected, focus);
             }
         });
+        newPassengerCategoryCombo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value,
+                    int index, boolean selected, boolean focus) {
+                return super.getListCellRendererComponent(list,
+                        value instanceof PassengerCategory pc ? passengerCategoryLabel(pc) : "",
+                        index, selected, focus);
+            }
+        });
     }
 
     private void configureListeners() {
@@ -256,6 +297,7 @@ public final class MyBookingsPanel extends JPanel {
         });
 
         openChangeCategoryButton.addActionListener(e -> openCategoryStage());
+        openChangePassengerButton.addActionListener(e -> openPassengerStage());
         openRenameButton.addActionListener(e -> openRenameStage());
         openCancelButton.addActionListener(e -> openCancelStage());
         resumeButton.addActionListener(e -> resumeAction.accept(currentBookingCode));
@@ -275,6 +317,26 @@ public final class MyBookingsPanel extends JPanel {
         confirmCategoryButton.addActionListener(e -> confirmCategoryAction.run());
         cancelCategoryButton.addActionListener(e -> {
             clearCategoryQuote();
+            stageLayout.show(stages, STAGE_DETAILS);
+            showMessage(" ");
+        });
+
+        newPassengerCategoryCombo.addActionListener(e -> {
+            hasPassengerQuote = false;
+            passengerQuotePanel.setVisible(false);
+            updateButtonStates();
+        });
+        quotePassengerButton.addActionListener(e -> {
+            PassengerTicket selected = selectedActivePassengerTicket();
+            PassengerCategory target = (PassengerCategory) newPassengerCategoryCombo.getSelectedItem();
+            if (selected != null && target != null) {
+                quotePassengerAction.quote(selected.getTicketNumber(), target,
+                        passengerDiscountDocField.getText().strip());
+            }
+        });
+        confirmPassengerButton.addActionListener(e -> confirmPassengerAction.run());
+        cancelPassengerButton.addActionListener(e -> {
+            clearPassengerQuote();
             stageLayout.show(stages, STAGE_DETAILS);
             showMessage(" ");
         });
@@ -378,6 +440,7 @@ public final class MyBookingsPanel extends JPanel {
         var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         actions.setOpaque(false);
         actions.add(openChangeCategoryButton);
+        actions.add(openChangePassengerButton);
         actions.add(openRenameButton);
         actions.add(openCancelButton);
         actions.add(resumeButton);
@@ -445,6 +508,73 @@ public final class MyBookingsPanel extends JPanel {
         gbc.gridy = 3;
         gbc.insets = new Insets(12, 6, 6, 6);
         card.add(categoryQuotePanel, gbc);
+
+        var wrapper = new JPanel(new BorderLayout());
+        wrapper.setOpaque(false);
+        wrapper.add(card, BorderLayout.NORTH);
+
+        panel.add(header, BorderLayout.NORTH);
+        panel.add(wrapper, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel buildChangePassengerStage() {
+        var panel = new JPanel(new BorderLayout(0, 12));
+        panel.setOpaque(false);
+
+        var header = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        header.setOpaque(false);
+        header.add(cancelPassengerButton);
+        header.add(UiTheme.titleLabel("Αλλαγή κατηγορίας επιβάτη"));
+
+        var card = UiTheme.cardPanel();
+        card.setLayout(new GridBagLayout());
+        var gbc = new GridBagConstraints();
+        gbc.insets = new Insets(6, 6, 6, 6);
+        gbc.anchor = GridBagConstraints.WEST;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.weightx = 1.0;
+
+        gbc.gridx = 0;
+        gbc.gridy = 0;
+        gbc.gridwidth = 2;
+        card.add(passengerTicketLabel, gbc);
+
+        gbc.gridy = 1;
+        gbc.gridwidth = 1;
+        gbc.weightx = 0;
+        card.add(new JLabel("Νέα κατηγορία:"), gbc);
+        gbc.gridx = 1;
+        gbc.weightx = 1.0;
+        card.add(newPassengerCategoryCombo, gbc);
+
+        gbc.gridx = 0;
+        gbc.gridy = 2;
+        gbc.weightx = 0;
+        card.add(new JLabel("Δικαιολογητικό:"), gbc);
+        gbc.gridx = 1;
+        gbc.weightx = 1.0;
+        card.add(passengerDiscountDocField, gbc);
+
+        gbc.gridx = 0;
+        gbc.gridy = 3;
+        gbc.gridwidth = 2;
+        gbc.fill = GridBagConstraints.NONE;
+        gbc.anchor = GridBagConstraints.EAST;
+        card.add(quotePassengerButton, gbc);
+
+        passengerQuotePanel.setLayout(new BorderLayout(0, 10));
+        passengerQuotePanel.add(passengerQuoteLabel, BorderLayout.CENTER);
+        var confirmRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        confirmRow.setOpaque(false);
+        confirmRow.add(confirmPassengerButton);
+        passengerQuotePanel.add(confirmRow, BorderLayout.SOUTH);
+        passengerQuotePanel.setVisible(false);
+
+        gbc.gridy = 4;
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.insets = new Insets(12, 6, 6, 6);
+        card.add(passengerQuotePanel, gbc);
 
         var wrapper = new JPanel(new BorderLayout());
         wrapper.setOpaque(false);
@@ -601,6 +731,14 @@ public final class MyBookingsPanel extends JPanel {
         this.confirmCategoryAction = Objects.requireNonNull(action);
     }
 
+    public void onQuotePassengerCategoryChange(PassengerQuoteAction action) {
+        this.quotePassengerAction = Objects.requireNonNull(action);
+    }
+
+    public void onConfirmPassengerCategoryChange(Runnable action) {
+        this.confirmPassengerAction = Objects.requireNonNull(action);
+    }
+
     public void onConfirmRename(BiConsumer<String, String> action) {
         this.confirmRenameAction = Objects.requireNonNull(action);
     }
@@ -640,12 +778,15 @@ public final class MyBookingsPanel extends JPanel {
         for (Booking booking : bookings) {
             var route = booking.getTrip().getRoute();
             String itinerary = route.getDeparturePort().getLocation() + " → " + route.getArrivalPort().getLocation();
+            boolean hasCancelled = booking.getTickets().stream()
+                    .anyMatch(t -> t.getStatus() == TicketStatus.CANCELLED);
+            BigDecimal displayAmount = hasCancelled ? booking.getActiveAmount() : booking.getTotalAmount();
             bookingsModel.addRow(new Object[] {
                     booking.getBookingCode(),
                     itinerary,
                     UiTheme.formatDateTime(booking.getTrip().getDepartureDateTime()),
                     UiTheme.bookingStatusLabel(booking.getStatus()),
-                    UiTheme.formatCurrency(booking.getTotalAmount())
+                    UiTheme.formatCurrency(displayAmount)
             });
         }
         if (bookingsModel.getRowCount() > 0) {
@@ -663,12 +804,17 @@ public final class MyBookingsPanel extends JPanel {
         categoryQuotePanel.setVisible(false);
 
         var route = booking.getTrip().getRoute();
+        boolean hasCancelled = tickets.stream().anyMatch(t -> t.getStatus() == TicketStatus.CANCELLED);
+        String amountHtml = hasCancelled
+                ? "Ενεργή αξία: <b>" + escape(UiTheme.formatCurrency(booking.getActiveAmount()))
+                        + "</b> · Καθαρή πληρωμή: <b>" + escape(UiTheme.formatCurrency(booking.getNetPaidAmount())) + "</b>"
+                : "Σύνολο: <b>" + escape(UiTheme.formatCurrency(booking.getTotalAmount())) + "</b>";
         detailSummaryLabel.setText("<html><b>Κράτηση " + escape(booking.getBookingCode()) + "</b> · "
                 + escape(route.getDeparturePort().getLocation()) + " → "
                 + escape(route.getArrivalPort().getLocation()) + " · "
                 + escape(UiTheme.formatDateTime(booking.getTrip().getDepartureDateTime())) + "<br>"
                 + "Κατάσταση: <b>" + escape(UiTheme.bookingStatusLabel(booking.getStatus()))
-                + "</b> · Σύνολο: <b>" + escape(UiTheme.formatCurrency(booking.getTotalAmount())) + "</b></html>");
+                + "</b> · " + amountHtml + "</html>");
 
         ticketsModel.setRowCount(0);
         for (Ticket ticket : tickets) {
@@ -676,7 +822,11 @@ public final class MyBookingsPanel extends JPanel {
             String details;
             if (ticket instanceof PassengerTicket passenger) {
                 type = "Επιβάτης";
-                details = passenger.getFullName() + " · " + UiTheme.seatCategoryLabel(passenger.getSeatCategory());
+                String seatNote = passenger.getSeatNumber() != null && !passenger.getSeatNumber().isBlank()
+                        && !passenger.getSeatNumber().startsWith("CABIN_")
+                        ? " · Θέση " + passenger.getSeatNumber() : "";
+                details = passenger.getFullName() + " · "
+                        + UiTheme.seatCategoryLabel(passenger.getSeatCategory()) + seatNote;
             } else if (ticket instanceof VehicleTicket vehicle) {
                 type = "Όχημα";
                 details = UiTheme.vehicleCategoryLabel(vehicle.getVehicleCategory())
@@ -736,6 +886,31 @@ public final class MyBookingsPanel extends JPanel {
         updateButtonStates();
     }
 
+    public void showPassengerQuote(PassengerCategory newCategory, PriceDifference difference, String message) {
+        BigDecimal due = difference.amountDue();
+        String deltaText;
+        if (due.signum() > 0) {
+            deltaText = "Πρόσθετη χρέωση: <b>" + escape(UiTheme.formatCurrency(due)) + "</b>";
+        } else if (due.signum() < 0) {
+            deltaText = "Επιστροφή στον πελάτη: <b>" + escape(UiTheme.formatCurrency(due.negate())) + "</b>";
+        } else {
+            deltaText = "Χωρίς επιπλέον χρέωση (<b>" + escape(UiTheme.formatCurrency(due)) + "</b>)";
+        }
+        passengerQuoteLabel.setText("<html>Εισιτήριο: <b>" + escape(difference.ticketNumber()) + "</b><br>"
+                + "Νέα κατηγορία επιβάτη: <b>" + escape(passengerCategoryLabel(newCategory)) + "</b><br>"
+                + deltaText + "</html>");
+        hasPassengerQuote = true;
+        passengerQuotePanel.setVisible(true);
+        stageLayout.show(stages, STAGE_CHANGE_PASSENGER);
+        showMessage(message);
+    }
+
+    public void clearPassengerQuote() {
+        hasPassengerQuote = false;
+        passengerQuotePanel.setVisible(false);
+        updateButtonStates();
+    }
+
     public void showBusy(String message) {
         this.busy = true;
         statusLabel.setForeground(UiTheme.TEXT_SECONDARY);
@@ -776,6 +951,23 @@ public final class MyBookingsPanel extends JPanel {
                 + UiTheme.seatCategoryLabel(passenger.getSeatCategory()) + ")");
         newSeatCategoryCombo.setSelectedItem(passenger.getSeatCategory());
         stageLayout.show(stages, STAGE_CHANGE_CATEGORY);
+        showMessage(" ");
+    }
+
+    private void openPassengerStage() {
+        PassengerTicket passenger = selectedActivePassengerTicket();
+        if (passenger == null) {
+            return;
+        }
+        hasPassengerQuote = false;
+        passengerQuotePanel.setVisible(false);
+        passengerTicketLabel.setText("Εισιτήριο " + passenger.getTicketNumber() + " · "
+                + passenger.getFullName() + " (τρέχουσα κατηγορία: "
+                + passengerCategoryLabel(passenger.getPassengerCategory()) + ")");
+        newPassengerCategoryCombo.setSelectedItem(passenger.getPassengerCategory());
+        passengerDiscountDocField.setText(passenger.getDiscountDocumentNumber() == null
+                ? "" : passenger.getDiscountDocumentNumber());
+        stageLayout.show(stages, STAGE_CHANGE_PASSENGER);
         showMessage(" ");
     }
 
@@ -854,6 +1046,7 @@ public final class MyBookingsPanel extends JPanel {
         boolean confirmed = currentBookingStatus == BookingStatus.CONFIRMED;
         boolean activePassenger = confirmed && selectedActivePassengerTicket() != null;
         openChangeCategoryButton.setEnabled(enabled && activePassenger);
+        openChangePassengerButton.setEnabled(enabled && activePassenger);
         openRenameButton.setEnabled(enabled && activePassenger);
         openCancelButton.setEnabled(enabled && confirmed && hasActiveTickets());
         resumeButton.setVisible(currentBookingStatus == BookingStatus.PENDING);
@@ -863,6 +1056,12 @@ public final class MyBookingsPanel extends JPanel {
         quoteCategoryButton.setEnabled(enabled);
         confirmCategoryButton.setEnabled(enabled && hasCategoryQuote);
         cancelCategoryButton.setEnabled(enabled);
+
+        newPassengerCategoryCombo.setEnabled(enabled);
+        passengerDiscountDocField.setEnabled(enabled);
+        quotePassengerButton.setEnabled(enabled);
+        confirmPassengerButton.setEnabled(enabled && hasPassengerQuote);
+        cancelPassengerButton.setEnabled(enabled);
 
         newNameField.setEnabled(enabled);
         confirmRenameButton.setEnabled(enabled);
@@ -881,12 +1080,16 @@ public final class MyBookingsPanel extends JPanel {
         currentBookingStatus = null;
         currentBookingCode = null;
         hasCategoryQuote = false;
+        hasPassengerQuote = false;
         bookingsModel.setRowCount(0);
         ticketsModel.setRowCount(0);
         cancelTicketsModel.setRowCount(0);
         detailSummaryLabel.setText(" ");
         categoryTicketLabel.setText(" ");
         categoryQuoteLabel.setText(" ");
+        passengerTicketLabel.setText(" ");
+        passengerQuoteLabel.setText(" ");
+        passengerDiscountDocField.setText("");
         currentNameLabel.setText(" ");
         newNameField.setText("");
         cancelBookingHeaderLabel.setText(" ");
@@ -895,6 +1098,19 @@ public final class MyBookingsPanel extends JPanel {
         statusLabel.setText(" ");
         stageLayout.show(stages, STAGE_LIST);
         updateButtonStates();
+    }
+
+    private static String passengerCategoryLabel(PassengerCategory category) {
+        return switch (category) {
+            case ADULT -> "Ενήλικας";
+            case CHILD -> "Παιδί";
+            case INFANT -> "Βρέφος";
+            case STUDENT -> "Φοιτητής";
+            case ISLAND_RESIDENT -> "Κάτοικος νησιού";
+            case LARGE_FAMILY -> "Πολύτεκνος";
+            case DISABLED -> "ΑμεΑ";
+            case DISABLED_COMPANION -> "Συνοδός ΑμεΑ";
+        };
     }
 
     private static DefaultTableModel nonEditableModel(String... columns) {

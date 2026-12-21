@@ -2,6 +2,7 @@ package gr.tuc.tuclines.policy;
 
 import gr.tuc.tuclines.model.booking.Ticket;
 import gr.tuc.tuclines.model.network.Trip;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -19,9 +20,17 @@ import java.time.LocalDateTime;
  */
 public class StandardRefundPolicy implements RefundPolicy {
 
-    private static final Duration BIG_DELAY = Duration.ofMinutes(90);
     private static final Duration SEVEN_DAYS = Duration.ofDays(7);
     private static final Duration ONE_DAY = Duration.ofHours(24);
+    private final SystemConfig config;
+
+    public StandardRefundPolicy() {
+        this(null);
+    }
+
+    public StandardRefundPolicy(SystemConfig config) {
+        this.config = config;
+    }
 
     @Override
     public BigDecimal refund(Ticket ticket, Trip trip, LocalDateTime now) {
@@ -32,9 +41,10 @@ public class StandardRefundPolicy implements RefundPolicy {
     }
 
     /** Το ποσοστό του ναύλου που επιστρέφεται, από 0 έως 1. */
-    private BigDecimal fareRate(Trip trip, LocalDateTime now) {
+    public BigDecimal fareRate(Trip trip, LocalDateTime now) {
+        int thresholdMinutes = config == null ? 90 : config.getFreeCancelDelayMinutes();
         Duration delay = Duration.between(trip.getOriginalDepartureDateTime(), trip.getDepartureDateTime());
-        if (delay.compareTo(BIG_DELAY) >= 0) {
+        if (delay.compareTo(Duration.ofMinutes(thresholdMinutes)) >= 0) {
             return BigDecimal.ONE;
         }
         Duration untilDeparture = Duration.between(now, trip.getOriginalDepartureDateTime());

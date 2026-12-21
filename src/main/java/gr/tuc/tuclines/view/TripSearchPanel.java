@@ -11,16 +11,20 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
 import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
+import javax.swing.SpinnerNumberModel;
 import javax.swing.table.DefaultTableModel;
 
 import gr.tuc.tuclines.interfaces.Availability;
@@ -35,17 +39,23 @@ public final class TripSearchPanel extends JPanel {
 
     public record Selection(String tripCode, String origin, String destination, LocalDate departureDate) {}
 
+    public record TripDetails(String shipName, String departureTime, String arrivalTime, String minFare) {}
+
     private final JComboBox<String> origin;
     private final JComboBox<String> destination;
     private final JButton swapPorts = UiTheme.secondaryButton("⇄");
     private final DatePickerField departureDate;
+    private final JSpinner minPassengers = new JSpinner(new SpinnerNumberModel(1, 1, 20, 1));
+    private final JSpinner minVehicles = new JSpinner(new SpinnerNumberModel(0, 0, 10, 1));
+    private final JCheckBox includeNextDay = new JCheckBox("Επόμενη ημέρα");
     private final JButton search = UiTheme.primaryButton("Αναζήτηση");
     private final JButton book = UiTheme.primaryButton("Νέα κράτηση");
     private final JLabel status = new JLabel(" ");
     private final JLabel tripUpdate = new JLabel(" ");
     private final DefaultTableModel results = new DefaultTableModel(
             new String[] {"Δρομολόγιο", "Πωλήσεις", "Κατάστρωμα", "Αριθμημένες θέσεις",
-                    "Δίκλινες", "Τετράκλινες", "Ι.Χ.", "Μοτοσικλέτες", "Φορτηγά"}, 0) {
+                    "Δίκλινες", "Τετράκλινες", "Ι.Χ.", "Μοτοσικλέτες", "Φορτηγά",
+                    "Πλοίο", "Αναχώρηση", "Άφιξη", "Από (€)"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -57,6 +67,7 @@ public final class TripSearchPanel extends JPanel {
     private String displayedOrigin;
     private String displayedDestination;
     private BiFunction<String, String, Set<LocalDate>> routeDatesResolver;
+    private Function<String, TripDetails> tripDetailsResolver;
 
     public TripSearchPanel(List<String> ports, LocalDate initialDate) {
         this(ports, initialDate, Set.of());
@@ -85,6 +96,10 @@ public final class TripSearchPanel extends JPanel {
             clearSearch();
         });
         departureDate.setFieldName("departureDate");
+        minPassengers.setName("minPassengers");
+        minVehicles.setName("minVehicles");
+        includeNextDay.setName("includeNextDay");
+        includeNextDay.setOpaque(false);
         search.setName("searchTrips");
         status.setName("searchStatus");
         status.setForeground(UiTheme.TEXT_SECONDARY);
@@ -114,10 +129,25 @@ public final class TripSearchPanel extends JPanel {
         fields.add(labelled("Προς", destination), gbc);
 
         gbc.gridx = 3;
-        gbc.weightx = 1.3;
+        gbc.weightx = 1.2;
         fields.add(labelled("Ημερομηνία (ΗΗ/ΜΜ/ΕΕΕΕ)", departureDate), gbc);
 
         gbc.gridx = 4;
+        gbc.weightx = 0.0;
+        gbc.insets = new Insets(0, 0, 0, 8);
+        fields.add(labelled("Επιβάτες", minPassengers), gbc);
+
+        gbc.gridx = 5;
+        gbc.weightx = 0.0;
+        gbc.insets = new Insets(0, 0, 0, 8);
+        fields.add(labelled("Οχήματα", minVehicles), gbc);
+
+        gbc.gridx = 6;
+        gbc.weightx = 0.0;
+        gbc.insets = new Insets(0, 0, 4, 8);
+        fields.add(includeNextDay, gbc);
+
+        gbc.gridx = 7;
         gbc.weightx = 0.0;
         gbc.insets = new Insets(0, 0, 0, 0);
         fields.add(search, gbc);
@@ -137,11 +167,15 @@ public final class TripSearchPanel extends JPanel {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFillsViewportHeight(true);
         UiTheme.styleTable(table);
-        for (int column = 2; column < table.getColumnCount(); column++) {
+        for (int column = 2; column <= 8; column++) {
             UiTheme.rightAlignColumn(table, column);
         }
-        table.getColumnModel().getColumn(0).setPreferredWidth(150);
-        table.getColumnModel().getColumn(3).setPreferredWidth(145);
+        UiTheme.rightAlignColumn(table, 12);
+        table.getColumnModel().getColumn(0).setPreferredWidth(140);
+        table.getColumnModel().getColumn(3).setPreferredWidth(135);
+        table.getColumnModel().getColumn(9).setPreferredWidth(110);
+        table.getColumnModel().getColumn(10).setPreferredWidth(105);
+        table.getColumnModel().getColumn(11).setPreferredWidth(105);
         book.setName("bookSelectedTrip");
         book.setEnabled(false);
         table.getSelectionModel().addListSelectionListener(event -> {
@@ -224,6 +258,14 @@ public final class TripSearchPanel extends JPanel {
         refreshHighlightedDates();
     }
 
+    public void setTripDetailsResolver(Function<String, TripDetails> resolver) {
+        this.tripDetailsResolver = resolver;
+    }
+
+    public boolean isIncludeNextDay() {
+        return includeNextDay.isSelected();
+    }
+
     public void updateAvailableDates(Set<LocalDate> dates) {
         departureDate.setHighlightedDates(dates);
     }
@@ -286,17 +328,31 @@ public final class TripSearchPanel extends JPanel {
     }
 
     public void showResults(List<Availability> trips, LocalDate date) {
-        displayedTrips = List.copyOf(trips);
+        int neededPassengers = (Integer) minPassengers.getValue();
+        int neededVehicles = (Integer) minVehicles.getValue();
+        boolean filterActive = neededPassengers > 1 || neededVehicles > 0;
+        List<Availability> filtered = !filterActive ? trips : trips.stream()
+                .filter(t -> totalPassengerCapacity(t) >= neededPassengers && totalVehicleCapacity(t) >= neededVehicles)
+                .toList();
+        displayedTrips = List.copyOf(filtered);
         displayedDate = date;
-        for (Availability trip : trips) {
+        for (Availability trip : filtered) {
+            TripDetails details = tripDetailsResolver == null ? null : tripDetailsResolver.apply(trip.tripCode());
             results.addRow(new Object[] {trip.tripCode(), trip.salesOpen() ? "Ανοιχτές" : "Κλειστές",
                     trip.seats(SeatCategory.DECK), trip.seats(SeatCategory.NUMBERED_SEAT),
                     trip.seats(SeatCategory.CABIN_2_BED), trip.seats(SeatCategory.CABIN_4_BED),
                     trip.vehicles(VehicleCategory.CAR), trip.vehicles(VehicleCategory.MOTORCYCLE),
-                    trip.vehicles(VehicleCategory.TRUCK)});
+                    trip.vehicles(VehicleCategory.TRUCK),
+                    details != null ? details.shipName() : "—",
+                    details != null ? details.departureTime() : "—",
+                    details != null ? details.arrivalTime() : "—",
+                    details != null ? details.minFare() : "—"});
         }
-        if (trips.isEmpty()) {
-            if (routeDatesResolver != null) {
+        if (filtered.isEmpty()) {
+            if (!trips.isEmpty()) {
+                status.setText("Δεν βρέθηκαν δρομολόγια με επαρκείς θέσεις για " + neededPassengers
+                        + " επιβάτες και " + neededVehicles + " οχήματα.");
+            } else if (routeDatesResolver != null) {
                 Set<LocalDate> routeDates = availableDatesForCurrentRoute();
                 if (routeDates.isEmpty()) {
                     status.setText("Δεν υπάρχουν διαθέσιμα δρομολόγια για αυτή τη διαδρομή.");
@@ -312,9 +368,19 @@ public final class TripSearchPanel extends JPanel {
                 status.setText("Δεν βρέθηκαν δρομολόγια.");
             }
         } else {
-            status.setText("Δρομολόγια: " + trips.size());
+            status.setText("Δρομολόγια: " + filtered.size());
         }
         setSearching(false);
+    }
+
+    private static int totalPassengerCapacity(Availability a) {
+        return a.seats(SeatCategory.DECK) + a.seats(SeatCategory.NUMBERED_SEAT)
+                + a.seats(SeatCategory.CABIN_2_BED) * 2 + a.seats(SeatCategory.CABIN_4_BED) * 4;
+    }
+
+    private static int totalVehicleCapacity(Availability a) {
+        return a.vehicles(VehicleCategory.CAR) + a.vehicles(VehicleCategory.MOTORCYCLE)
+                + a.vehicles(VehicleCategory.TRUCK);
     }
 
     public void showSearchError() {
@@ -331,6 +397,9 @@ public final class TripSearchPanel extends JPanel {
         destination.setEnabled(!searching);
         swapPorts.setEnabled(!searching);
         departureDate.setEnabled(!searching);
+        minPassengers.setEnabled(!searching);
+        minVehicles.setEnabled(!searching);
+        includeNextDay.setEnabled(!searching);
         search.setEnabled(!searching);
     }
 }

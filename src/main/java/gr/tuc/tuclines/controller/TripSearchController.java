@@ -54,12 +54,17 @@ public final class TripSearchController {
         if (statusListener == null || activeSearch != null) {
             return;
         }
+        boolean includeNextDay = view.isIncludeNextDay();
         view.showLoading();
         activeSearch = new SwingWorker<>() {
             @Override
             protected List<Availability> doInBackground() throws Exception {
+                var codes = new java.util.LinkedHashSet<>(trips.findTripCodes(origin, destination, departureDate));
+                if (includeNextDay) {
+                    codes.addAll(trips.findTripCodes(origin, destination, departureDate.plusDays(1)));
+                }
                 var results = new ArrayList<Availability>();
-                for (String code : trips.findTripCodes(origin, destination, departureDate)) {
+                for (String code : codes) {
                     if (isCancelled()) {
                         break;
                     }

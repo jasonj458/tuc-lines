@@ -5,8 +5,10 @@ import gr.tuc.tuclines.model.booking.BookingStatus;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -217,8 +219,34 @@ public class AgencyRequestService {
             }
         }
         reservations.values().removeIf(reservation -> reservation.booking == null);
+        for (AgencyRequest stored : List.copyOf(daos.getAgencyRequestDAO().findAll())) {
+            if (stored.getRequestType() != AgencyRequestType.SETTLEMENT) {
+                daos.getAgencyRequestDAO().delete(stored.getRequestId());
+            }
+        }
         processed.clear();
         // Οι εγγεγραμμένες εξοφλήσεις παραμένουν στο πορτοφόλι και κρατούν το αναγνωριστικό τους.
+    }
+
+    public synchronized List<AgencyRequestResult> pendingResults() {
+        return daos.getAgencyRequestDAO().pendingResults();
+    }
+
+    public synchronized void markResultsPosted(Collection<String> requestIds) {
+        daos.getAgencyRequestDAO().markResultsPosted(requestIds);
+    }
+
+    public synchronized void creditNoShowPortFees(Booking booking, List<Ticket> noShows) {
+        if (booking == null || booking.getAgency() == null || noShows == null || noShows.isEmpty()) {
+            return;
+        }
+        BigDecimal portFees = BigDecimal.ZERO;
+        for (Ticket ticket : noShows) {
+            portFees = portFees.add(ticket.getPortFee());
+        }
+        if (portFees.signum() > 0) {
+            addDebt(booking.getAgency(), portFees.negate());
+        }
     }
 
     /**
@@ -244,17 +272,31 @@ public class AgencyRequestService {
         }
         for (AgencyRequest request : ordered) {
             AgencyRequestResult result;
+            boolean alreadySaved = false;
+            Runnable rollback = () -> { };
             try {
-                result = handle(request);
+                Outcome outcome = handleWithRollback(request);
+                result = outcome.result();
+                alreadySaved = outcome.alreadySaved();
+                rollback = outcome.rollback();
             } catch (BookingException e) {
                 result = rejected(request, e.getMessage());
             } catch (RuntimeException e) {
                 // Π.χ. λάθος στοιχεία επιβάτη: το αίτημα απορρίπτεται, η προσομοίωση συνεχίζει.
                 result = rejected(request, "Μη έγκυρο αίτημα: " + e.getMessage());
             }
-            request.setStatus(result.status() == AgencyRequestResult.Status.ACCEPTED
-                    ? AgencyRequestStatus.ACCEPTED : AgencyRequestStatus.REJECTED);
-            daos.getAgencyRequestDAO().save(request.getRequestId(), request);
+            if (!alreadySaved) {
+                AgencyRequestStatus previousStatus = request.getStatus();
+                request.setStatus(result.status() == AgencyRequestResult.Status.ACCEPTED
+                        ? AgencyRequestStatus.ACCEPTED : AgencyRequestStatus.REJECTED);
+                try {
+                    daos.getAgencyRequestDAO().saveWithResult(request, result, false);
+                } catch (RuntimeException saveFailure) {
+                    request.setStatus(previousStatus);
+                    rollback.run();
+                    throw saveFailure;
+                }
+            }
             processed.add(request.getRequestId());
             results.add(result);
         }
@@ -298,27 +340,29 @@ public class AgencyRequestService {
 
     // ---------------------------------------------------------------- τα τέσσερα είδη
 
-    private AgencyRequestResult handle(AgencyRequest request) throws BookingException {
+    private record Outcome(AgencyRequestResult result, boolean alreadySaved, Runnable rollback) {
+        static Outcome of(AgencyRequestResult result) {
+            return new Outcome(result, false, () -> { });
+        }
+    }
+
+    private Outcome handleWithRollback(AgencyRequest request) throws BookingException {
         AgencyRequestDetails details = request.getDetails();
         if (details == null) {
-            return rejected(request, "Ελλιπές αίτημα");
+            return Outcome.of(rejected(request, "Ελλιπές αίτημα"));
         }
         if (details.problem() != null) {
-            return rejected(request, details.problem());
+            return Outcome.of(rejected(request, details.problem()));
         }
         if (request.getRequestType() == null) {
-            return rejected(request, "Άγνωστο είδος αιτήματος");
+            return Outcome.of(rejected(request, "Άγνωστο είδος αιτήματος"));
         }
-        switch (request.getRequestType()) {
-            case BOOK:
-                return reserve(request, details);
-            case ISSUE:
-                return issue(request, details);
-            case CANCEL:
-                return cancel(request, details);
-            default:
-                return settlement(request, details);
-        }
+        return switch (request.getRequestType()) {
+            case BOOK -> Outcome.of(reserve(request, details));
+            case ISSUE -> issueWithRollback(request, details);
+            case CANCEL -> cancelWithRollback(request, details);
+            default -> settlementWithRollback(request, details);
+        };
     }
 
     private AgencyRequestResult reserve(AgencyRequest request, AgencyRequestDetails details) throws BookingException {
@@ -365,14 +409,14 @@ public class AgencyRequestService {
                 debt(agency), now());
     }
 
-    private AgencyRequestResult issue(AgencyRequest request, AgencyRequestDetails details) throws BookingException {
+    private Outcome issueWithRollback(AgencyRequest request, AgencyRequestDetails details) throws BookingException {
         Agency agency = request.getAgency();
         Reservation r = find(agency, details.agencyRef());
         if (r == null) {
-            return rejectedByChain(request, AgencyRequestType.ISSUE, agency);
+            return Outcome.of(rejectedByChain(request, AgencyRequestType.ISSUE, agency));
         }
         if (r.booking != null) {
-            return rejected(request, "Τα εισιτήρια της " + details.agencyRef() + " έχουν ήδη εκδοθεί");
+            return Outcome.of(rejected(request, "Τα εισιτήρια της " + details.agencyRef() + " έχουν ήδη εκδοθεί"));
         }
         List<Passenger> passengers = details.passengers();
         requireFitsReservation(r, passengers, details.vehicles());
@@ -402,7 +446,7 @@ public class AgencyRequestService {
         Optional<String> rejection = checks.check(facts(AgencyRequestType.ISSUE, agency, true,
                 inventory.availability(r.trip.getTripCode()).salesOpen(), 0, 0, charge));
         if (rejection.isPresent()) {
-            return rejected(request, rejection.get());
+            return Outcome.of(rejected(request, rejection.get()));
         }
 
         // Η κράτηση και τα εισιτήρια, με τις τιμές του πρακτορείου.
@@ -440,19 +484,40 @@ public class AgencyRequestService {
 
         // Οι μονάδες που χρησιμοποιούν οι επιβάτες μένουν πουλημένες, οι αχρησιμοποίητες ελευθερώνονται.
         BigDecimal debit = charge;
+        BigDecimal beforeDebt = debt(agency);
+        Runnable rollbackBooking = () -> {
+            r.booking = null;
+            try {
+                daos.getBookingDAO().delete(r.bookingCode);
+            } catch (RuntimeException ignored) { }
+            agency.removeBooking(booking);
+            r.passengers.clear();
+            r.vehicles.clear();
+            r.cabinOf.clear();
+            r.withoutSeat.clear();
+            try {
+                agency.getWallet().setCurrentDebt(beforeDebt);
+                daos.getAgencyDAO().save(agency.getAgencyCode(), agency);
+            } catch (RuntimeException ignored) { }
+        };
+        AgencyRequestStatus prevReqStatus = request.getStatus();
+        AgencyRequestResult[] accepted = new AgencyRequestResult[1];
         try {
             inventory.settle(r.hold.holdId(), unitsOf(r, tickets), () -> {
                 if (!booking.confirmForAgency()) {
                     throw new BookingException("Η δέσμευση έληξε", BookingException.Reason.HOLD_EXPIRED);
                 }
+                r.booking = booking;
+                save(r);
                 addDebt(agency, debit);
+                accepted[0] = AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode,
+                        debit, debt(agency), now());
+                request.setStatus(AgencyRequestStatus.ACCEPTED);
+                daos.getAgencyRequestDAO().saveWithResult(request, accepted[0], false);
             });
         } catch (BookingException | RuntimeException e) {
-            agency.removeBooking(booking);            // καμία μισή κράτηση στο πρακτορείο
-            r.passengers.clear();
-            r.vehicles.clear();
-            r.cabinOf.clear();
-            r.withoutSeat.clear();
+            request.setStatus(prevReqStatus);
+            rollbackBooking.run();
             if (e instanceof BookingException be) {
                 if (be.reason() == BookingException.Reason.HOLD_NOT_FOUND
                         || be.reason() == BookingException.Reason.HOLD_EXPIRED) {
@@ -463,54 +528,53 @@ public class AgencyRequestService {
             }
             throw (RuntimeException) e;
         }
-        r.booking = booking;
-        save(r);
         daos.getBookingDAO().deleteAgencyHold(r.bookingCode);
-        return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, charge, debt(agency), now());
+        return new Outcome(accepted[0], true, rollbackBooking);
     }
 
-    private AgencyRequestResult cancel(AgencyRequest request, AgencyRequestDetails details) throws BookingException {
+    private Outcome cancelWithRollback(AgencyRequest request, AgencyRequestDetails details) throws BookingException {
         Agency agency = request.getAgency();
         Reservation r = find(agency, details.agencyRef());
         if (r == null) {
-            return rejectedByChain(request, AgencyRequestType.CANCEL, agency);
+            return Outcome.of(rejectedByChain(request, AgencyRequestType.CANCEL, agency));
         }
         Optional<String> rejection = checks.check(facts(AgencyRequestType.CANCEL, agency, true, true, 0, 0,
                 BigDecimal.ZERO));
         if (rejection.isPresent()) {
-            return rejected(request, rejection.get());
+            return Outcome.of(rejected(request, rejection.get()));
         }
         boolean whole = details.passengerIndexes().isEmpty() && details.vehicleIndexes().isEmpty();
         if (r.booking == null) {
             if (!now().isBefore(r.hold.expiresAt())) {
                 discardHold(r);
-                return rejected(request, "Η δέσμευση έληξε");
+                return Outcome.of(rejected(request, "Η δέσμευση έληξε"));
             }
             if (!whole) {
-                return rejected(request, "Δεν έχουν εκδοθεί εισιτήρια για μερική ακύρωση");
+                return Outcome.of(rejected(request, "Δεν έχουν εκδοθεί εισιτήρια για μερική ακύρωση"));
             }
             releaseQuietly(r);
-            return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, BigDecimal.ZERO.setScale(2),
-                    debt(agency), now());
+            return Outcome.of(AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode,
+                    BigDecimal.ZERO.setScale(2), debt(agency), now()));
         }
         r.trip.refreshCheckIn(DEFAULT_CONFIG);
         if (r.trip.getStatus() != TripStatus.SCHEDULED && r.trip.getStatus() != TripStatus.CHECK_IN_OPEN
                 && r.trip.getStatus() != TripStatus.DELAYED) {
-            return rejected(request, "Η ακύρωση δεν επιτρέπεται πια για αυτό το δρομολόγιο");
+            return Outcome.of(rejected(request, "Η ακύρωση δεν επιτρέπεται πια για αυτό το δρομολόγιο"));
         }
-        List<Ticket> toCancel = whole ? active(r) : selected(r, details);
+        List<Ticket> activeBefore = active(r);
+        List<Ticket> toCancel = whole ? activeBefore : selected(r, details);
         if (toCancel.isEmpty()) {
-            return rejected(request, "Δεν υπάρχουν ενεργά εισιτήρια για ακύρωση");
+            return Outcome.of(rejected(request, "Δεν υπάρχουν ενεργά εισιτήρια για ακύρωση"));
         }
         if (toCancel.stream().anyMatch(Ticket::isCheckedIn)) {
-            return rejected(request, "Η ακύρωση περιλαμβάνει εισιτήριο που έχει ήδη κάνει check-in");
+            return Outcome.of(rejected(request, "Η ακύρωση περιλαμβάνει εισιτήριο που έχει ήδη κάνει check-in"));
         }
         for (Map.Entry<Integer, VehicleTicket> vehicle : r.vehicles.entrySet()) {
             VehicleTicket ticket = vehicle.getValue();
             if (ticket.getStatus() == TicketStatus.ACTIVE && !toCancel.contains(ticket)
                     && toCancel.contains(ticket.getDriver())) {
-                return rejected(request, "Ο οδηγός του οχήματος " + ticket.getLicensePlate()
-                        + " δεν ακυρώνεται χωρίς το όχημα");
+                return Outcome.of(rejected(request, "Ο οδηγός του οχήματος " + ticket.getLicensePlate()
+                        + " δεν ακυρώνεται χωρίς το όχημα"));
             }
         }
 
@@ -519,45 +583,150 @@ public class AgencyRequestService {
         for (Ticket ticket : toCancel) {
             credit = credit.add(net(r, ticket, refunds.refund(ticket, r.trip, now)));
         }
-        List<Ticket> remaining = new ArrayList<>(active(r));
+        List<Ticket> remaining = new ArrayList<>(activeBefore);
         remaining.removeAll(toCancel);
-        boolean onlyInfantsLeft = !remaining.isEmpty() && remaining.stream().allMatch(r.withoutSeat::contains);
-        if (onlyInfantsLeft) {
-            return rejected(request, "Βρέφος χωρίς θέση δεν ταξιδεύει χωρίς συνοδό· ακυρώστε και το βρέφος");
+        List<PassengerTicket> remainingPassengers = remaining.stream()
+                .filter(PassengerTicket.class::isInstance).map(PassengerTicket.class::cast).toList();
+        boolean hasRemainingInfant = remainingPassengers.stream()
+                .anyMatch(p -> p.getPassengerCategory() == PassengerCategory.INFANT);
+        boolean hasRemainingAdult = remainingPassengers.stream()
+                .anyMatch(p -> p.getPassengerCategory() != PassengerCategory.INFANT
+                        && p.getPassengerCategory() != PassengerCategory.CHILD);
+        if (hasRemainingInfant && !hasRemainingAdult) {
+            return Outcome.of(rejected(request, "Βρέφος δεν ταξιδεύει χωρίς ενήλικο συνοδό· ακυρώστε και το βρέφος"));
         }
-        BigDecimal total = credit;
-        inventory.settle(r.hold.holdId(), unitsOf(r, remaining), () -> {
-            try {
-                r.booking.cancelTickets(toCancel);
-            } catch (IllegalStateException e) {
-                throw new BookingException("Η ακύρωση δεν επιτρέπεται πια", BookingException.Reason.NOT_CANCELLABLE);
+
+        long activePassengersBefore = activeBefore.stream().filter(PassengerTicket.class::isInstance).count();
+        Map<PassengerTicket, BigDecimal> repricedDiscounts = new LinkedHashMap<>();
+        BigDecimal grossClawback = BigDecimal.ZERO;
+        if (activePassengersBefore >= 10 && !remainingPassengers.isEmpty() && remainingPassengers.size() < 10) {
+            LocalDate depDate = r.trip.getOriginalDepartureDateTime().toLocalDate();
+            List<PassengerRequest> repriceRequests = new ArrayList<>(remainingPassengers.size());
+            for (PassengerTicket pt : remainingPassengers) {
+                repriceRequests.add(new PassengerRequest(pt.getFullName(),
+                        syntheticBirthDate(pt.getPassengerCategory(), depDate),
+                        pt.getPassengerCategory(), pt.getSeatCategory(), pt.getDiscountDocumentNumber(),
+                        pt.getSpecialNeeds()));
             }
-            addDebt(agency, total.negate());
-        });
-        save(r);
-        return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, credit.negate(), debt(agency), now);
+            var repricingReq = new PricingRequest(r.trip.getTripCode(), r.trip.getRoute().getRouteCode(),
+                    depDate, repriceRequests, List.of(), null);
+            PriceQuote quote = pricing instanceof TariffPricingService tariffs
+                    ? tariffs.quote(repricingReq, false) : pricing.quote(repricingReq);
+            for (int i = 0; i < remainingPassengers.size(); i++) {
+                PassengerTicket pt = remainingPassengers.get(i);
+                PriceQuote.PassengerPrice line = quote.passengers().get(i);
+                BigDecimal lockedFare = pt.getFare();
+                BigDecimal newDiscount = line.fare().compareTo(lockedFare) == 0
+                        ? line.discount()
+                        : (line.fare().signum() == 0 ? BigDecimal.ZERO
+                                : line.discount().multiply(lockedFare)
+                                        .divide(line.fare(), 2, RoundingMode.HALF_UP)
+                                        .min(lockedFare));
+                if (newDiscount.compareTo(pt.getDiscountAmount()) < 0) {
+                    repricedDiscounts.put(pt, newDiscount);
+                    grossClawback = grossClawback.add(pt.getDiscountAmount().subtract(newDiscount));
+                }
+            }
+        }
+        BigDecimal netClawback = grossClawback.multiply(BigDecimal.ONE.subtract(rate(agency)))
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal netCredit = credit.subtract(netClawback);
+
+        BookingStatus prevBookingStatus = r.booking.getStatus();
+        Map<Ticket, TicketStatus> prevStatuses = new HashMap<>();
+        r.booking.getTickets().forEach(t -> prevStatuses.put(t, t.getStatus()));
+        Map<PassengerTicket, BigDecimal> prevDiscounts = new HashMap<>();
+        repricedDiscounts.keySet().forEach(pt -> prevDiscounts.put(pt, pt.getDiscountAmount()));
+        BigDecimal beforeDebt = debt(agency);
+
+        AgencyRequestStatus prevReqStatus = request.getStatus();
+        Runnable restoreState = () -> {
+            request.setStatus(prevReqStatus);
+            r.booking.restoreStatus(prevBookingStatus);
+            prevStatuses.forEach(Ticket::restoreStatus);
+            prevDiscounts.forEach((pt, oldDiscount) ->
+                    pt.setPrice(pt.getFare(), oldDiscount, pt.getPortFee(), pt.getServiceFee()));
+            r.booking.recalculateTotal();
+            try {
+                save(r);
+            } catch (RuntimeException ignored) { }
+            try {
+                agency.getWallet().setCurrentDebt(beforeDebt);
+                daos.getAgencyDAO().save(agency.getAgencyCode(), agency);
+            } catch (RuntimeException ignored) { }
+        };
+
+        AgencyRequestResult[] accepted = new AgencyRequestResult[1];
+        try {
+            inventory.settle(r.hold.holdId(), unitsOf(r, remaining), () -> {
+                try {
+                    r.booking.cancelTickets(toCancel);
+                } catch (IllegalStateException e) {
+                    throw new BookingException("Η ακύρωση δεν επιτρέπεται πια", BookingException.Reason.NOT_CANCELLABLE);
+                }
+                repricedDiscounts.forEach((pt, newDiscount) ->
+                        pt.setPrice(pt.getFare(), newDiscount, pt.getPortFee(), pt.getServiceFee()));
+                r.booking.recalculateTotal();
+                save(r);
+                addDebt(agency, netCredit.negate());
+                accepted[0] = AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode,
+                        netCredit.negate(), debt(agency), now);
+                request.setStatus(AgencyRequestStatus.ACCEPTED);
+                daos.getAgencyRequestDAO().saveWithResult(request, accepted[0], false);
+            });
+        } catch (BookingException | RuntimeException e) {
+            restoreState.run();
+            throw e;
+        }
+        return new Outcome(accepted[0], true, restoreState);
     }
 
-    private AgencyRequestResult settlement(AgencyRequest request, AgencyRequestDetails details) {
+    private Outcome settlementWithRollback(AgencyRequest request, AgencyRequestDetails details) {
         Agency agency = request.getAgency();
         Optional<String> rejection = checks.check(facts(AgencyRequestType.SETTLEMENT, agency, false, false, 0, 0,
                 BigDecimal.ZERO));
         if (rejection.isPresent()) {
-            return rejected(request, rejection.get());
+            return Outcome.of(rejected(request, rejection.get()));
         }
         if (details.amount() == null || details.amount().signum() <= 0) {
-            return rejected(request, "Μη έγκυρο ποσό εξόφλησης");
+            return Outcome.of(rejected(request, "Μη έγκυρο ποσό εξόφλησης"));
         }
         String ref = details.paymentReference() == null ? null : details.paymentReference().strip();
         String refKey = agency.getAgencyCode() + "/" + (ref == null || ref.isEmpty()
                 ? request.getRequestId() : ref);
         if (settledReferences.contains(refKey)) {
-            return rejected(request, "Ο κωδικός εξόφλησης έχει ήδη καταχωριστεί");
+            return Outcome.of(rejected(request, "Ο κωδικός εξόφλησης έχει ήδη καταχωριστεί"));
         }
+        BigDecimal beforeDebt = debt(agency);
         addDebt(agency, details.amount().negate());     // υπερπληρωμή: αρνητική οφειλή = προπληρωμή (κανόνας 18)
         settledReferences.add(refKey);
-        return AgencyRequestResult.accepted(request.getRequestId(), null, details.amount().negate(), debt(agency),
-                now());
+        AgencyRequestStatus prevReqStatus = request.getStatus();
+        AgencyRequestResult accepted = AgencyRequestResult.accepted(request.getRequestId(), null,
+                details.amount().negate(), debt(agency), now());
+        Runnable rollback = () -> {
+            request.setStatus(prevReqStatus);
+            settledReferences.remove(refKey);
+            try {
+                agency.getWallet().setCurrentDebt(beforeDebt);
+                daos.getAgencyDAO().save(agency.getAgencyCode(), agency);
+            } catch (RuntimeException ignored) { }
+        };
+        try {
+            request.setStatus(AgencyRequestStatus.ACCEPTED);
+            daos.getAgencyRequestDAO().saveWithResult(request, accepted, false);
+        } catch (RuntimeException failure) {
+            rollback.run();
+            throw failure;
+        }
+        return new Outcome(accepted, true, rollback);
+    }
+
+    private static LocalDate syntheticBirthDate(PassengerCategory category, LocalDate departureDate) {
+        return switch (category) {
+            case INFANT -> departureDate.minusYears(1);
+            case CHILD -> departureDate.minusYears(8);
+            default -> departureDate.minusYears(30);
+        };
     }
 
     // ---------------------------------------------------------------- έλεγχοι και ποσά
@@ -589,9 +758,13 @@ public class AgencyRequestService {
         Set<Integer> indexes = new HashSet<>();
         Map<String, Integer> perUnit = new HashMap<>();       // "γραμμή" ή "γραμμή/καμπίνα" → επιβάτες
         int infants = 0;
+        boolean hasAdult = false;
         for (Passenger p : passengers) {
             if (!indexes.add(p.index())) {
                 throw new IllegalArgumentException("ο επιβάτης " + p.index() + " υπάρχει δύο φορές");
+            }
+            if (p.category() != PassengerCategory.INFANT && p.category() != PassengerCategory.CHILD) {
+                hasAdult = true;
             }
             Integer line = p.accommodationIndex();
             if (line == null) {
@@ -600,6 +773,9 @@ public class AgencyRequestService {
                 }
                 infants++;
                 continue;
+            }
+            if (p.category() == PassengerCategory.INFANT) {
+                throw new IllegalArgumentException("Τα βρέφη ταξιδεύουν χωρίς θέση ή κλίνη");
             }
             if (line < 0 || line >= lines.size()) {
                 throw new IllegalArgumentException("ο επιβάτης " + p.index() + " δείχνει σε άγνωστη γραμμή θέσεων");
@@ -615,6 +791,9 @@ public class AgencyRequestService {
             } else if (perUnit.merge(String.valueOf(line), 1, Integer::sum) > reserved.quantity()) {
                 throw new IllegalArgumentException("περισσότεροι επιβάτες από τις δεσμευμένες θέσεις");
             }
+        }
+        if (infants > 0 && !hasAdult) {
+            throw new IllegalArgumentException("Βρέφος δεν ταξιδεύει χωρίς ενήλικο συνοδό");
         }
         if (infants > r.reserved.infantsWithoutSeat()) {
             throw new IllegalArgumentException("περισσότερα βρέφη χωρίς θέση από όσα δηλώθηκαν");
@@ -644,7 +823,8 @@ public class AgencyRequestService {
         Map<String, List<Integer>> cabinOccupants = new HashMap<>();
         for (int i = 0; i < passengers.size(); i++) {
             Passenger p = passengers.get(i);
-            if (p.accommodationIndex() != null && p.cabinNo() != null && isCabin(seatOf(r, p))) {
+            if (p.category() != PassengerCategory.INFANT && p.accommodationIndex() != null
+                    && p.cabinNo() != null && isCabin(seatOf(r, p))) {
                 cabinOccupants.computeIfAbsent(p.accommodationIndex() + "/" + p.cabinNo(), ignored -> new ArrayList<>())
                         .add(i);
             }
@@ -653,7 +833,9 @@ public class AgencyRequestService {
         for (int i = 0; i < passengers.size(); i++) {
             Passenger p = passengers.get(i);
             PriceQuote.PassengerPrice line = quote.passengers().get(i);
-            if (p.accommodationIndex() != null && p.cabinNo() != null && isCabin(seatOf(r, p))) {
+            if (p.category() == PassengerCategory.INFANT) {
+                prices.add(new BigDecimal[] {BigDecimal.ZERO.setScale(2), BigDecimal.ZERO.setScale(2), line.portFee()});
+            } else if (p.accommodationIndex() != null && p.cabinNo() != null && isCabin(seatOf(r, p))) {
                 List<Integer> group = cabinOccupants.get(p.accommodationIndex() + "/" + p.cabinNo());
                 BigDecimal share = BigDecimal.valueOf(group.size());
                 BigDecimal fareEach = line.fare().divide(share, 2, RoundingMode.DOWN);

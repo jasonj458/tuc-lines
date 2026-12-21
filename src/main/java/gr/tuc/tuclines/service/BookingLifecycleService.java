@@ -2,6 +2,7 @@ package gr.tuc.tuclines.service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -30,6 +31,7 @@ import gr.tuc.tuclines.interfaces.PassengerRequest;
 import gr.tuc.tuclines.interfaces.PaymentReceipt;
 import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.PaymentService;
+import gr.tuc.tuclines.interfaces.PendingServiceCallDAO;
 import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.interfaces.PendingBooking;
 import gr.tuc.tuclines.interfaces.PriceDifference;
@@ -52,13 +54,19 @@ import gr.tuc.tuclines.model.booking.TransactionStatus;
 import gr.tuc.tuclines.model.booking.TransactionType;
 import gr.tuc.tuclines.model.booking.VehicleTicket;
 import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.ShipSeatCapacity;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
+import gr.tuc.tuclines.model.operations.ExternalService;
+import gr.tuc.tuclines.model.operations.PendingServiceCall;
+import gr.tuc.tuclines.model.operations.ServiceCallStatus;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.users.Customer;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 import gr.tuc.tuclines.model.users.User;
 import gr.tuc.tuclines.policy.FullRefundPolicy;
 import gr.tuc.tuclines.policy.RefundPolicy;
+import gr.tuc.tuclines.policy.StandardRefundPolicy;
 import gr.tuc.tuclines.service.builder.CustomerBookingBuilder;
 import gr.tuc.tuclines.service.builder.PassengerData;
 import gr.tuc.tuclines.service.builder.VehicleData;
@@ -98,11 +106,14 @@ public class BookingLifecycleService implements BookingService {
     private final TripDAO trips;
     private final BookingDAO bookings;
     private final UserDAO users;
+    private final PendingServiceCallDAO pendingCalls;
     private final InventoryService inventory;
     private final PricingService pricing;
     private final PaymentService payments;
     private final RefundPolicy refundPolicy;
+    private final SystemConfig config;
     private final RefundPolicy tripCancellationRefund = new FullRefundPolicy();
+    private java.util.function.BiConsumer<Booking, List<Ticket>> agencyNoShowHandler = (b, t) -> { };
 
     private record UnresolvedAttempt(UUID id, TransactionType type, BigDecimal amount,
             PaymentReceipt capturedPayment, UUID reversalId) {
@@ -118,19 +129,30 @@ public class BookingLifecycleService implements BookingService {
 
     public BookingLifecycleService(DAOFactory daos, InventoryService inventory, PricingService pricing,
             PaymentService payments, RefundPolicy refundPolicy) {
+        this(daos, inventory, pricing, payments, refundPolicy, new SystemConfig(5, 3, 30));
+    }
+
+    public BookingLifecycleService(DAOFactory daos, InventoryService inventory, PricingService pricing,
+            PaymentService payments, RefundPolicy refundPolicy, SystemConfig config) {
         this.trips = daos.getTripDAO();
         this.bookings = daos.getBookingDAO();
         this.users = daos.getUserDAO();
+        this.pendingCalls = daos.getPendingServiceCallDAO();
         this.inventory = Objects.requireNonNull(inventory, "inventory");
         this.pricing = Objects.requireNonNull(pricing, "pricing");
         this.payments = Objects.requireNonNull(payments, "payments");
         this.refundPolicy = Objects.requireNonNull(refundPolicy, "refundPolicy");
+        this.config = config == null ? new SystemConfig(5, 3, 30) : config;
         if (inventory instanceof TripInventoryService service) {
             for (Booking booking : bookings.findAll()) {
                 bookings.customerRecovery(booking.getBookingCode())
                         .ifPresent(saved -> recover(service, booking, saved));
             }
         }
+    }
+
+    public synchronized void setAgencyNoShowHandler(java.util.function.BiConsumer<Booking, List<Ticket>> handler) {
+        this.agencyNoShowHandler = handler == null ? (b, t) -> { } : handler;
     }
 
     private void recover(TripInventoryService service, Booking booking, BookingDAO.CustomerRecovery saved) {
@@ -392,36 +414,54 @@ public class BookingLifecycleService implements BookingService {
             if (booking.getAgency() != null) {
                 continue;       // κρατήσεις πρακτορείων: πίστωση στο wallet από το AgencyRequestService
             }
-            String code = booking.getBookingCode();
-            try {
-                if (unresolved.containsKey(code)) {
-                    throw unresolvedError();
-                }
-                BigDecimal amount = BigDecimal.ZERO;
-                for (Ticket ticket : booking.getTickets()) {
-                    if (ticket.getStatus() != TicketStatus.CANCELLED) {     // ACTIVE και NO_SHOW
-                        amount = amount.add(tripCancellationRefund.refund(ticket, trip, now()));
-                    }
-                }
-                BigDecimal refundAmount = amount;
-                InventoryService.Settlement refundAll = () -> {
-                    if (refundAmount.signum() > 0) {
-                        refund(booking, refundAmount, "Ακύρωση δρομολογίου");
-                    }
-                };
-                Tracking tracked = tracking.get(code);
-                if (tracked != null) {
-                    inventory.settle(tracked.hold.holdId(), Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
-                } else {
-                    refundAll.run();            // χωρίς δέσμευση στο απόθεμα: μόνο η επιστροφή
-                }
-                booking.tripCancelled();
-                save(booking);
-            } catch (BookingException failure) {
-                failed.add(code);
+            if (!refundSingleCancelledBooking(booking, trip)) {
+                failed.add(booking.getBookingCode());
             }
         }
         return failed;
+    }
+
+    /** Επαναλαμβάνει την επιστροφή για μία κράτηση ακυρωμένου δρομολογίου. */
+    public synchronized boolean retryCancelledBookingRefund(String bookingCode) {
+        Booking booking = bookings.findById(bookingCode).orElse(null);
+        if (booking == null || booking.getStatus() != BookingStatus.CONFIRMED
+                || booking.getTrip().getStatus() != TripStatus.CANCELLED
+                || booking.getAgency() != null) {
+            return true;
+        }
+        return refundSingleCancelledBooking(booking, booking.getTrip());
+    }
+
+    private boolean refundSingleCancelledBooking(Booking booking, Trip trip) {
+        String code = booking.getBookingCode();
+        try {
+            if (unresolved.containsKey(code)) {
+                throw unresolvedError();
+            }
+            BigDecimal amount = BigDecimal.ZERO;
+            for (Ticket ticket : booking.getTickets()) {
+                if (ticket.getStatus() != TicketStatus.CANCELLED) {     // ACTIVE και NO_SHOW
+                    amount = amount.add(tripCancellationRefund.refund(ticket, trip, now()));
+                }
+            }
+            BigDecimal refundAmount = amount;
+            InventoryService.Settlement refundAll = () -> {
+                if (refundAmount.signum() > 0) {
+                    refund(booking, refundAmount, "Ακύρωση δρομολογίου");
+                }
+            };
+            Tracking tracked = tracking.get(code);
+            if (tracked != null) {
+                inventory.settle(tracked.hold.holdId(), Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
+            } else {
+                refundAll.run();            // χωρίς δέσμευση στο απόθεμα: μόνο η επιστροφή
+            }
+            booking.tripCancelled();
+            save(booking);
+            return true;
+        } catch (BookingException failure) {
+            return false;
+        }
     }
 
     // ---------------- UC-08: ακύρωση ----------------
@@ -617,7 +657,7 @@ public class BookingLifecycleService implements BookingService {
             throw new BookingException("Το εισιτήριο έχει ήδη κάνει check-in και δεν μπορεί να τροποποιηθεί.",
                     Reason.NOT_MODIFIABLE);
         }
-        BigDecimal due = amountDue(newPrices(booking, ticket, newCategory));
+        BigDecimal due = categoryChangeDue(booking, newPrices(booking, ticket, newCategory));
         return new PriceDifference(bookingCode, ticketNumber, newCategory, due);
     }
 
@@ -635,7 +675,7 @@ public class BookingLifecycleService implements BookingService {
         }
         SeatCategory newCategory = acceptedQuote.requestedCategory();
         Map<PassengerTicket, PriceQuote.PassengerPrice> prices = newPrices(booking, ticket, newCategory);
-        BigDecimal due = amountDue(prices);
+        BigDecimal due = categoryChangeDue(booking, prices);
         if (due.compareTo(acceptedQuote.amountDue()) != 0) {
             throw new BookingException("Η διαφορά τιμής άλλαξε· χρειάζεται νέα επιβεβαίωση.", Reason.PRICE_CHANGED);
         }
@@ -658,13 +698,216 @@ public class BookingLifecycleService implements BookingService {
         });
         // Νέες τιμές σε όλους τους ενεργούς επιβάτες (ένα κουπόνι μπορεί να μοιραστεί αλλιώς).
         ticket.setSeatCategory(newCategory);
+        if (newCategory != SeatCategory.NUMBERED_SEAT && ticket.getSeatNumber() != null
+                && !ticket.getSeatNumber().startsWith("CABIN_")) {
+            ticket.setSeatNumber(null);
+        }
         prices.keySet().stream().filter(p -> p == ticket || cabinTags.containsKey(p)
                 || (p.getSeatNumber() != null && p.getSeatNumber().startsWith("CABIN_")))
                 .forEach(p -> p.setSeatNumber(cabinTags.get(p)));
         prices.forEach((p, price) -> p.setPrice(price.fare(), price.discount(), price.portFee(), price.serviceFee()));
+        assignNumberedSeats(booking);
         booking.recalculateTotal();
         save(booking);
         return summary(booking);
+    }
+
+    @Override
+    public synchronized PriceDifference quotePassengerCategoryChange(String bookingCode, String ticketNumber,
+            PassengerCategory newCategory, String discountDocumentNumber) throws BookingException {
+        if (newCategory == null) {
+            throw invalid("Λείπει η νέα κατηγορία επιβάτη.");
+        }
+        Booking booking = findIssued(bookingCode, Reason.NOT_MODIFIABLE);
+        PassengerTicket ticket = passengerTicket(booking, ticketNumber);
+        if (ticket.isCheckedIn()) {
+            throw new BookingException("Το εισιτήριο έχει ήδη κάνει check-in και δεν μπορεί να τροποποιηθεί.",
+                    Reason.NOT_MODIFIABLE);
+        }
+        validatePassengerCategoryTarget(booking, ticket, newCategory);
+        Map<PassengerTicket, PriceQuote.PassengerPrice> prices = newPricesForPassengerCategory(
+                booking, ticket, newCategory, discountDocumentNumber);
+        BigDecimal due = categoryChangeDue(booking, prices);
+        return new PriceDifference(bookingCode, ticketNumber, ticket.getSeatCategory(), due);
+    }
+
+    @Override
+    public synchronized BookingSummary changePassengerCategory(String bookingCode, String ticketNumber,
+            PassengerCategory newCategory, String discountDocumentNumber, BigDecimal acceptedDue)
+            throws BookingException {
+        if (newCategory == null || acceptedDue == null) {
+            throw invalid("Λείπουν τα στοιχεία αλλαγής κατηγορίας επιβάτη.");
+        }
+        Booking booking = findIssued(bookingCode, Reason.NOT_MODIFIABLE);
+        PassengerTicket ticket = passengerTicket(booking, ticketNumber);
+        if (ticket.isCheckedIn()) {
+            throw new BookingException("Το εισιτήριο έχει ήδη κάνει check-in και δεν μπορεί να τροποποιηθεί.",
+                    Reason.NOT_MODIFIABLE);
+        }
+        validatePassengerCategoryTarget(booking, ticket, newCategory);
+        Map<PassengerTicket, PriceQuote.PassengerPrice> prices = newPricesForPassengerCategory(
+                booking, ticket, newCategory, discountDocumentNumber);
+        BigDecimal due = categoryChangeDue(booking, prices);
+        if (due.compareTo(acceptedDue) != 0) {
+            throw new BookingException("Η διαφορά τιμής άλλαξε· χρειάζεται νέα επιβεβαίωση.", Reason.PRICE_CHANGED);
+        }
+        String cleanedDoc = discountDocumentNumber == null || discountDocumentNumber.isBlank()
+                ? null : discountDocumentNumber.strip();
+        List<Ticket> activeTickets = active(booking);
+        Function<PassengerTicket, SeatCategory> categories = PassengerTicket::getSeatCategory;
+        var cabinTags = cabinAssignmentsForPassengerChange(activeTickets, ticket, newCategory);
+        InventoryRequest after = inventoryOfForPassengerChange(activeTickets, ticket, newCategory, cabinTags::get);
+        Tracking info = tracking.get(bookingCode);
+        inventory.settle(info.hold.holdId(), Optional.of(after), () -> {
+            if (due.signum() > 0) {
+                booking.addPayment(charge(booking, new PaymentRequest(bookingCode, due, info.method), null));
+            } else if (due.signum() < 0) {
+                refund(booking, due.negate(), "Αλλαγή κατηγορίας επιβάτη");
+            }
+        });
+        ticket.setPassengerCategory(newCategory);
+        ticket.setDiscountDocumentNumber(cleanedDoc);
+        if (newCategory == PassengerCategory.INFANT) {
+            ticket.setSeatNumber(null);
+        } else {
+            cabinTags.forEach(PassengerTicket::setSeatNumber);
+        }
+        prices.forEach((p, price) -> p.setPrice(price.fare(), price.discount(), price.portFee(), price.serviceFee()));
+        assignNumberedSeats(booking);
+        booking.recalculateTotal();
+        save(booking);
+        return summary(booking);
+    }
+
+    private static void validatePassengerCategoryTarget(Booking booking, PassengerTicket target,
+            PassengerCategory newCategory) throws BookingException {
+        if (newCategory == PassengerCategory.CHILD || newCategory == PassengerCategory.INFANT) {
+            for (Ticket t : active(booking)) {
+                if (t instanceof VehicleTicket vehicle && vehicle.getDriver() == target) {
+                    throw new BookingException("Ο οδηγός οχήματος δεν μπορεί να αλλάξει σε παιδί ή βρέφος.",
+                            Reason.NOT_MODIFIABLE);
+                }
+            }
+        }
+        List<PassengerTicket> activePassengers = active(booking).stream()
+                .filter(PassengerTicket.class::isInstance).map(PassengerTicket.class::cast).toList();
+        boolean hasInfant = activePassengers.stream()
+                .anyMatch(p -> (p == target ? newCategory : p.getPassengerCategory()) == PassengerCategory.INFANT);
+        boolean hasAdult = activePassengers.stream()
+                .anyMatch(p -> {
+                    PassengerCategory cat = p == target ? newCategory : p.getPassengerCategory();
+                    return cat != PassengerCategory.INFANT && cat != PassengerCategory.CHILD;
+                });
+        if (hasInfant && !hasAdult) {
+            throw new BookingException("Βρέφος δεν μπορεί να ταξιδέψει χωρίς ενήλικο συνοδό.",
+                    Reason.NOT_MODIFIABLE);
+        }
+    }
+
+    private Map<PassengerTicket, PriceQuote.PassengerPrice> newPricesForPassengerCategory(Booking booking,
+            PassengerTicket target, PassengerCategory newCategory, String discountDoc) throws BookingException {
+        BookingRequest original = tracking.get(booking.getBookingCode()).request;
+        List<PassengerTicket> tickets = new ArrayList<>();
+        List<PassengerRequest> passengers = new ArrayList<>();
+        int index = 0;
+        LocalDate depDate = booking.getTrip().getOriginalDepartureDateTime().toLocalDate();
+        for (Ticket t : booking.getTickets()) {
+            if (t instanceof PassengerTicket p) {
+                PassengerRequest before = original.passengers().get(index++);
+                if (p.getStatus() == TicketStatus.ACTIVE) {
+                    tickets.add(p);
+                    PassengerCategory cat = p == target ? newCategory : p.getPassengerCategory();
+                    String doc = p == target ? discountDoc : p.getDiscountDocumentNumber();
+                    LocalDate dob = p == target ? syntheticBirthDate(cat, depDate) : before.dateOfBirth();
+                    passengers.add(new PassengerRequest(p.getFullName(), dob, cat, p.getSeatCategory(), doc,
+                            before.specialNeeds()));
+                }
+            }
+        }
+        PriceQuote quote = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                original.departureDate(), passengers, List.of(), original.promoCode()));
+        validateQuote(passengers, List.of(), quote);
+        Map<PassengerTicket, PriceQuote.PassengerPrice> prices = new LinkedHashMap<>();
+        for (int i = 0; i < tickets.size(); i++) {
+            prices.put(tickets.get(i), quote.passengers().get(i));
+        }
+        return prices;
+    }
+
+    private static LocalDate syntheticBirthDate(PassengerCategory category, LocalDate departureDate) {
+        return switch (category) {
+            case INFANT -> departureDate.minusYears(1);
+            case CHILD -> departureDate.minusYears(8);
+            default -> departureDate.minusYears(30);
+        };
+    }
+
+    private static Map<PassengerTicket, String> cabinAssignmentsForPassengerChange(List<Ticket> tickets,
+            PassengerTicket target, PassengerCategory newCategory) {
+        Map<SeatCategory, List<PassengerTicket>> byCategory = new java.util.EnumMap<>(SeatCategory.class);
+        for (Ticket ticket : tickets) {
+            if (ticket instanceof PassengerTicket passenger) {
+                PassengerCategory cat = passenger == target ? newCategory : passenger.getPassengerCategory();
+                if (cat != PassengerCategory.INFANT && TariffPricingService.cabinBerths(passenger.getSeatCategory()) > 1) {
+                    byCategory.computeIfAbsent(passenger.getSeatCategory(), ignored -> new ArrayList<>()).add(passenger);
+                }
+            }
+        }
+        Map<PassengerTicket, String> tags = new LinkedHashMap<>();
+        for (Map.Entry<SeatCategory, List<PassengerTicket>> entry : byCategory.entrySet()) {
+            int berths = TariffPricingService.cabinBerths(entry.getKey());
+            List<PassengerTicket> occupants = entry.getValue();
+            int group = 1;
+            for (int i = 0; i < occupants.size(); i += berths) {
+                String tag = entry.getKey().name() + "#" + group++;
+                for (int j = i; j < Math.min(i + berths, occupants.size()); j++) {
+                    tags.put(occupants.get(j), tag);
+                }
+            }
+        }
+        return tags;
+    }
+
+    private static InventoryRequest inventoryOfForPassengerChange(List<Ticket> tickets,
+            PassengerTicket target, PassengerCategory newCategory, Function<PassengerTicket, String> cabinTagOf) {
+        Map<SeatCategory, Integer> counts = new LinkedHashMap<>();
+        java.util.Set<String> countedCabins = new java.util.HashSet<>();
+        for (Ticket t : tickets) {
+            if (t instanceof PassengerTicket p) {
+                PassengerCategory cat = p == target ? newCategory : p.getPassengerCategory();
+                if (cat == PassengerCategory.INFANT) {
+                    continue;
+                }
+                String cabinTag = cabinTagOf.apply(p);
+                if (cabinTag != null && cabinTag.startsWith("CABIN_") && !countedCabins.add(cabinTag)) {
+                    continue;
+                }
+                counts.merge(p.getSeatCategory(), 1, Integer::sum);
+            }
+        }
+        List<VehicleRequest> vehicles = vehiclesOf(tickets);
+        if (counts.isEmpty() && vehicles.isEmpty()) {
+            for (Ticket t : tickets) {
+                if (t instanceof PassengerTicket p) {
+                    counts.put(p.getSeatCategory(), 1);
+                    break;
+                }
+            }
+        }
+        List<SeatRequest> seats = new ArrayList<>();
+        counts.forEach((category, count) -> seats.add(new SeatRequest(category, count)));
+        return new InventoryRequest(seats, vehicles);
+    }
+
+    /** Πόσα πρέπει να πληρώσει (θετικό) ή να πάρει πίσω (αρνητικό, με πολιτική επιστροφής) ο πελάτης. */
+    private BigDecimal categoryChangeDue(Booking booking, Map<PassengerTicket, PriceQuote.PassengerPrice> prices) {
+        BigDecimal raw = amountDue(prices);
+        if (raw.signum() >= 0) {
+            return raw;
+        }
+        BigDecimal rate = refundPolicy instanceof StandardRefundPolicy std
+                ? std.fareRate(booking.getTrip(), now()) : BigDecimal.ONE;
+        return raw.negate().multiply(rate).setScale(2, RoundingMode.HALF_UP).negate();
     }
 
     /** Πόσα πρέπει να πληρώσει (θετικό) ή να πάρει πίσω (αρνητικό) ο πελάτης με τις νέες τιμές. */
@@ -677,7 +920,33 @@ public class BookingLifecycleService implements BookingService {
     }
 
     public synchronized void synchronizeVoyageBookings(Trip trip) {
-        VoyageBookings.update(bookings, trip);
+        VoyageBookings.update(bookings, trip, (booking, noShows) -> {
+            if (booking.getAgency() != null) {
+                agencyNoShowHandler.accept(booking, noShows);
+            } else {
+                refundNoShowPortFees(booking, noShows);
+            }
+        });
+    }
+
+    public synchronized void refundNoShowPortFees(Booking booking, List<Ticket> noShows) {
+        if (booking == null || booking.getAgency() != null || noShows == null || noShows.isEmpty()) {
+            return;
+        }
+        BigDecimal portFees = BigDecimal.ZERO;
+        for (Ticket ticket : noShows) {
+            portFees = portFees.add(ticket.getPortFee());
+        }
+        if (portFees.signum() <= 0) {
+            return;
+        }
+        try {
+            refund(booking, portFees, "Επιστροφή λιμενικών τελών (μη εμφάνιση)");
+        } catch (BookingException failure) {
+            String callId = "NOSHOW-REFUND-" + booking.getBookingCode();
+            pendingCalls.save(callId, new PendingServiceCall(callId, ExternalService.PAYMENT_GATEWAY,
+                    "NOSHOW_PORT_FEE_REFUND", booking.getBookingCode(), 0, now(), ServiceCallStatus.PENDING));
+        }
     }
 
     // ---------------- Αβέβαιες συναλλαγές ----------------
@@ -857,6 +1126,12 @@ public class BookingLifecycleService implements BookingService {
         if (info != null && inventory instanceof TripInventoryService service) {
             service.setPaymentUnresolved(info.hold.holdId(), false);
         }
+        String callId = "RECONCILE-" + code;
+        pendingCalls.findById(callId).ifPresent(call -> {
+            call.setStatus(ServiceCallStatus.SUCCEEDED);
+            call.setLastAttemptAt(now());
+            pendingCalls.save(callId, call);
+        });
     }
 
     // ---------------- Πληρωμές ----------------
@@ -980,6 +1255,11 @@ public class BookingLifecycleService implements BookingService {
             service.setPaymentUnresolved(info.hold.holdId(), true);
         }
         save(booking);
+        String callId = "RECONCILE-" + booking.getBookingCode();
+        PendingServiceCall existing = pendingCalls.findById(callId).orElse(null);
+        int retries = existing == null ? 0 : existing.getRetryCount() + 1;
+        pendingCalls.save(callId, new PendingServiceCall(callId, ExternalService.PAYMENT_GATEWAY,
+                "RECONCILE_PAYMENT", booking.getBookingCode(), retries, now(), ServiceCallStatus.PENDING));
         return new BookingException("Η συναλλαγή πρέπει να ελεγχθεί πριν από νέα ενέργεια.",
                 Reason.PAYMENT_UNRESOLVED, cause);
     }
@@ -1035,6 +1315,7 @@ public class BookingLifecycleService implements BookingService {
         try {
             Booking built = builder.build();
             assignCabinTags(built);
+            assignNumberedSeats(built);
             return built;
         } catch (IllegalStateException | IllegalArgumentException wrong) {
             throw new BookingException("Μη έγκυρη κράτηση: " + wrong.getMessage(), Reason.INVALID_REQUEST, wrong);
@@ -1044,6 +1325,83 @@ public class BookingLifecycleService implements BookingService {
     private static void assignCabinTags(Booking booking) {
         cabinAssignments(booking.getTickets(), PassengerTicket::getSeatCategory)
                 .forEach(PassengerTicket::setSeatNumber);
+    }
+
+    private void assignNumberedSeats(Booking booking) {
+        List<PassengerTicket> targets = new ArrayList<>();
+        for (Ticket ticket : booking.getTickets()) {
+            if (ticket instanceof PassengerTicket p
+                    && p.getStatus() == TicketStatus.ACTIVE
+                    && p.getSeatCategory() == SeatCategory.NUMBERED_SEAT
+                    && p.getPassengerCategory() != PassengerCategory.INFANT
+                    && (p.getSeatNumber() == null || p.getSeatNumber().isBlank()
+                            || p.getSeatNumber().startsWith("CABIN_"))) {
+                targets.add(p);
+            }
+        }
+        if (targets.isEmpty()) {
+            return;
+        }
+        int capacity = booking.getTrip().getShip().getSeatCapacities().stream()
+                .filter(c -> c.getSeatCategory() == SeatCategory.NUMBERED_SEAT)
+                .mapToInt(ShipSeatCapacity::getTotalSeats)
+                .sum();
+        if (capacity <= 0) {
+            return;
+        }
+        java.util.Set<String> occupied = new java.util.HashSet<>();
+        for (Booking existing : bookings.findAll()) {
+            if (!existing.getTrip().equals(booking.getTrip())) {
+                continue;
+            }
+            if (existing.getStatus() != BookingStatus.PENDING && existing.getStatus() != BookingStatus.CONFIRMED) {
+                continue;
+            }
+            for (Ticket t : existing.getTickets()) {
+                if (t instanceof PassengerTicket p && p.getStatus() == TicketStatus.ACTIVE
+                        && p.getSeatCategory() == SeatCategory.NUMBERED_SEAT
+                        && p.getSeatNumber() != null && !p.getSeatNumber().isBlank()) {
+                    occupied.add(p.getSeatNumber());
+                }
+            }
+        }
+        List<String> allSeats = new ArrayList<>(capacity);
+        char[] cols = {'A', 'B', 'C', 'D'};
+        for (int idx = 0; idx < capacity; idx++) {
+            allSeats.add((idx / cols.length + 1) + "" + cols[idx % cols.length]);
+        }
+        int needed = targets.size();
+        int runStart = -1;
+        int runLen = 0;
+        for (int i = 0; i < allSeats.size(); i++) {
+            if (!occupied.contains(allSeats.get(i))) {
+                if (runStart < 0) {
+                    runStart = i;
+                }
+                runLen++;
+                if (runLen == needed) {
+                    for (int k = 0; k < needed; k++) {
+                        String label = allSeats.get(runStart + k);
+                        targets.get(k).setSeatNumber(label);
+                        occupied.add(label);
+                    }
+                    return;
+                }
+            } else {
+                runStart = -1;
+                runLen = 0;
+            }
+        }
+        int assigned = 0;
+        for (String label : allSeats) {
+            if (!occupied.contains(label)) {
+                targets.get(assigned++).setSeatNumber(label);
+                occupied.add(label);
+                if (assigned == needed) {
+                    return;
+                }
+            }
+        }
     }
 
     private static Map<PassengerTicket, String> cabinAssignments(List<Ticket> tickets,
@@ -1127,10 +1485,14 @@ public class BookingLifecycleService implements BookingService {
                 if (p.getStatus() == TicketStatus.ACTIVE && !excluded.contains(p)) {
                     SeatCategory seat = p == changed ? category : p.getSeatCategory();
                     tickets.add(p);
-                    currentPassengers.add(new PassengerRequest(p.getFullName(), before.dateOfBirth(), before.category(),
-                            p.getSeatCategory(), before.discountDocumentNumber(), before.specialNeeds()));
-                    passengers.add(new PassengerRequest(p.getFullName(), before.dateOfBirth(), before.category(),
-                            seat, before.discountDocumentNumber(), before.specialNeeds()));
+                    LocalDate dob = p.getPassengerCategory() == before.category()
+                            ? before.dateOfBirth()
+                            : syntheticBirthDate(p.getPassengerCategory(),
+                                    booking.getTrip().getOriginalDepartureDateTime().toLocalDate());
+                    currentPassengers.add(new PassengerRequest(p.getFullName(), dob, p.getPassengerCategory(),
+                            p.getSeatCategory(), p.getDiscountDocumentNumber(), before.specialNeeds()));
+                    passengers.add(new PassengerRequest(p.getFullName(), dob, p.getPassengerCategory(),
+                            seat, p.getDiscountDocumentNumber(), before.specialNeeds()));
                 } else if (p.getStatus() == TicketStatus.CANCELLED || excluded.contains(p)) {
                     hasCancelledPassenger = true;
                 }
@@ -1284,7 +1646,7 @@ public class BookingLifecycleService implements BookingService {
     /** Επιβεβαιωμένη κράτηση πριν το κλείσιμο του check-in, αλλιώς σφάλμα με τον δοσμένο λόγο. */
     private Booking findIssued(String bookingCode, Reason notAllowed) throws BookingException {
         Booking booking = find(bookingCode);
-        booking.getTrip().refreshCheckIn(new gr.tuc.tuclines.model.operations.SystemConfig(5, 3, 30));
+        booking.getTrip().refreshCheckIn(config);
         TripStatus trip = booking.getTrip().getStatus();
         // Σε ακυρωμένο δρομολόγιο η επιστροφή 100% γίνεται από τη ροή ακύρωσης δρομολογίου (BR-20).
         boolean closed = trip == TripStatus.CHECK_IN_CLOSED || trip == TripStatus.DEPARTED

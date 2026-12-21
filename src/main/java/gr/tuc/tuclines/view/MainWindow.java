@@ -120,6 +120,11 @@ public final class MainWindow extends JFrame {
         shell.rebuildHomeCards();
     }
 
+    public void onOpenReports(Runnable action) {
+        shell.reportsAction = action;
+        shell.rebuildHomeCards();
+    }
+
     public void onOpenPortOperations(Runnable action) {
         shell.portOperationsAction = action;
         shell.rebuildHomeCards();
@@ -176,6 +181,7 @@ public final class MainWindow extends JFrame {
         private boolean keepPendingBookingsOnClose;
         private Runnable simulationAction;
         private Runnable fleetAction;
+        private Runnable reportsAction;
         private Runnable portOperationsAction;
         private final Runnable openSearch;
         private final Runnable closeSearch;
@@ -518,6 +524,13 @@ public final class MainWindow extends JFrame {
                     fleet.addActionListener(event -> fleetAction.run());
                     homeCards.add(actionCard("Διαχείριση στόλου και ναύλων",
                             "Πλοία, χωρητικότητα, ανάθεση δρομολογίων και εποχικοί ναύλοι.", fleet));
+                }
+                if (reportsAction != null) {
+                    var reports = UiTheme.primaryButton("Αναφορές & Εκκρεμότητες");
+                    reports.setName("openAdminReports");
+                    reports.addActionListener(event -> reportsAction.run());
+                    homeCards.add(actionCard("Αναφορές & Εκκρεμότητες",
+                            "Πωλήσεις, πληρωμές, καρτέλες πρακτορείων και επανάληψη εκκρεμών κλήσεων.", reports));
                 }
             }
             homeCards.revalidate();

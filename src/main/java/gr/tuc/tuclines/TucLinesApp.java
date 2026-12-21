@@ -18,6 +18,7 @@ import javax.swing.JDialog;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
+import gr.tuc.tuclines.controller.AdminOperationsController;
 import gr.tuc.tuclines.controller.AuthController;
 import gr.tuc.tuclines.controller.BookingController;
 import gr.tuc.tuclines.controller.FleetAdministrationController;
@@ -27,14 +28,20 @@ import gr.tuc.tuclines.controller.ProfileController;
 import gr.tuc.tuclines.controller.PortOperationsController;
 import gr.tuc.tuclines.controller.SimulationController;
 import gr.tuc.tuclines.controller.TripSearchController;
+import gr.tuc.tuclines.dao.json.JsonDAOFactory;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.AccountService.Role;
 import gr.tuc.tuclines.model.network.Port;
+import gr.tuc.tuclines.model.network.Season;
+import gr.tuc.tuclines.model.network.TariffCategoryType;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatusEvents;
 import gr.tuc.tuclines.service.BookingLifecycleService;
+import gr.tuc.tuclines.service.PendingCallService;
 import gr.tuc.tuclines.service.PortOperationsService;
 import gr.tuc.tuclines.service.FleetAdministrationService;
+import gr.tuc.tuclines.service.ReportingService;
+import gr.tuc.tuclines.view.AdminOperationsPanel;
 import gr.tuc.tuclines.view.AuthPanel;
 import gr.tuc.tuclines.view.BookingPanel;
 import gr.tuc.tuclines.view.FleetAdministrationPanel;
@@ -120,6 +127,23 @@ public final class TucLinesApp {
                     .map(trip -> trip.getDepartureDateTime().toLocalDate())
                     .collect(Collectors.toUnmodifiableSet());
         });
+        searchPanel.setTripDetailsResolver(tripCode -> context.daos.getTripDAO().findById(tripCode)
+                .map(trip -> {
+                    Season season = trip.getOriginalDepartureDateTime().getMonthValue() >= 6
+                            && trip.getOriginalDepartureDateTime().getMonthValue() <= 9
+                            ? Season.HIGH : Season.LOW;
+                    String minFare = trip.getRoute().getRouteTariffs().stream()
+                            .filter(t -> t.getCategoryType() == TariffCategoryType.SEAT && t.getSeason() == season)
+                            .map(t -> t.getBasePrice())
+                            .min(java.math.BigDecimal::compareTo)
+                            .map(UiTheme::formatCurrency)
+                            .orElse("—");
+                    return new TripSearchPanel.TripDetails(trip.getShip().getName(),
+                            UiTheme.formatDateTime(trip.getDepartureDateTime()),
+                            UiTheme.formatDateTime(trip.getArrivalDateTime()),
+                            minFare);
+                })
+                .orElse(null));
         var search = new TripSearchController(searchPanel, (from, to, date) ->
                 context.search.findTripCodes(portCode.apply(from), portCode.apply(to), date),
                 context.inventory, tripEvents);
@@ -141,6 +165,8 @@ public final class TucLinesApp {
         myBookingsPanel.onOpenBooking(myBookings::openBooking);
         myBookingsPanel.onQuoteCategoryChange(myBookings::quoteCategoryChange);
         myBookingsPanel.onConfirmCategoryChange(myBookings::confirmCategoryChange);
+        myBookingsPanel.onQuotePassengerCategoryChange(myBookings::quotePassengerCategoryChange);
+        myBookingsPanel.onConfirmPassengerCategoryChange(myBookings::confirmPassengerCategoryChange);
         myBookingsPanel.onConfirmRename(myBookings::confirmRename);
         myBookingsPanel.onConfirmCancellation(myBookings::confirmCancellation);
         myBookingsPanel.onCancellationSelectionChanged(myBookings::resetCancellationCharge);
@@ -257,7 +283,11 @@ public final class TucLinesApp {
         var fleetPanel = new FleetAdministrationPanel();
         var fleetController = new FleetAdministrationController(fleetPanel,
                 new FleetAdministrationService(context.daos, context.inventory, context::getCurrentUser,
-                        AppContext.CONFIG));
+                        context.config, cfg -> {
+                            if (context.daos instanceof JsonDAOFactory json) {
+                                json.saveSystemConfig(cfg);
+                            }
+                        }));
         var fleetDialog = roleDialog(window, "Στόλος και τιμοκατάλογοι", fleetPanel);
         fleetDialog.addWindowListener(new WindowAdapter() {
             @Override
@@ -271,9 +301,34 @@ public final class TucLinesApp {
                 fleetDialog.setVisible(true);
             }
         });
+        var adminOpsPanel = new AdminOperationsPanel();
+        var adminOpsController = new AdminOperationsController(adminOpsPanel,
+                new ReportingService(context.daos, context::getCurrentUser),
+                new PendingCallService(context.daos, context::getCurrentUser, context.bookings,
+                        context.weather, context.notifier, context.simulation));
+        var adminOpsDialog = roleDialog(window, "Αναφορές & Εκκρεμότητες", adminOpsPanel);
+        adminOpsDialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+                adminOpsController.close();
+            }
+        });
+        window.onOpenReports(() -> {
+            if (role[0] == Role.ADMIN) {
+                adminOpsController.open();
+                adminOpsDialog.setVisible(true);
+            }
+        });
         var portPanel = new PortOperationsPanel();
         var portController = new PortOperationsController(portPanel,
-                new PortOperationsService(context.daos, context::getCurrentUser, AppContext.CONFIG));
+                new PortOperationsService(context.daos, context::getCurrentUser, context.config,
+                        context.weather::isWeatherKnown, (booking, noShows) -> {
+                            if (booking.getAgency() != null) {
+                                context.agencyRequests.creditNoShowPortFees(booking, noShows);
+                            } else {
+                                context.bookings.refundNoShowPortFees(booking, noShows);
+                            }
+                        }));
         var portDialog = roleDialog(window, "Λειτουργίες λιμένα", portPanel);
         portDialog.addWindowListener(new WindowAdapter() {
             @Override
@@ -314,6 +369,8 @@ public final class TucLinesApp {
         return () -> {
             fleetController.close();
             fleetDialog.setVisible(false);
+            adminOpsController.close();
+            adminOpsDialog.setVisible(false);
             portController.close();
             portDialog.setVisible(false);
             hideSimulation.run();

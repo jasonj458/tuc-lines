@@ -33,6 +33,10 @@ public final class FleetAdministrationController {
             }
         }, "Ο ναύλος αποθηκεύτηκε."));
         view.onDeleteTariff(tariff -> run(() -> service.deleteTariff(tariff), "Ο ναύλος διαγράφηκε."));
+        view.onSavePortFee((code, fee) -> run(() -> service.updatePortFee(code, fee),
+                "Το λιμενικό τέλος αποθηκεύτηκε."));
+        view.onSaveConfig(cfg -> run(() -> service.updateSystemConfig(cfg),
+                "Οι ρυθμίσεις συστήματος αποθηκεύτηκαν."));
     }
 
     public void open() {

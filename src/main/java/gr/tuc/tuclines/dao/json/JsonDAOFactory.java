@@ -19,7 +19,9 @@ import gr.tuc.tuclines.interfaces.RouteDAO;
 import gr.tuc.tuclines.interfaces.ShipDAO;
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.interfaces.UserDAO;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.service.SalesEventReporter;
+import gr.tuc.tuclines.service.WeatherDisruptionService;
 import gr.tuc.tuclines.simulation.SimulationRunner;
 
 /**
@@ -47,9 +49,11 @@ public final class JsonDAOFactory extends DAOFactory {
     private final BookingDAO bookingDAO;
     private final AgencyRequestDAO agencyRequestDAO;
     private final NotificationDAO notificationDAO;
+    private final PendingServiceCallDAO pendingServiceCallDAO;
     private final JsonSnapshots<ClockSnapshot> clock;
     private final JsonSnapshots<SalesEventReporter.State> sales;
-    private final InMemoryDAOFactory runtime = new InMemoryDAOFactory();
+    private final JsonSnapshots<WeatherDisruptionService.State> weatherState;
+    private final JsonSnapshots<SystemConfigSnapshot> configFile;
 
     /**
      * @param folder ο φάκελος των αρχείων· δημιουργείται αν δεν υπάρχει
@@ -70,10 +74,53 @@ public final class JsonDAOFactory extends DAOFactory {
         bookingDAO = new JsonBookingDAO(folder.resolve("bookings.json"), tripDAO, userDAO, agencyDAO);
         agencyRequestDAO = new JsonAgencyRequestDAO(folder.resolve("agency-requests.json"), agencyDAO, bookingDAO);
         notificationDAO = new JsonNotificationDAO(folder.resolve("notifications.json"), userDAO, agencyDAO, tripDAO);
+        pendingServiceCallDAO = new JsonPendingServiceCallDAO(folder.resolve("pending-calls.json"));
         clock = new JsonSnapshots<>(folder.resolve("clock.json"), ClockSnapshot.class, ignored -> "simulation");
         sales = new JsonSnapshots<>(folder.resolve("sales-outbox.json"),
                 SalesEventReporter.State.class, ignored -> "sales");
+        weatherState = new JsonSnapshots<>(folder.resolve("weather-state.json"),
+                WeatherDisruptionService.State.class, ignored -> "weather");
+        configFile = new JsonSnapshots<>(folder.resolve("config.json"),
+                SystemConfigSnapshot.class, ignored -> "config");
     }
+
+    public Optional<WeatherDisruptionService.State> weatherState() {
+        return weatherState.findById("weather");
+    }
+
+    public void saveWeatherState(WeatherDisruptionService.State state) {
+        if (state == null) {
+            weatherState.delete("weather");
+        } else {
+            weatherState.save("weather", state);
+        }
+    }
+
+    public Optional<SystemConfig> systemConfig() {
+        return configFile.findById("config").map(snap -> {
+            var cfg = new SystemConfig(snap.reservationHoldMinutes(), snap.checkInOpenHoursBefore(),
+                    snap.checkInCloseMinutesBefore());
+            cfg.setPassengerSalesCloseMinutes(snap.passengerSalesCloseMinutes());
+            cfg.setVehicleSalesCloseMinutes(snap.vehicleSalesCloseMinutes());
+            cfg.setFreeCancelDelayMinutes(snap.freeCancelDelayMinutes());
+            return cfg;
+        });
+    }
+
+    public void saveSystemConfig(SystemConfig config) {
+        if (config == null) {
+            configFile.delete("config");
+        } else {
+            configFile.save("config", new SystemConfigSnapshot(config.getReservationHoldMinutes(),
+                    config.getCheckInOpenHoursBefore(), config.getCheckInCloseMinutesBefore(),
+                    config.getPassengerSalesCloseMinutes(), config.getVehicleSalesCloseMinutes(),
+                    config.getFreeCancelDelayMinutes()));
+        }
+    }
+
+    private record SystemConfigSnapshot(int reservationHoldMinutes, int checkInOpenHoursBefore,
+            int checkInCloseMinutesBefore, int passengerSalesCloseMinutes,
+            int vehicleSalesCloseMinutes, int freeCancelDelayMinutes) { }
 
     public Optional<SalesEventReporter.State> salesState() {
         return sales.findById("sales");
@@ -148,6 +195,6 @@ public final class JsonDAOFactory extends DAOFactory {
 
     @Override
     public PendingServiceCallDAO getPendingServiceCallDAO() {
-        return runtime.getPendingServiceCallDAO();
+        return pendingServiceCallDAO;
     }
 }

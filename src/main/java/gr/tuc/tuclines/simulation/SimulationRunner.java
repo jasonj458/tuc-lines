@@ -12,6 +12,7 @@ import gr.tuc.tuclines.interfaces.AgencyGateway;
 import gr.tuc.tuclines.interfaces.AgencyRequestResult;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.IntegrationException;
+import gr.tuc.tuclines.interfaces.PendingServiceCallDAO;
 import gr.tuc.tuclines.interfaces.ResultsReport;
 import gr.tuc.tuclines.interfaces.ScenarioService;
 import gr.tuc.tuclines.interfaces.ScenarioInfo;
@@ -19,6 +20,9 @@ import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.interfaces.WeatherService;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
+import gr.tuc.tuclines.model.operations.ExternalService;
+import gr.tuc.tuclines.model.operations.PendingServiceCall;
+import gr.tuc.tuclines.model.operations.ServiceCallStatus;
 import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.policy.WeatherDecision;
 import gr.tuc.tuclines.service.AgencyRequestService;
@@ -70,6 +74,13 @@ public class SimulationRunner {
             outbox.addAll(restored.pendingResults());
             clock.setTime(restored.time());
         }
+        if (agencyRequests != null) {
+            for (AgencyRequestResult pending : agencyRequests.pendingResults()) {
+                if (outbox.stream().noneMatch(existing -> existing.requestId().equals(pending.requestId()))) {
+                    outbox.add(pending);
+                }
+            }
+        }
     }
 
     public synchronized Checkpoint currentCheckpoint() {
@@ -93,11 +104,16 @@ public class SimulationRunner {
     private final AgencyGateway agencyGateway;            // null: προσομοίωση χωρίς πρακτορεία
     private final AgencyRequestService agencyRequests;
     private SalesEventReporter salesReporter;                // προαιρετικός: δήλωση πωλήσεων εκτός πρακτορείων
+    private PendingServiceCallDAO pendingCalls;
 
     private LocalDateTime lastWeatherFetch;      // τα δελτία φέρνονται στο (τελευταία φορά, τώρα]
     private LocalDateTime lastAgencyFetch;       // το ίδιο για τα αιτήματα πρακτορείων
     /** Αποτελέσματα που δεν στάλθηκαν ακόμη (π.χ. ο server δεν απάντησε)· ξαναστέλνονται στο επόμενο βήμα. */
     private final List<AgencyRequestResult> outbox = new ArrayList<>();
+
+    public synchronized void configureOutbox(PendingServiceCallDAO pendingCalls) {
+        this.pendingCalls = pendingCalls;
+    }
 
     public SimulationRunner(ScenarioService scenarios, WeatherService weatherService,
             WeatherDisruptionService weather, BookingLifecycleService bookings, TripDAO trips,
@@ -166,6 +182,14 @@ public class SimulationRunner {
             checkpoint.accept(null);
         } finally {
             clock.useRealTime();
+            for (Trip trip : trips.findAll()) {
+                synchronized (trip) {
+                    if (trip.getStatus() == TripStatus.DELAYED) {
+                        trip.restoreSchedule(config);
+                        trips.save(trip.getTripCode(), trip);
+                    }
+                }
+            }
             lastWeatherFetch = null;
             lastAgencyFetch = null;
         }
@@ -181,12 +205,16 @@ public class SimulationRunner {
         List<String> events = new ArrayList<>();
 
         boolean weatherKnown = applyWeather(now, events);
-        handleAgencyRequests(now, events);
-        for (Trip trip : trips.findAll()) {
-            advanceTrip(trip, now, weatherKnown, events);
-            bookings.synchronizeVoyageBookings(trip);
+        for (String recovered : weather.retryFailedRefunds()) {
+            events.add("Επαναληπτική επιστροφή ακυρωμένου δρομολογίου " + recovered);
         }
         expireBookings(events);
+        handleAgencyRequests(now, events);
+        List<Trip> allTrips = trips.findAll();
+        for (Trip trip : allTrips) {
+            advanceTrip(trip, allTrips, now, weatherKnown, events);
+            bookings.synchronizeVoyageBookings(trip);
+        }
         if (salesReporter != null) {
             events.addAll(salesReporter.report());         // μετά τις λήξεις, ώστε να δηλωθούν κι αυτές
         }
@@ -201,6 +229,7 @@ public class SimulationRunner {
             Map<String, WeatherDecision.Action> decisions =
                     weather.applyBulletins(weatherService.fetchBulletins(window.from(), window.to()));
             lastWeatherFetch = now;     // μόνο μετά από επιτυχία: αλλιώς το επόμενο βήμα ξαναζητά τα ίδια δελτία
+            weather.setWeatherKnown(true);
             decisions.forEach((tripCode, action) -> {
                 events.add("Καιρός: " + tripCode + " → " + action);
                 if (action == WeatherDecision.Action.CANCEL && agencyRequests != null) {
@@ -210,21 +239,25 @@ public class SimulationRunner {
             });
             return true;
         } catch (IntegrationException | RuntimeException failure) {
+            weather.setWeatherKnown(false);
             events.add("Αποτυχία υπηρεσίας καιρού: " + failure.getMessage());
             return false;
         }
     }
 
-    private void advanceTrip(Trip trip, LocalDateTime now, boolean weatherKnown, List<String> events) {
+    private void advanceTrip(Trip trip, List<Trip> allTrips, LocalDateTime now, boolean weatherKnown,
+            List<String> events) {
         synchronized (trip) {
             TripStatus before = trip.getStatus();
             trip.refreshCheckIn(config);
             // Χωρίς γνωστό καιρό δεν φεύγει πλοίο (BR-055): η αναχώρηση είναι μη αναστρέψιμη.
             if (trip.getStatus() == TripStatus.CHECK_IN_CLOSED && !now.isBefore(trip.getDepartureDateTime())) {
-                if (weatherKnown) {
-                    trip.depart();
-                } else {
+                if (!weatherKnown) {
                     events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (άγνωστος καιρός)");
+                } else if (!isShipReady(trip, allTrips, now)) {
+                    events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (προετοιμασία πλοίου)");
+                } else {
+                    trip.depart();
                 }
             }
             if (trip.getStatus() == TripStatus.DEPARTED && !now.isBefore(trip.getArrivalDateTime())) {
@@ -234,6 +267,21 @@ public class SimulationRunner {
                 events.add("Δρομολόγιο " + trip.getTripCode() + ": " + before + " → " + trip.getStatus());
             }
         }
+    }
+
+    private static boolean isShipReady(Trip trip, List<Trip> allTrips, LocalDateTime now) {
+        var ship = trip.getShip();
+        for (Trip other : allTrips) {
+            if (other == trip || !other.getShip().equals(ship) || other.getStatus() != TripStatus.COMPLETED) {
+                continue;
+            }
+            LocalDateTime arrived = other.getActualArrivalTime() != null
+                    ? other.getActualArrivalTime() : other.getArrivalDateTime();
+            if (!arrived.isAfter(now) && arrived.plus(ship.getGettingReadyTime()).isAfter(now)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -261,21 +309,50 @@ public class SimulationRunner {
         if (outbox.isEmpty()) {
             return;
         }
+        flushAgencyOutbox(events);
+    }
+
+    public synchronized boolean flushAgencyOutbox(List<String> events) {
+        if (agencyGateway == null || outbox.isEmpty()) {
+            return true;
+        }
         try {
+            List<String> sentIds = outbox.stream().map(AgencyRequestResult::requestId).toList();
             ResultsReport report = agencyGateway.postResults(List.copyOf(outbox));
             outbox.removeIf(result -> report.unknownRequestIds().contains(result.requestId()));
+            agencyRequests.markResultsPosted(report.unknownRequestIds());
             if (outbox.size() == report.stored()
                     || (!report.errors().isEmpty() && report.stored() + report.errors().size() >= outbox.size())) {
+                agencyRequests.markResultsPosted(sentIds);
                 outbox.clear();
+                markAgencyOutboxCall(ServiceCallStatus.SUCCEEDED, sentIds);
+                return true;
             } else {
                 events.add("Μερική αποδοχή αποτελεσμάτων πρακτορείων (" + report.stored() + "/" + outbox.size() + ")");
             }
             if (!report.unknownRequestIds().isEmpty() || !report.errors().isEmpty()) {
                 events.add("Αποτελέσματα πρακτορείων με προβλήματα: " + report.unknownRequestIds() + " " + report.errors());
             }
+            return false;
         } catch (IntegrationException failure) {
             events.add("Αποτυχία αποστολής αποτελεσμάτων (" + outbox.size() + "): " + failure.getMessage());
+            markAgencyOutboxCall(ServiceCallStatus.PENDING, outbox.stream().map(AgencyRequestResult::requestId).toList());
+            return false;
         }
+    }
+
+    private void markAgencyOutboxCall(ServiceCallStatus status, List<String> requestIds) {
+        if (pendingCalls == null) {
+            return;
+        }
+        String callId = "AGENCY-OUTBOX";
+        PendingServiceCall existing = pendingCalls.findById(callId).orElse(null);
+        if (status == ServiceCallStatus.SUCCEEDED && existing == null) {
+            return;
+        }
+        int retries = existing == null ? 0 : existing.getRetryCount() + 1;
+        pendingCalls.save(callId, new PendingServiceCall(callId, ExternalService.AGENCY_SERVICE,
+                "POST_AGENCY_RESULTS", String.join(",", requestIds), retries, clock.now(), status));
     }
 
     /** Στην αρχή και στο τέλος κάθε εκτέλεσης: πρακτορεία και δηλώσεις πωλήσεων ξεκινούν από την αρχή. */

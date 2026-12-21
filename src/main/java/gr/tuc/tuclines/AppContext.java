@@ -73,6 +73,7 @@ public final class AppContext {
     public static final SystemConfig CONFIG = new SystemConfig(5, 3, 30);
 
     public final DAOFactory daos;
+    public final SystemConfig config;
     public final TripSearchService search;
     public final BookingLifecycleService bookings;
     public final BookingQueryService bookingQueries;
@@ -91,15 +92,17 @@ public final class AppContext {
     private AppContext(JsonDAOFactory daos, Function<AgencyDAO, MockServices> connect) {
         MockServices mock = connect == null ? null : connect.apply(daos.getAgencyDAO());
         this.daos = daos;
+        this.config = daos.systemConfig().orElseGet(() -> new SystemConfig(5, 3, 30));
         if (mock != null) {
             daos.simulationTime().ifPresent(time -> SystemClock.getInstance().setTime(time));
         }
-        inventory = new TripInventoryService(daos.getTripDAO());
+        inventory = new TripInventoryService(daos.getTripDAO(), config);
         var demoPromo = new DiscountRule("DEMO10", DiscountType.PROMO_PERCENTAGE, BigDecimal.TEN, null);
         pricing = new TariffPricingService(daos.getTripDAO(), Map.of("DEMO10", demoPromo));
         var payments = mock != null && mock.payments() != null
                 ? mock.payments() : new StubPaymentService(SystemClock.getInstance().asClock());
-        bookings = new BookingLifecycleService(daos, inventory, pricing, payments, new StandardRefundPolicy());
+        var refundPolicy = new StandardRefundPolicy(config);
+        bookings = new BookingLifecycleService(daos, inventory, pricing, payments, refundPolicy, config);
         search = new TripSearchServiceImpl(daos.getRouteDAO(), daos.getTripDAO());
         bookingQueries = new BookingQueryServiceImpl(this::getCurrentUser, daos.getUserDAO(), daos.getBookingDAO());
         accounts = new AccountServiceImpl(daos.getUserDAO(), this::getCurrentUser);
@@ -113,15 +116,19 @@ public final class AppContext {
         notifier.retryUnsent();
         notifier.watch(daos.getTripDAO());      // Observer: κάθε δρομολόγιο ειδοποιεί για τις αλλαγές του
         weather = new WeatherDisruptionService(daos.getTripDAO(), new StandardWeatherPolicy(SMALL_SHIPS),
-                notifier, bookings, CONFIG);
-        agencyRequests = new AgencyRequestService(daos, inventory, pricing, new StandardRefundPolicy(),
+                notifier, bookings, config);
+        weather.configurePersistence(daos.weatherState().orElse(null), daos::saveWeatherState);
+        weather.configureOutbox(daos.getPendingServiceCallDAO());
+        agencyRequests = new AgencyRequestService(daos, inventory, pricing, refundPolicy,
                 new ArrivalOrderPolicy());
+        bookings.setAgencyNoShowHandler(agencyRequests::creditNoShowPortFees);
 
         if (mock == null) {
             simulation = null;
         } else {
             simulation = new SimulationRunner(mock.scenarios(), mock.weather(), weather, bookings,
-                    daos.getTripDAO(), CONFIG, mock.agencies(), agencyRequests);
+                    daos.getTripDAO(), config, mock.agencies(), agencyRequests);
+            simulation.configureOutbox(daos.getPendingServiceCallDAO());
             simulation.setSalesReporter(new SalesEventReporter(daos.getBookingDAO(), mock.agencies(),
                     SalesEvent.Channel.WEB, daos.salesState().orElse(null), daos::saveSalesState));
             simulation.configureCheckpoint(daos.simulationCheckpoint().orElse(null), daos::saveSimulationCheckpoint);

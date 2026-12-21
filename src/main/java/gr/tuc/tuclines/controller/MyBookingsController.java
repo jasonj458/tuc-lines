@@ -13,6 +13,7 @@ import gr.tuc.tuclines.interfaces.BookingService;
 import gr.tuc.tuclines.interfaces.CancellationPreview;
 import gr.tuc.tuclines.interfaces.PriceDifference;
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.booking.Ticket;
 import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.view.MyBookingsPanel;
@@ -35,6 +36,10 @@ public final class MyBookingsController {
     private String selectedTicketNumber;
     private SeatCategory requestedCategory;
     private PriceDifference pendingDifference;
+    private String passengerTicketNumber;
+    private PassengerCategory requestedPassengerCategory;
+    private String requestedDiscountDoc;
+    private PriceDifference pendingPassengerDifference;
     private CancellationPreview pendingCancellation;
     private List<String> pendingCancellationSelection;
 
@@ -172,6 +177,60 @@ public final class MyBookingsController {
                 () -> view.showError("Η αλλαγή κατηγορίας απέτυχε."));
     }
 
+    public void quotePassengerCategoryChange(String ticketNumber, PassengerCategory newCategory,
+            String discountDoc) {
+        if (selectedBookingCode == null || ticketNumber == null || newCategory == null) {
+            return;
+        }
+        String bookingCode = selectedBookingCode;
+        run("Υπολογισμός διαφοράς κατηγορίας επιβάτη…",
+                () -> bookingService.quotePassengerCategoryChange(bookingCode, ticketNumber, newCategory, discountDoc),
+                difference -> {
+                    this.passengerTicketNumber = ticketNumber;
+                    this.requestedPassengerCategory = newCategory;
+                    this.requestedDiscountDoc = discountDoc;
+                    this.pendingPassengerDifference = difference;
+                    view.showPassengerQuote(newCategory, difference,
+                            "Έλεγξε τη διαφορά τιμής και επιβεβαίωσε την αλλαγή.");
+                },
+                this::showBookingError,
+                () -> view.showError("Ο υπολογισμός διαφοράς απέτυχε."));
+    }
+
+    public void confirmPassengerCategoryChange() {
+        if (pendingPassengerDifference == null || selectedBookingCode == null || passengerTicketNumber == null
+                || requestedPassengerCategory == null) {
+            return;
+        }
+        PriceDifference accepted = pendingPassengerDifference;
+        String bookingCode = selectedBookingCode;
+        String ticketNumber = passengerTicketNumber;
+        PassengerCategory category = requestedPassengerCategory;
+        String discountDoc = requestedDiscountDoc;
+        run("Εφαρμογή αλλαγής κατηγορίας επιβάτη…", true,
+                () -> {
+                    bookingService.changePassengerCategory(bookingCode, ticketNumber, category, discountDoc,
+                            accepted.amountDue());
+                    return loadDetails(bookingCode);
+                },
+                details -> {
+                    clearModificationState();
+                    selectedBookingCode = bookingCode;
+                    view.showBookingDetails(details.booking(), details.tickets(),
+                            "Η κατηγορία επιβάτη ενημερώθηκε.");
+                },
+                failure -> {
+                    if (failure.reason() == BookingException.Reason.PRICE_CHANGED) {
+                        pendingPassengerDifference = null;
+                        view.clearPassengerQuote();
+                        quotePassengerCategoryChange(ticketNumber, category, discountDoc);
+                    } else {
+                        showBookingError(failure);
+                    }
+                },
+                () -> view.showError("Η αλλαγή κατηγορίας επιβάτη απέτυχε."));
+    }
+
     public void confirmRename(String ticketNumber, String newFullName) {
         if (selectedBookingCode == null || ticketNumber == null) {
             return;
@@ -273,6 +332,10 @@ public final class MyBookingsController {
         selectedTicketNumber = null;
         requestedCategory = null;
         pendingDifference = null;
+        passengerTicketNumber = null;
+        requestedPassengerCategory = null;
+        requestedDiscountDoc = null;
+        pendingPassengerDifference = null;
         resetCancellationCharge();
     }
 

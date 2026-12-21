@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 
+import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.network.SeatCategory;
 
 /**
@@ -99,6 +100,19 @@ public interface BookingService {
      * @throws BookingException με PRICE_CHANGED αν η διαφορά έχει αλλάξει
      */
     BookingSummary changeCategory(PriceDifference acceptedQuote) throws BookingException;
+
+    default PriceDifference quotePassengerCategoryChange(String bookingCode, String ticketNumber,
+            PassengerCategory newCategory, String discountDocumentNumber) throws BookingException {
+        throw new BookingException("Η αλλαγή κατηγορίας επιβάτη δεν είναι διαθέσιμη.",
+                BookingException.Reason.NOT_MODIFIABLE);
+    }
+
+    default BookingSummary changePassengerCategory(String bookingCode, String ticketNumber,
+            PassengerCategory newCategory, String discountDocumentNumber, BigDecimal acceptedDue)
+            throws BookingException {
+        throw new BookingException("Η αλλαγή κατηγορίας επιβάτη δεν είναι διαθέσιμη.",
+                BookingException.Reason.NOT_MODIFIABLE);
+    }
 
     /**
      * Ελέγχει την αβέβαιη πληρωμή στον πάροχο. Επιβεβαιωμένη χρέωση οδηγεί σε έκδοση

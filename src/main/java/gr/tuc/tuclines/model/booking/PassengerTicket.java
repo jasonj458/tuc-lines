@@ -9,7 +9,7 @@ public class PassengerTicket extends Ticket {
 
     private String fullName;                    // αλλάζει με διόρθωση ονόματος (UC-18)
     private final String idDocument;
-    private final PassengerCategory passengerCategory;
+    private PassengerCategory passengerCategory; // αλλάζει με αλλαγή κατηγορίας επιβάτη (UC-03)
     private String discountDocumentNumber;      // [0..1]
     private String specialNeeds;                // [0..1]
     private SeatCategory seatCategory;          // αλλάζει με αλλαγή κατηγορίας (UC-17)
@@ -33,6 +33,10 @@ public class PassengerTicket extends Ticket {
 
     public void setSeatCategory(SeatCategory seatCategory) {
         this.seatCategory = Objects.requireNonNull(seatCategory, "seatCategory is required");
+    }
+
+    public void setPassengerCategory(PassengerCategory passengerCategory) {
+        this.passengerCategory = Objects.requireNonNull(passengerCategory, "passengerCategory is required");
     }
 
     public void setSeatNumber(String seatNumber) { this.seatNumber = seatNumber; }

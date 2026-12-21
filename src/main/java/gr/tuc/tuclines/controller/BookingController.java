@@ -41,6 +41,7 @@ public final class BookingController {
     private int revision;
     private SwingWorker<?, ?> activeWorker;
     private boolean busy;
+    private volatile boolean confirmInFlight;
     private Runnable pendingBack;
     private final List<String> pendingExpiredCodes = new java.util.ArrayList<>();
 
@@ -91,14 +92,14 @@ public final class BookingController {
         pendingExpiredCodes.clear();
         SwingWorker<?, ?> worker = activeWorker;
         activeWorker = null;
-        if (worker != null) {
+        if (worker != null && !confirmInFlight) {
             worker.cancel(true);
         }
         busy = false;
     }
 
     public void open(TripSearchPanel.Selection selection) {
-        if (busy || pending != null) {
+        if (busy || pending != null || confirmInFlight) {
             throw new IllegalStateException("The current booking is still active");
         }
         unresolvedBookingCode = null;
@@ -114,7 +115,10 @@ public final class BookingController {
 
     public void resume(String code, Function<String, TripSearchPanel.Selection> selection,
             Consumer<String> onResumeFailure) {
-        if (busy || pending != null) {
+        if (busy || pending != null || confirmInFlight) {
+            if (confirmInFlight && onResumeFailure != null) {
+                onResumeFailure.accept("Αναμονή ολοκλήρωσης προηγούμενης πληρωμής…");
+            }
             return;
         }
         trip = null;
@@ -155,7 +159,10 @@ public final class BookingController {
     }
 
     public void reserve(List<PassengerRequest> passengers, List<VehicleRequest> vehicles, String promoCode) {
-        if (busy || pending != null || trip == null) {
+        if (busy || pending != null || trip == null || confirmInFlight) {
+            if (confirmInFlight) {
+                view.showMessage("Αναμονή ολοκλήρωσης προηγούμενης πληρωμής…");
+            }
             return;
         }
         String currentCustomer = customerSupplier == null ? null : customerSupplier.get();
@@ -176,7 +183,7 @@ public final class BookingController {
     }
 
     public void confirm(PaymentMethodType method) {
-        if (busy || pending == null) {
+        if (busy || pending == null || confirmInFlight) {
             return;
         }
         var booking = pending;
@@ -184,8 +191,15 @@ public final class BookingController {
         String progress = method == PaymentMethodType.IRIS
                 ? "Αναμονή έγκρισης πληρωμής IRIS στην τράπεζα…"
                 : "Επιβεβαίωση πληρωμής…";
+        confirmInFlight = true;
         run(progress,
-                () -> bookings.confirmBooking(booking.bookingCode(), payment),
+                () -> {
+                    try {
+                        return bookings.confirmBooking(booking.bookingCode(), payment);
+                    } finally {
+                        confirmInFlight = false;
+                    }
+                },
                 confirmation -> {
                     pending = null;
                     unresolvedBookingCode = null;

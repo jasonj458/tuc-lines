@@ -78,10 +78,11 @@ public class TripNotifier implements TripStatusListener {
             if (customer != null) {
                 ChannelType type = switch (customer.getNotificationChannel() == null
                         ? ChannelType.IN_APP : customer.getNotificationChannel()) {
-                    case EMAIL -> customer.getEmail() == null || customer.getEmail().isBlank()
-                            ? ChannelType.IN_APP : ChannelType.EMAIL;
-                    case SMS -> customer.getPhone() == null || customer.getPhone().isBlank()
-                            ? ChannelType.IN_APP : ChannelType.SMS;
+                    case EMAIL -> hasText(customer.getEmail()) ? ChannelType.EMAIL : ChannelType.IN_APP;
+                    case SMS -> hasText(customer.getPhone())
+                            ? ChannelType.SMS
+                            : (hasText(customer.getEmail()) && channels.containsKey(ChannelType.EMAIL)
+                                    ? ChannelType.EMAIL : ChannelType.IN_APP);
                     case IN_APP -> ChannelType.IN_APP;
                 };
                 if (!channels.containsKey(type)) {
@@ -157,6 +158,10 @@ public class TripNotifier implements TripStatusListener {
                 }
                 return null;
         }
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private String newId() {

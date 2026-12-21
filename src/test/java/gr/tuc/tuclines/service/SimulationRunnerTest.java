@@ -262,7 +262,6 @@ class SimulationRunnerTest {
         assertEquals(TripStatus.DELAYED, trip.getStatus());
         runner.reset();
 
-        trip.restoreSchedule(new SystemConfig(5, 3, 30));              // το δρομολόγιο ξαναγίνεται αρχικό
         assertEquals(TripStatus.SCHEDULED, trip.getStatus());
         runner.start("S1", null, START);
         for (int hour = 0; hour < 9; hour++) {

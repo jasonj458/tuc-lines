@@ -1,11 +1,16 @@
 package gr.tuc.tuclines.service;
 
+import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import gr.tuc.tuclines.interfaces.DAOFactory;
+import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
+import gr.tuc.tuclines.model.booking.Ticket;
 import gr.tuc.tuclines.model.booking.TicketStatus;
 import gr.tuc.tuclines.model.booking.VehicleTicket;
 import gr.tuc.tuclines.model.network.Trip;
@@ -19,11 +24,25 @@ public final class PortOperationsService {
     private final DAOFactory daos;
     private final Supplier<String> currentUser;
     private final SystemConfig config;
+    private final BooleanSupplier weatherKnown;
+    private final BiConsumer<Booking, List<Ticket>> onNoShow;
 
     public PortOperationsService(DAOFactory daos, Supplier<String> currentUser, SystemConfig config) {
+        this(daos, currentUser, config, () -> true, (booking, noShows) -> { });
+    }
+
+    public PortOperationsService(DAOFactory daos, Supplier<String> currentUser, SystemConfig config,
+            BooleanSupplier weatherKnown) {
+        this(daos, currentUser, config, weatherKnown, (booking, noShows) -> { });
+    }
+
+    public PortOperationsService(DAOFactory daos, Supplier<String> currentUser, SystemConfig config,
+            BooleanSupplier weatherKnown, BiConsumer<Booking, List<Ticket>> onNoShow) {
         this.daos = daos;
         this.currentUser = currentUser;
         this.config = config;
+        this.weatherKnown = Objects.requireNonNull(weatherKnown, "weatherKnown");
+        this.onNoShow = Objects.requireNonNull(onNoShow, "onNoShow");
     }
 
     public synchronized void checkIn(String bookingCode, String ticketNumber, String document, String proof) {
@@ -73,8 +92,15 @@ public final class PortOperationsService {
         Trip trip = trip(tripCode);
         requirePort(staff, trip.getRoute().getDeparturePort().getPortCode());
         synchronized (trip) {
-            if (SystemClock.getInstance().now().isBefore(trip.getDepartureDateTime())) {
+            var now = SystemClock.getInstance().now();
+            if (now.isBefore(trip.getDepartureDateTime())) {
                 throw new IllegalStateException("Η ώρα αναχώρησης δεν έχει φτάσει.");
+            }
+            if (!weatherKnown.getAsBoolean()) {
+                throw new IllegalStateException("Η αναχώρηση δεν επιτρέπεται χωρίς επιβεβαιωμένο δελτίο καιρού.");
+            }
+            if (!TripReadiness.isReady(trip, daos.getTripDAO().findAll(), now)) {
+                throw new IllegalStateException("Το πλοίο βρίσκεται ακόμη σε χρόνο προετοιμασίας.");
             }
             trip.refreshCheckIn(config);
             try {
@@ -85,7 +111,7 @@ public final class PortOperationsService {
             }
             daos.getTripDAO().save(tripCode, trip);
         }
-        VoyageBookings.update(daos.getBookingDAO(), trip);
+        VoyageBookings.update(daos.getBookingDAO(), trip, onNoShow);
     }
 
     public void arrive(String tripCode) {
@@ -101,7 +127,7 @@ public final class PortOperationsService {
             }
             daos.getTripDAO().save(tripCode, trip);
         }
-        VoyageBookings.update(daos.getBookingDAO(), trip);
+        VoyageBookings.update(daos.getBookingDAO(), trip, onNoShow);
     }
 
     public String assignedPortCode() {

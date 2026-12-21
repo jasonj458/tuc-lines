@@ -66,6 +66,11 @@ public abstract class Ticket {
         this.status = Objects.requireNonNull(status, "status is required");
     }
 
+    /** Επαναφορά αποθηκευμένης κατάστασης σε rollback αποτυχημένης συναλλαγής. */
+    public void restoreStatus(TicketStatus status) {
+        setStatus(status);
+    }
+
     // Package-private: καλείται μόνο από Booking.addTicket(...).
     void setBooking(Booking booking) {
         this.booking = booking;

@@ -111,6 +111,33 @@ public class Booking {
         totalAmount = sum;
     }
 
+    /** Αξία των μη ακυρωμένων εισιτηρίων (ACTIVE και NO_SHOW). */
+    public synchronized BigDecimal getActiveAmount() {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Ticket ticket : tickets) {
+            if (ticket.getStatus() != TicketStatus.CANCELLED) {
+                sum = sum.add(ticket.getFinalPrice());
+            }
+        }
+        return sum;
+    }
+
+    /** Καθαρή πληρωμή πελάτη (επιτυχείς χρεώσεις μείον επιτυχείς επιστροφές). */
+    public synchronized BigDecimal getNetPaidAmount() {
+        BigDecimal net = BigDecimal.ZERO;
+        for (Payment payment : payments) {
+            if (payment.getStatus() != TransactionStatus.SUCCEEDED) {
+                continue;
+            }
+            if (payment.getTransactionType() == TransactionType.CHARGE) {
+                net = net.add(payment.getAmount());
+            } else if (payment.getTransactionType() == TransactionType.REFUND) {
+                net = net.subtract(payment.getAmount());
+            }
+        }
+        return net;
+    }
+
     /** Πολλαπλότητα 1..*: μια κράτηση χωρίς εισιτήρια δεν είναι έγκυρη. */
     public void validate() {
         if (tickets.isEmpty()) {
@@ -247,6 +274,11 @@ public class Booking {
     public synchronized void tripCancelled() {
         requireStatus(BookingStatus.CONFIRMED, "tripCancelled");
         cancelAllTickets();
+    }
+
+    /** Επαναφορά αποθηκευμένης κατάστασης σε rollback αποτυχημένης συναλλαγής. */
+    public synchronized void restoreStatus(BookingStatus previous) {
+        this.status = Objects.requireNonNull(previous, "previous status");
     }
 
     /** tripCompleted(): CONFIRMED → COMPLETED. */
