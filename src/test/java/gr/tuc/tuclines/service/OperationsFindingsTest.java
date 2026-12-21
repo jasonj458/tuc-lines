@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -32,7 +33,10 @@ import gr.tuc.tuclines.interfaces.PendingBooking;
 import gr.tuc.tuclines.interfaces.ResultsReport;
 import gr.tuc.tuclines.interfaces.SalesEvent;
 import gr.tuc.tuclines.interfaces.SalesEventsReport;
+import gr.tuc.tuclines.model.network.Port;
+import gr.tuc.tuclines.model.network.Route;
 import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.Ship;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.operations.ChannelType;
@@ -258,6 +262,62 @@ class OperationsFindingsTest {
                 WeatherBulletinKind.SAILING_BAN, DEPARTURE.minusHours(1), DEPARTURE.plusHours(3).plusMinutes(30),
                 null, null));
         assertEquals(TripStatus.CANCELLED, daos.getTripDAO().findById("T1").orElseThrow().getStatus());
+    }
+
+    @Test
+    void concurrentOppositeLegacyTripsDoNotBlockEachOtherWhileSequentialLegsStillDo() throws Exception {
+        InMemoryDAOFactory daos = new InMemoryDAOFactory();
+        Port chq = new Port("CHQ", "Σούδα", "Χανιά", ServiceFixtures.PORT_FEE);
+        Port pir = new Port("PIR", "Πειραιάς", "Αττική", ServiceFixtures.PORT_FEE);
+        Port mlo = new Port("MLO", "Μήλος", "Κυκλάδες", ServiceFixtures.PORT_FEE);
+        Ship kydon = new Ship("KYD", "Κύδων", Duration.ofHours(2));
+        Route ab = new Route("R-AB", LocalTime.of(21, 0), Duration.ofHours(9), "1111111",
+                LocalDate.of(2027, 6, 1), LocalDate.of(2027, 9, 30), Boolean.TRUE, chq, pir, kydon);
+        Route ba = new Route("R-BA", LocalTime.of(21, 0), Duration.ofHours(9), "1111111",
+                LocalDate.of(2027, 6, 1), LocalDate.of(2027, 9, 30), Boolean.TRUE, pir, chq, kydon);
+        Trip t101 = ab.scheduleTrip("T101", DEPARTURE, DEPARTURE.plusHours(9), kydon);
+        Trip t102 = ba.scheduleTrip("T102", DEPARTURE, DEPARTURE.plusHours(9), kydon);
+        daos.getTripDAO().save("T101", t101);
+        daos.getTripDAO().save("T102", t102);
+
+        SystemConfig config = new SystemConfig(5, 3, 30);
+        SimulationRunner runner = new SimulationRunner(new FakeScenarioService(),
+                new FakeWeatherService(List.of(), WeatherBulletin::getIssuedAt),
+                weather(daos, lifecycle(daos, config), config, false),
+                lifecycle(daos, config), daos.getTripDAO(), config);
+        runner.start("S1", null, LocalDateTime.of(2027, 7, 5, 20, 0));
+        List<String> events = runner.step();
+
+        assertEquals(TripStatus.DEPARTED, t101.getStatus());
+        assertEquals(TripStatus.DEPARTED, t102.getStatus());
+        assertFalse(events.stream().anyMatch(e -> e.contains("προετοιμασία πλοίου")), events.toString());
+        assertFalse(TripReadiness.shipIsSailing(t102, List.of(t101, t102)));
+        assertTrue(TripReadiness.isReady(t102, List.of(t101, t102), DEPARTURE));
+
+        // Ίδια κατεύθυνση και ίδια ώρα αναχώρησης στο ίδιο πλοίο εξακολουθεί να μπλοκάρει
+        Trip dup = ab.scheduleTrip("T101-DUP", DEPARTURE, DEPARTURE.plusHours(9), kydon);
+        assertTrue(TripReadiness.shipIsSailing(dup, List.of(t101, dup)));
+
+        // Διαδοχικά σκέλη στο ίδιο πλοίο (T401 07:30->11:30, T402 14:00->18:00) συνεχίζουν να ελέγχονται
+        Ship ita = new Ship("ITA", "Ιθάκη", Duration.ofHours(2));
+        Route out = new Route("R-OUT", LocalTime.of(7, 30), Duration.ofHours(4), "0101010",
+                LocalDate.of(2027, 1, 1), LocalDate.of(2027, 12, 31), Boolean.TRUE, pir, mlo, ita);
+        Route ret = new Route("R-RET", LocalTime.of(14, 0), Duration.ofHours(4), "0101010",
+                LocalDate.of(2027, 1, 1), LocalDate.of(2027, 12, 31), Boolean.TRUE, mlo, pir, ita);
+        LocalDateTime t401Dep = LocalDateTime.of(2027, 7, 6, 7, 30);
+        LocalDateTime t402Dep = LocalDateTime.of(2027, 7, 6, 14, 0);
+        Trip t401 = out.scheduleTrip("T401", t401Dep, t401Dep.plusHours(4), ita);
+        Trip t402 = ret.scheduleTrip("T402", t402Dep, t402Dep.plusHours(4), ita);
+        t401.setStatus(TripStatus.CHECK_IN_CLOSED);
+        t401.depart();
+        assertTrue(TripReadiness.shipIsSailing(t402, List.of(t401, t402)));
+        assertFalse(TripReadiness.isReady(t402, List.of(t401, t402), t402Dep));
+
+        t401.arrive();
+        t401.setActualArrivalTime(LocalDateTime.of(2027, 7, 6, 13, 0));
+        assertFalse(TripReadiness.shipIsSailing(t402, List.of(t401, t402)));
+        assertFalse(TripReadiness.isReady(t402, List.of(t401, t402), t402Dep));
+        assertTrue(TripReadiness.isReady(t402, List.of(t401, t402), LocalDateTime.of(2027, 7, 6, 15, 0)));
     }
 
     private static BookingLifecycleService lifecycle(InMemoryDAOFactory daos, SystemConfig config) {
