@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.interfaces;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import gr.tuc.tuclines.model.network.SeatCategory;
@@ -18,6 +19,10 @@ public interface BookingService {
      * @throws BookingException αν δεν υπάρχει διαθεσιμότητα ή το αίτημα είναι άκυρο
      */
     PendingBooking createBooking(BookingRequest request) throws BookingException;
+
+    default PendingBooking resumePending(String bookingCode, String customer) throws BookingException {
+        throw new BookingException("Η προσωρινή κράτηση δεν είναι διαθέσιμη.", BookingException.Reason.BOOKING_NOT_FOUND);
+    }
 
     /**
      * Εκδίδει τα εισιτήρια αφού εγκριθεί η πληρωμή.
@@ -38,6 +43,17 @@ public interface BookingService {
      * @throws BookingException αν η κράτηση δεν βρεθεί ή δεν επιτρέπεται ακύρωση
      */
     CancellationQuote cancelBooking(String bookingCode, List<String> ticketNumbers) throws BookingException;
+
+    /** Πρόσθετη χρέωση που απαιτεί επιβεβαίωση πριν από μερική ακύρωση ομαδικής κράτησης. */
+    default BigDecimal cancellationCharge(String bookingCode, List<String> ticketNumbers) throws BookingException {
+        return BigDecimal.ZERO;
+    }
+
+    /** Η διεπαφή υποβάλλει την πρόσθετη χρέωση που αποδέχτηκε ο πελάτης. */
+    default CancellationQuote cancelBooking(String bookingCode, List<String> ticketNumbers, BigDecimal acceptedCharge)
+            throws BookingException {
+        return cancelBooking(bookingCode, ticketNumbers);
+    }
 
     /**
      * Διορθώνει δωρεάν το ονοματεπώνυμο επιβάτη (τυπογραφικό λάθος).

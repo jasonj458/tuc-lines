@@ -69,6 +69,7 @@ public final class MyBookingsPanel extends JPanel {
     private final JButton openChangeCategoryButton = UiTheme.primaryButton("Αλλαγή κατηγορίας");
     private final JButton openRenameButton = UiTheme.secondaryButton("Διόρθωση ονόματος");
     private final JButton openCancelButton = UiTheme.dangerButton("Ακύρωση");
+    private final JButton resumeButton = UiTheme.primaryButton("Συνέχεια πληρωμής");
 
     private final JLabel categoryTicketLabel = new JLabel(" ");
     private final JComboBox<SeatCategory> newSeatCategoryCombo = UiTheme.styleComboBox(
@@ -85,6 +86,8 @@ public final class MyBookingsPanel extends JPanel {
     private final JButton cancelRenameButton = UiTheme.secondaryButton("Επιστροφή");
 
     private final JLabel cancelBookingHeaderLabel = new JLabel(" ");
+    private static final String CANCELLATION_PROMPT =
+            "Επίλεξε αν θέλεις ακύρωση ολόκληρης της κράτησης ή μεμονωμένων εισιτηρίων.";
     private final JRadioButton cancelAllRadio = new JRadioButton("Ολόκληρη κράτηση", true);
     private final JRadioButton cancelSelectedRadio = new JRadioButton("Επιλεγμένα εισιτήρια", false);
     private final DefaultTableModel cancelTicketsModel = new DefaultTableModel(
@@ -108,16 +111,19 @@ public final class MyBookingsPanel extends JPanel {
 
     private List<Ticket> currentTickets = List.of();
     private BookingStatus currentBookingStatus;
+    private String currentBookingCode;
     private boolean busy;
     private boolean hasCategoryQuote;
 
     private Runnable backHomeAction = () -> { };
     private Runnable refreshAction = () -> { };
     private Consumer<String> openBookingAction = code -> { };
+    private Consumer<String> resumeAction = code -> { };
     private BiConsumer<String, SeatCategory> quoteCategoryAction = (ticket, cat) -> { };
     private Runnable confirmCategoryAction = () -> { };
     private BiConsumer<String, String> confirmRenameAction = (ticket, name) -> { };
     private BiConsumer<Boolean, List<String>> confirmCancelAction = (all, tickets) -> { };
+    private Runnable cancellationSelectionChanged = () -> { };
 
     public MyBookingsPanel() {
         super(new BorderLayout(0, 12));
@@ -158,6 +164,7 @@ public final class MyBookingsPanel extends JPanel {
         openChangeCategoryButton.setName("openChangeCategory");
         openRenameButton.setName("openRenamePassenger");
         openCancelButton.setName("openCancelBooking");
+        resumeButton.setName("resumeBooking");
 
         categoryTicketLabel.setName("categoryTicketSummary");
         newSeatCategoryCombo.setName("newSeatCategory");
@@ -250,6 +257,7 @@ public final class MyBookingsPanel extends JPanel {
         openChangeCategoryButton.addActionListener(e -> openCategoryStage());
         openRenameButton.addActionListener(e -> openRenameStage());
         openCancelButton.addActionListener(e -> openCancelStage());
+        resumeButton.addActionListener(e -> resumeAction.accept(currentBookingCode));
 
         newSeatCategoryCombo.addActionListener(e -> {
             hasCategoryQuote = false;
@@ -284,8 +292,9 @@ public final class MyBookingsPanel extends JPanel {
         var radioGroup = new ButtonGroup();
         radioGroup.add(cancelAllRadio);
         radioGroup.add(cancelSelectedRadio);
-        cancelAllRadio.addActionListener(e -> updateButtonStates());
-        cancelSelectedRadio.addActionListener(e -> updateButtonStates());
+        cancelAllRadio.addActionListener(e -> resetCancellationChoice());
+        cancelSelectedRadio.addActionListener(e -> resetCancellationChoice());
+        cancelTicketsModel.addTableModelListener(event -> resetCancellationChoice());
 
         confirmCancelButton.addActionListener(e -> {
             if (cancelTicketsTable.isEditing()) {
@@ -303,6 +312,7 @@ public final class MyBookingsPanel extends JPanel {
             confirmCancelAction.accept(cancelAll, selectedNumbers);
         });
         cancelCancelButton.addActionListener(e -> {
+            resetCancellationChoice();
             stageLayout.show(stages, STAGE_DETAILS);
             showMessage(" ");
         });
@@ -369,6 +379,7 @@ public final class MyBookingsPanel extends JPanel {
         actions.add(openChangeCategoryButton);
         actions.add(openRenameButton);
         actions.add(openCancelButton);
+        actions.add(resumeButton);
         ticketsCard.add(actions, BorderLayout.SOUTH);
 
         var center = new JPanel(new BorderLayout(0, 12));
@@ -577,6 +588,10 @@ public final class MyBookingsPanel extends JPanel {
         this.openBookingAction = Objects.requireNonNull(action);
     }
 
+    public void onResumeBooking(Consumer<String> action) {
+        resumeAction = Objects.requireNonNull(action);
+    }
+
     public void onQuoteCategoryChange(BiConsumer<String, SeatCategory> action) {
         this.quoteCategoryAction = Objects.requireNonNull(action);
     }
@@ -591,6 +606,28 @@ public final class MyBookingsPanel extends JPanel {
 
     public void onConfirmCancellation(BiConsumer<Boolean, List<String>> action) {
         this.confirmCancelAction = Objects.requireNonNull(action);
+    }
+
+    public void onCancellationSelectionChanged(Runnable action) {
+        cancellationSelectionChanged = Objects.requireNonNull(action);
+    }
+
+    public void showCancellationCharge(BigDecimal charge) {
+        cancelBookingHeaderLabel.setText("Η ομαδική έκπτωση χάνεται. Πρόσθετη χρέωση: "
+                + UiTheme.formatCurrency(charge));
+        confirmCancelButton.setText("Αποδοχή χρέωσης και ακύρωση");
+        showMessage(" ");
+    }
+
+    public void resetCancellationChargeNotice() {
+        cancelBookingHeaderLabel.setText(CANCELLATION_PROMPT);
+        confirmCancelButton.setText("Επιβεβαίωση ακύρωσης");
+    }
+
+    private void resetCancellationChoice() {
+        cancellationSelectionChanged.run();
+        resetCancellationChargeNotice();
+        updateButtonStates();
     }
 
     public void showBookings(List<Booking> bookings, String message) {
@@ -616,6 +653,7 @@ public final class MyBookingsPanel extends JPanel {
     public void showBookingDetails(Booking booking, List<Ticket> tickets, String message) {
         this.currentTickets = List.copyOf(tickets);
         this.currentBookingStatus = booking.getStatus();
+        this.currentBookingCode = booking.getBookingCode();
         this.hasCategoryQuote = false;
         categoryQuotePanel.setVisible(false);
 
@@ -752,7 +790,7 @@ public final class MyBookingsPanel extends JPanel {
         if (currentBookingStatus != BookingStatus.CONFIRMED || !hasActiveTickets()) {
             return;
         }
-        cancelBookingHeaderLabel.setText("Επίλεξε αν θέλεις ακύρωση ολόκληρης της κράτησης ή μεμονωμένων εισιτηρίων.");
+        resetCancellationChoice();
         cancelAllRadio.setSelected(true);
         cancelTicketsModel.setRowCount(0);
         for (Ticket ticket : currentTickets) {
@@ -809,6 +847,8 @@ public final class MyBookingsPanel extends JPanel {
         openChangeCategoryButton.setEnabled(enabled && activePassenger);
         openRenameButton.setEnabled(enabled && activePassenger);
         openCancelButton.setEnabled(enabled && confirmed && hasActiveTickets());
+        resumeButton.setVisible(currentBookingStatus == BookingStatus.PENDING);
+        resumeButton.setEnabled(enabled && currentBookingCode != null);
 
         newSeatCategoryCombo.setEnabled(enabled);
         quoteCategoryButton.setEnabled(enabled);
@@ -825,6 +865,27 @@ public final class MyBookingsPanel extends JPanel {
         confirmCancelButton.setEnabled(enabled);
         cancelCancelButton.setEnabled(enabled);
         finishCancelButton.setEnabled(enabled);
+    }
+
+    public void clear() {
+        currentTickets = List.of();
+        currentBookingStatus = null;
+        currentBookingCode = null;
+        hasCategoryQuote = false;
+        bookingsModel.setRowCount(0);
+        ticketsModel.setRowCount(0);
+        cancelTicketsModel.setRowCount(0);
+        detailSummaryLabel.setText(" ");
+        categoryTicketLabel.setText(" ");
+        categoryQuoteLabel.setText(" ");
+        currentNameLabel.setText(" ");
+        newNameField.setText("");
+        cancelBookingHeaderLabel.setText(" ");
+        cancelResultLabel.setText(" ");
+        statusLabel.setForeground(UiTheme.TEXT_SECONDARY);
+        statusLabel.setText(" ");
+        stageLayout.show(stages, STAGE_LIST);
+        updateButtonStates();
     }
 
     private static DefaultTableModel nonEditableModel(String... columns) {

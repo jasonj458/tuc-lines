@@ -348,6 +348,7 @@ class MyBookingsControllerTest {
             var table = (JTable) named(bookingPanel, "bookingPassengers");
             table.setValueAt("Γιώργος Νικολάου", 0, 0);
             table.setValueAt("15/03/1992", 0, 1);
+            table.setValueAt("AZ123456", 0, 4);
             return null;
         });
 

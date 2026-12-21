@@ -16,6 +16,8 @@ import gr.tuc.tuclines.interfaces.PaymentService;
 import gr.tuc.tuclines.interfaces.RefundReceipt;
 import gr.tuc.tuclines.interfaces.RefundRequest;
 import gr.tuc.tuclines.model.booking.TransactionStatus;
+import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.users.PaymentMethodType;
 
 /**
  * {@link PaymentService} που εγκρίνει πάντα χρέωση και επιστροφή.
@@ -46,6 +48,18 @@ public final class StubPaymentService implements PaymentService {
      */
     public StubPaymentService(Clock clock) {
         this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    @Override
+    public synchronized void restore(Booking booking, PaymentMethodType method) {
+        for (var payment : booking.getPayments()) {
+            String id = payment.getTransactionId();
+            if (id.matches("TXN-[0-9]{1,9}")) {
+                chargeSequence = Math.max(chargeSequence, Integer.parseInt(id.substring(4)));
+            } else if (id.matches("RFD-[0-9]{1,9}")) {
+                refundSequence = Math.max(refundSequence, Integer.parseInt(id.substring(4)));
+            }
+        }
     }
 
     @Override

@@ -1,10 +1,12 @@
 package gr.tuc.tuclines.controller;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.SwingWorker;
 
 import gr.tuc.tuclines.interfaces.BookingException;
@@ -30,10 +32,12 @@ public final class BookingController {
     private final BookingService bookings;
     private final PendingReleaser pendingReleaser;
     private final Function<String, String> routeCode;
-    private final String customer;
+    private final Supplier<String> customerSupplier;
     private TripSearchPanel.Selection trip;
     private PendingBooking pending;
     private boolean busy;
+    private Runnable pendingBack;
+    private final List<String> pendingExpiredCodes = new java.util.ArrayList<>();
 
     public BookingController(BookingPanel view, BookingService bookings,
             Function<String, String> routeCode, String customer) {
@@ -53,11 +57,22 @@ public final class BookingController {
 
     public BookingController(BookingPanel view, BookingService bookings, PendingReleaser pendingReleaser,
             Function<String, String> routeCode, String customer) {
-        this.view = view;
-        this.bookings = bookings;
+        this(view, bookings, pendingReleaser, routeCode, () -> customer, true);
+    }
+
+    private BookingController(BookingPanel view, BookingService bookings, PendingReleaser pendingReleaser,
+            Function<String, String> routeCode, Supplier<String> customerSupplier, boolean internal) {
+        this.view = Objects.requireNonNull(view, "view");
+        this.bookings = Objects.requireNonNull(bookings, "bookings");
         this.pendingReleaser = pendingReleaser;
-        this.routeCode = routeCode;
-        this.customer = customer;
+        this.routeCode = Objects.requireNonNull(routeCode, "routeCode");
+        this.customerSupplier = Objects.requireNonNull(customerSupplier, "customerSupplier");
+    }
+
+    /** Δημιουργεί controller με δυναμικό αναγνωριστικό συνδεδεμένου πελάτη. */
+    public static BookingController withCustomerSupplier(BookingPanel view, BookingService bookings,
+            PendingReleaser pendingReleaser, Function<String, String> routeCode, Supplier<String> customerSupplier) {
+        return new BookingController(view, bookings, pendingReleaser, routeCode, customerSupplier, true);
     }
 
     public void open(TripSearchPanel.Selection selection) {
@@ -68,15 +83,56 @@ public final class BookingController {
         view.open(selection);
     }
 
-    public void reserve(List<PassengerRequest> passengers, List<VehicleRequest> vehicles) {
+    public void resume(String code, Function<String, TripSearchPanel.Selection> selection) {
+        resume(code, selection, null);
+    }
+
+    public void resume(String code, Function<String, TripSearchPanel.Selection> selection,
+            Consumer<String> onResumeFailure) {
         if (busy || pending != null) {
+            return;
+        }
+        trip = null;
+        view.clearForResume();
+        String customer = customerSupplier.get();
+        run("Ανάκτηση προσωρινής κράτησης…", () -> bookings.resumePending(code, customer), restored -> {
+            trip = selection.apply(restored.hold().tripCode());
+            view.open(trip);
+            pending = restored;
+            view.showQuote(restored);
+        }, failure -> {
+            if (onResumeFailure != null) {
+                onResumeFailure.accept(failure.getMessage());
+            } else {
+                showFailure(failure);
+            }
+        }, () -> {
+            if (onResumeFailure != null) {
+                onResumeFailure.accept("Η ανάκτηση της κράτησης απέτυχε.");
+            } else {
+                showUnexpectedFailure();
+            }
+        });
+    }
+
+    public void reserve(List<PassengerRequest> passengers, List<VehicleRequest> vehicles) {
+        reserve(passengers, vehicles, null);
+    }
+
+    public void reserve(List<PassengerRequest> passengers, List<VehicleRequest> vehicles, String promoCode) {
+        if (busy || pending != null || trip == null) {
+            return;
+        }
+        String currentCustomer = customerSupplier == null ? null : customerSupplier.get();
+        if (currentCustomer == null || currentCustomer.isBlank()) {
+            view.showMessage("Πρέπει να συνδεθείτε ως πελάτης για να ολοκληρώσετε κράτηση.");
             return;
         }
         var selection = trip;
         run("Δέσμευση θέσεων…",
                 () -> bookings.createBooking(new BookingRequest(selection.tripCode(),
-                        routeCode.apply(selection.tripCode()), selection.departureDate(), customer,
-                        passengers, vehicles, null)),
+                        routeCode.apply(selection.tripCode()), selection.departureDate(), currentCustomer,
+                        passengers, vehicles, promoCode)),
                 booking -> {
                     pending = booking;
                     view.showQuote(booking);
@@ -101,6 +157,7 @@ public final class BookingController {
 
     public void back(Consumer<TripSearchPanel.Selection> returnToResults) {
         if (busy) {
+            pendingBack = () -> back(returnToResults);
             return;
         }
         if (pending == null) {
@@ -131,6 +188,20 @@ public final class BookingController {
                 this::showUnexpectedFailure);
     }
 
+    public void onExpired(List<String> codes) {
+        if (codes == null || codes.isEmpty()) {
+            return;
+        }
+        if (busy) {
+            pendingExpiredCodes.addAll(codes);
+            return;
+        }
+        if (pending != null && codes.contains(pending.bookingCode())) {
+            pending = null;
+            view.showForm("Η δέσμευση έληξε. Δέσμευσε ξανά τις θέσεις.");
+        }
+    }
+
     private void handlePaymentFailure(BookingException failure) {
         switch (failure.reason()) {
             case HOLD_EXPIRED, HOLD_NOT_FOUND, BOOKING_NOT_FOUND -> {
@@ -142,7 +213,9 @@ public final class BookingController {
                 pending = null;
                 view.showAlreadyIssued();
             }
-            case PAYMENT_FAILED -> view.showMessage("Η πληρωμή απορρίφθηκε. Μπορείς να δοκιμάσεις ξανά.");
+            case PAYMENT_FAILED -> view.showMessage(failure.getMessage() != null && !failure.getMessage().isBlank()
+                    ? failure.getMessage() + " Μπορείς να δοκιμάσεις ξανά."
+                    : "Η πληρωμή απορρίφθηκε. Μπορείς να δοκιμάσεις ξανά.");
             default -> showFailure(failure);
         }
     }
@@ -188,6 +261,18 @@ public final class BookingController {
                     } else {
                         unexpectedFailure.run();
                     }
+                } catch (RuntimeException unexpected) {
+                    unexpectedFailure.run();
+                }
+                if (!pendingExpiredCodes.isEmpty()) {
+                    var expired = List.copyOf(pendingExpiredCodes);
+                    pendingExpiredCodes.clear();
+                    onExpired(expired);
+                }
+                if (pendingBack != null) {
+                    Runnable next = pendingBack;
+                    pendingBack = null;
+                    next.run();
                 }
             }
         }.execute();

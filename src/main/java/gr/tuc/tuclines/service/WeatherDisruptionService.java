@@ -216,6 +216,7 @@ public class WeatherDisruptionService {
                 boolean alreadyDelayed = trip.getStatus() == TripStatus.DELAYED;
                 trip.delay(decision.newDeparture());
                 if (alreadyDelayed) {
+                    trips.save(trip.getTripCode(), trip);
                     // Νέα ώρα χωρίς αλλαγή κατάστασης: ο Observer δεν ειδοποιεί, οπότε ειδοποιούμε εδώ.
                     notifier.notifyPassengers(trip, TripNotifier.messageFor(trip, TripStatus.DELAYED, TripStatus.DELAYED));
                 }

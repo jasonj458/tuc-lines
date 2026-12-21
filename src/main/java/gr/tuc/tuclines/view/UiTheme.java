@@ -16,11 +16,14 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import javax.swing.BorderFactory;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
@@ -31,10 +34,14 @@ import javax.swing.border.Border;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.JTableHeader;
 
+import gr.tuc.tuclines.interfaces.AccountService;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.TicketStatus;
 import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.operations.NotificationStatus;
+import gr.tuc.tuclines.model.users.PaymentMethodType;
 
 /** Κοινά οπτικά στοιχεία, τυπογραφία και ελληνικές μορφοποιήσεις για τις οθόνες Swing. */
 public final class UiTheme {
@@ -217,6 +224,11 @@ public final class UiTheme {
         return styleTextField(field, 6, 10, 34);
     }
 
+    public static JPasswordField stylePasswordField(JPasswordField field) {
+        styleTextField(field, 6, 10, 34);
+        return field;
+    }
+
     public static JTextField styleCompactTextField(JTextField field) {
         return styleTextField(field, 3, 8, 28);
     }
@@ -253,6 +265,38 @@ public final class UiTheme {
         combo.setBackground(PANEL_BG);
         combo.setForeground(TEXT);
         combo.setFont(combo.getFont().deriveFont(Font.PLAIN, 13f));
+        return combo;
+    }
+
+    public static JComboBox<ChannelType> styleChannelComboBox(JComboBox<ChannelType> combo) {
+        styleComboBox(combo);
+        combo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                    boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value instanceof ChannelType ch) {
+                    setText(channelLabel(ch));
+                }
+                return this;
+            }
+        });
+        return combo;
+    }
+
+    public static JComboBox<PaymentMethodType> stylePaymentMethodComboBox(JComboBox<PaymentMethodType> combo) {
+        styleComboBox(combo);
+        combo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                    boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value instanceof PaymentMethodType type) {
+                    setText(paymentMethodLabel(type));
+                }
+                return this;
+            }
+        });
         return combo;
     }
 
@@ -377,6 +421,49 @@ public final class UiTheme {
             case CAR -> "Ι.Χ.";
             case MOTORCYCLE -> "Μοτοσικλέτα";
             case TRUCK -> "Φορτηγό";
+        };
+    }
+
+    public static String channelLabel(ChannelType channel) {
+        if (channel == null) {
+            return "";
+        }
+        return switch (channel) {
+            case EMAIL -> "Email";
+            case SMS -> "SMS";
+            case IN_APP -> "Εντός εφαρμογής";
+        };
+    }
+
+    public static String notificationStatusLabel(NotificationStatus status) {
+        if (status == null) {
+            return "";
+        }
+        return switch (status) {
+            case SENT -> "Απεστάλη";
+            case FAILED -> "Απέτυχε";
+            case PENDING -> "Εκκρεμεί";
+        };
+    }
+
+    public static String paymentMethodLabel(PaymentMethodType type) {
+        if (type == null) {
+            return "";
+        }
+        return switch (type) {
+            case CARD -> "Κάρτα";
+            case IRIS -> "IRIS";
+        };
+    }
+
+    public static String roleLabel(AccountService.Role role) {
+        if (role == null) {
+            return "";
+        }
+        return switch (role) {
+            case CUSTOMER -> "Πελάτης";
+            case PORT_STAFF -> "Προσωπικό Λιμένα";
+            case ADMIN -> "Διαχειριστής";
         };
     }
 }

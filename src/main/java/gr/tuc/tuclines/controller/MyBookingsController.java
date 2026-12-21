@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.controller;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
@@ -10,6 +11,7 @@ import javax.swing.SwingWorker;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.BookingQueryService;
 import gr.tuc.tuclines.interfaces.BookingService;
+import gr.tuc.tuclines.interfaces.CancellationQuote;
 import gr.tuc.tuclines.interfaces.PriceDifference;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.Ticket;
@@ -28,10 +30,13 @@ public final class MyBookingsController {
 
     private SwingWorker<?, ?> activeWorker;
     private boolean mutating;
+    private boolean closed;
+    private Runnable pendingLeave;
     private String selectedBookingCode;
     private String selectedTicketNumber;
     private SeatCategory requestedCategory;
     private PriceDifference pendingDifference;
+    private CancellationCharge pendingCancellationCharge;
 
     public MyBookingsController(MyBookingsPanel view, BookingQueryService queryService,
             BookingService bookingService) {
@@ -41,11 +46,38 @@ public final class MyBookingsController {
     }
 
     public void open() {
+        closed = false;
         refresh();
+    }
+
+    public void refreshAfterExpiry() {
+        refreshAfterExpiry(List.of());
+    }
+
+    public void refreshAfterExpiry(List<String> expiredCodes) {
+        if (!view.isShowing()) {
+            return;
+        }
+        if (selectedBookingCode == null) {
+            refresh();
+        } else if (expiredCodes != null && expiredCodes.contains(selectedBookingCode)) {
+            openBooking(selectedBookingCode);
+        }
     }
 
     public boolean isMutating() {
         return activeWorker != null && mutating;
+    }
+
+    public void requestLeave(Runnable next) {
+        if (next == null) {
+            return;
+        }
+        if (isMutating()) {
+            pendingLeave = next;
+            return;
+        }
+        next.run();
     }
 
     public void refresh() {
@@ -65,6 +97,8 @@ public final class MyBookingsController {
     }
 
     public void close() {
+        closed = true;
+        pendingLeave = null;
         SwingWorker<?, ?> current = activeWorker;
         if (current != null && !mutating) {
             activeWorker = null;
@@ -73,6 +107,7 @@ public final class MyBookingsController {
         }
         selectedBookingCode = null;
         clearModificationState();
+        view.clear();
     }
 
     public void openBooking(String bookingCode) {
@@ -162,7 +197,7 @@ public final class MyBookingsController {
     }
 
     public void confirmCancellation(boolean cancelAll, List<String> selectedTicketNumbers) {
-        if (selectedBookingCode == null) {
+        if (activeWorker != null || selectedBookingCode == null) {
             return;
         }
         if (!cancelAll && (selectedTicketNumbers == null || selectedTicketNumbers.isEmpty())) {
@@ -171,15 +206,43 @@ public final class MyBookingsController {
         }
         String bookingCode = selectedBookingCode;
         List<String> targetTickets = cancelAll ? List.of() : List.copyOf(selectedTicketNumbers);
+        CancellationCharge accepted = pendingCancellationCharge;
+        pendingCancellationCharge = null;
         run("Εκτέλεση ακύρωσης…", true,
-                () -> bookingService.cancelBooking(bookingCode, targetTickets),
-                quote -> {
+                () -> {
+                    if (accepted != null && accepted.bookingCode().equals(bookingCode)
+                            && accepted.tickets().equals(targetTickets)) {
+                        return new CancellationResult(bookingService.cancelBooking(bookingCode, targetTickets,
+                                accepted.amount()), null);
+                    }
+                    BigDecimal charge = bookingService.cancellationCharge(bookingCode, targetTickets);
+                    if (charge.signum() > 0) {
+                        return new CancellationResult(null, new CancellationCharge(bookingCode, targetTickets, charge));
+                    }
+                    return new CancellationResult(bookingService.cancelBooking(bookingCode, targetTickets, charge), null);
+                },
+                result -> {
+                    if (result.charge() != null) {
+                        pendingCancellationCharge = result.charge();
+                        view.showCancellationCharge(result.charge().amount());
+                        return;
+                    }
                     clearModificationState();
                     selectedBookingCode = bookingCode;
-                    view.showCancellationResult(quote);
+                    view.showCancellationResult(result.quote());
                 },
-                this::showBookingError,
-                () -> view.showError("Η ακύρωση απέτυχε."));
+                failure -> {
+                    view.resetCancellationChargeNotice();
+                    showBookingError(failure);
+                },
+                () -> {
+                    view.resetCancellationChargeNotice();
+                    view.showError("Η ακύρωση απέτυχε.");
+                });
+    }
+
+    public void resetCancellationCharge() {
+        pendingCancellationCharge = null;
     }
 
     private void requoteAfterPriceChange() {
@@ -215,6 +278,7 @@ public final class MyBookingsController {
         selectedTicketNumber = null;
         requestedCategory = null;
         pendingDifference = null;
+        resetCancellationCharge();
     }
 
     private void showBookingError(BookingException failure) {
@@ -246,7 +310,12 @@ public final class MyBookingsController {
                 }
                 activeWorker = null;
                 mutating = false;
-                if (isCancelled()) {
+                if (isCancelled() || closed) {
+                    if (pendingLeave != null) {
+                        Runnable next = pendingLeave;
+                        pendingLeave = null;
+                        next.run();
+                    }
                     return;
                 }
                 try {
@@ -261,6 +330,11 @@ public final class MyBookingsController {
                         unexpectedFailure.run();
                     }
                 }
+                if (pendingLeave != null) {
+                    Runnable next = pendingLeave;
+                    pendingLeave = null;
+                    next.run();
+                }
             }
         };
         activeWorker = worker;
@@ -269,4 +343,8 @@ public final class MyBookingsController {
 
     private record BookingDetails(Booking booking, List<Ticket> tickets) {
     }
+
+    private record CancellationCharge(String bookingCode, List<String> tickets, BigDecimal amount) { }
+
+    private record CancellationResult(CancellationQuote quote, CancellationCharge charge) { }
 }

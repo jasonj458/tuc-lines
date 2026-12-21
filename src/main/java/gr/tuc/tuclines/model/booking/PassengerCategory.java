@@ -8,5 +8,12 @@ public enum PassengerCategory {
     ISLAND_RESIDENT,
     LARGE_FAMILY,
     DISABLED,
-    DISABLED_COMPANION
+    DISABLED_COMPANION;
+
+    public boolean requiresDiscountDocument() {
+        return switch (this) {
+            case STUDENT, ISLAND_RESIDENT, LARGE_FAMILY, DISABLED, DISABLED_COMPANION -> true;
+            default -> false;
+        };
+    }
 }

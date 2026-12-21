@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.Period;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -48,6 +49,7 @@ public class TariffPricingService implements PricingService {
 
     /** BR-16: έκπτωση κατοίκου όταν το τιμολόγιο δεν ορίζει δική του. */
     private static final BigDecimal DEFAULT_RESIDENT_PCT = new BigDecimal("30");
+    private static final DiscountPolicy GROUP_DISCOUNT = new PercentageDiscount(new BigDecimal("20"));
 
     private static final BigDecimal ZERO = new BigDecimal("0.00");
 
@@ -56,7 +58,13 @@ public class TariffPricingService implements PricingService {
 
     public TariffPricingService(TripDAO trips, Map<String, DiscountRule> promoCodes) {
         this.trips = Objects.requireNonNull(trips, "trips");
-        this.promoCodes = Map.copyOf(Objects.requireNonNull(promoCodes, "promoCodes"));
+        var normalized = new java.util.LinkedHashMap<String, DiscountRule>();
+        Objects.requireNonNull(promoCodes, "promoCodes").forEach((code, rule) -> {
+            if (code != null && !code.isBlank() && rule != null) {
+                normalized.put(code.strip().toUpperCase(Locale.ROOT), rule);
+            }
+        });
+        this.promoCodes = Map.copyOf(normalized);
     }
 
     public TariffPricingService(TripDAO trips) {
@@ -71,6 +79,7 @@ public class TariffPricingService implements PricingService {
         Trip trip = trips.findById(request.tripCode())
                 .orElseThrow(() -> invalid("Άγνωστο δρομολόγιο " + request.tripCode() + "."));
         Route route = trip.getRoute();
+        List<RouteTariff> tariffs = route.getRouteTariffs();
         if (!route.getRouteCode().equals(request.routeCode())) {
             throw invalid("Το δρομολόγιο " + trip.getTripCode() + " δεν ανήκει στη γραμμή " + request.routeCode() + ".");
         }
@@ -83,12 +92,13 @@ public class TariffPricingService implements PricingService {
         // 1. Ναύλος και έκπτωση κάθε επιβάτη.
         List<BigDecimal> fares = new ArrayList<>();
         List<BigDecimal> discounts = new ArrayList<>();
+        boolean group = request.passengers().size() >= 10;
         for (PassengerRequest passenger : request.passengers()) {
             requireAgeFitsCategory(passenger, departureDate);
-            RouteTariff tariff = tariff(route, TariffCategoryType.SEAT, passenger.seatCategory().name(), season);
+            RouteTariff tariff = tariff(route, tariffs, TariffCategoryType.SEAT, passenger.seatCategory().name(), season);
             BigDecimal fare = money(tariff.getBasePrice());
             fares.add(fare);
-            discounts.add(passengerDiscount(passenger, tariff, promo, fare));
+            discounts.add(passengerDiscount(passenger, tariff, promo, fare, group));
         }
 
         // 2. BR-19: σταθερό κουπόνι μία φορά ανά κράτηση, μοιρασμένο αναλογικά.
@@ -118,7 +128,7 @@ public class TariffPricingService implements PricingService {
         // 4. Οχήματα: μόνο ναύλος, χωρίς εκπτώσεις και τέλη.
         List<PriceQuote.VehiclePrice> vehicleLines = new ArrayList<>();
         for (VehicleRequest vehicle : request.vehicles()) {
-            BigDecimal fare = money(tariff(route, TariffCategoryType.VEHICLE, vehicle.category().name(), season)
+            BigDecimal fare = money(tariff(route, tariffs, TariffCategoryType.VEHICLE, vehicle.category().name(), season)
                     .getBasePrice());
             vehicleLines.add(new PriceQuote.VehiclePrice(vehicle.category(), vehicle.licensePlate(), fare));
             fareTotal = fareTotal.add(fare);
@@ -140,14 +150,19 @@ public class TariffPricingService implements PricingService {
      * Εξαίρεση ο κάτοικος: πρώτα η έκπτωση κατοίκου και μετά η προσφορά στο υπόλοιπο.
      */
     private BigDecimal passengerDiscount(PassengerRequest passenger, RouteTariff tariff, DiscountRule promo,
-            BigDecimal fare) {
+            BigDecimal fare, boolean group) {
         BigDecimal categoryOff = categoryPolicy(passenger, tariff).discountFor(fare);
+        if (group) {
+            // Οι υποστηριζόμενες κατηγορίες δεν περιλαμβάνουν καμπίνα Lux.
+            categoryOff = categoryOff.max(GROUP_DISCOUNT.discountFor(fare));
+        }
         if (promo == null || promo.getDiscountType() != DiscountType.PROMO_PERCENTAGE) {
             return categoryOff;
         }
         DiscountPolicy promoPolicy = DiscountPolicy.of(promo);
-        if (passenger.category() == PassengerCategory.ISLAND_RESIDENT) {
-            return categoryOff.add(promoPolicy.discountFor(fare.subtract(categoryOff)));
+        if (passenger.category() == PassengerCategory.ISLAND_RESIDENT && hasDiscountDocument(passenger)) {
+            BigDecimal residentOff = categoryPolicy(passenger, tariff).discountFor(fare);
+            return categoryOff.max(residentOff.add(promoPolicy.discountFor(fare.subtract(residentOff))));
         }
         return categoryOff.max(promoPolicy.discountFor(fare));
     }
@@ -165,8 +180,9 @@ public class TariffPricingService implements PricingService {
         boolean wrongInfant = passenger.category() == PassengerCategory.INFANT && age > 4;
         boolean wrongChild = passenger.category() == PassengerCategory.CHILD && (age < 5 || age > 11);
         if (wrongInfant || wrongChild) {
+            String label = passenger.category() == PassengerCategory.INFANT ? "Βρέφος (0-4)" : "Παιδί (5-11)";
             throw new BookingException("Η ηλικία του " + passenger.fullName() + " δεν ταιριάζει στην κατηγορία "
-                    + passenger.category() + ".", BookingException.Reason.INVALID_DISCOUNT);
+                    + label + ".", BookingException.Reason.INVALID_DISCOUNT);
         }
     }
 
@@ -176,20 +192,29 @@ public class TariffPricingService implements PricingService {
             case INFANT:
                 return new PercentageDiscount(new BigDecimal("100"));      // BR-14: μηδενικός ναύλος
             case CHILD:
+                return new PercentageDiscount(new BigDecimal("50"));
             case LARGE_FAMILY:
             case DISABLED:
-                return new PercentageDiscount(new BigDecimal("50"));       // BR-14, BR-15
+            case DISABLED_COMPANION:
+                return new PercentageDiscount(new BigDecimal(hasDiscountDocument(passenger) ? "50" : "0"));
             case STUDENT:
                 boolean simpleSeat = passenger.seatCategory() == SeatCategory.DECK
                         || passenger.seatCategory() == SeatCategory.NUMBERED_SEAT;
-                return new PercentageDiscount(new BigDecimal(simpleSeat ? "25" : "0"));   // BR-13
+                return new PercentageDiscount(new BigDecimal(simpleSeat && hasDiscountDocument(passenger) ? "25" : "0"));
             case ISLAND_RESIDENT:
+                if (!hasDiscountDocument(passenger)) {
+                    return new PercentageDiscount(BigDecimal.ZERO);
+                }
                 // Το residentDiscountPct είναι ποσοστιαίες μονάδες, όπως στο PercentageDiscount: 30 = 30%.
                 BigDecimal pct = tariff.getResidentDiscountPct();
                 return new PercentageDiscount(pct != null ? pct : DEFAULT_RESIDENT_PCT);  // BR-16
             default:
                 return new PercentageDiscount(BigDecimal.ZERO);             // ADULT: καμία έκπτωση
         }
+    }
+
+    private static boolean hasDiscountDocument(PassengerRequest passenger) {
+        return passenger.discountDocumentNumber() != null && !passenger.discountDocumentNumber().isBlank();
     }
 
     /**
@@ -259,9 +284,10 @@ public class TariffPricingService implements PricingService {
         }
     }
 
-    private static RouteTariff tariff(Route route, TariffCategoryType type, String categoryName, Season season)
+    private static RouteTariff tariff(Route route, List<RouteTariff> tariffs, TariffCategoryType type,
+            String categoryName, Season season)
             throws BookingException {
-        for (RouteTariff tariff : route.getRouteTariffs()) {
+        for (RouteTariff tariff : tariffs) {
             if (tariff.getCategoryType() == type && tariff.getCategoryName().equals(categoryName)
                     && tariff.getSeason() == season) {
                 if (tariff.getBasePrice().signum() < 0) {
@@ -277,7 +303,7 @@ public class TariffPricingService implements PricingService {
         if (code == null || code.isBlank()) {
             return null;
         }
-        DiscountRule rule = promoCodes.get(code);
+        DiscountRule rule = promoCodes.get(code.strip().toUpperCase(Locale.ROOT));
         if (rule == null || (rule.getDiscountType() != DiscountType.PROMO_PERCENTAGE
                 && rule.getDiscountType() != DiscountType.PROMO_FIXED_AMOUNT)) {
             throw new BookingException("Μη έγκυρος κωδικός προσφοράς.", BookingException.Reason.INVALID_DISCOUNT);

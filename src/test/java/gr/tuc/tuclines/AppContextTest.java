@@ -3,27 +3,41 @@ package gr.tuc.tuclines;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import java.nio.file.Files;
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import gr.tuc.tuclines.interfaces.AccountService;
 import gr.tuc.tuclines.interfaces.BookingRequest;
+import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.PassengerRequest;
 import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.PendingBooking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.operations.Notification;
+import gr.tuc.tuclines.model.operations.ChannelType;
 import gr.tuc.tuclines.model.operations.NotificationStatus;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
+import gr.tuc.tuclines.model.users.PortStaff;
+import gr.tuc.tuclines.model.users.Admin;
 import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.Season;
+import gr.tuc.tuclines.model.network.TariffCategoryType;
+import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.service.FleetAdministrationService;
+import gr.tuc.tuclines.service.PortOperationsService;
 import gr.tuc.tuclines.simulation.SystemClock;
 
 /** Η εφαρμογή στήνεται από τα .DAT του demo, χωρίς mock server, και δουλεύει από άκρη σε άκρη. */
@@ -59,6 +73,118 @@ class AppContextTest {
     }
 
     @Test
+    void aCustomerRegisteredThroughTheAppContextCanSignInAfterRestart() throws Exception {
+        var app = AppContext.create(storage, LEGACY, null);
+        app.accounts.register(new AccountService.RegistrationRequest("new-customer", "test123",
+                "Test Customer", "customer@example.test", "6900000000", ChannelType.EMAIL));
+
+        var reopened = AppContext.create(storage, LEGACY, null);
+        assertEquals(AccountService.Role.CUSTOMER, reopened.accounts.login("new-customer", "test123").role());
+    }
+
+    @Test
+    void bookingsAndSeatAllocationsSurviveReloadAndCanStillBeSettled() throws Exception {
+        var app = AppContext.create(storage, LEGACY, null);
+        SystemClock.getInstance().setTime(LocalDate.of(2027, 7, 1).atTime(10, 0));
+        var request = bookingRequest();
+        int free = app.inventory.availability(request.tripCode()).seats(SeatCategory.DECK);
+        var issued = app.bookings.createBooking(request);
+        var confirmation = app.bookings.confirmBooking(issued.bookingCode(), payment(issued));
+        var pending = app.bookings.createBooking(request);
+
+        var reopened = AppContext.create(storage, LEGACY, null);
+        reopened.setCurrentUser("P00001");
+        assertEquals(2, reopened.bookingQueries.myBookings().size());
+        assertEquals(free - 2, reopened.inventory.availability(request.tripCode()).seats(SeatCategory.DECK));
+        var saved = reopened.daos.getBookingDAO().findById(issued.bookingCode()).orElseThrow();
+        assertEquals(BookingStatus.CONFIRMED, saved.getStatus());
+        assertEquals(confirmation.ticketNumbers().get(0), saved.getTickets().get(0).getTicketNumber());
+        assertEquals("TXN-1", saved.getPayments().get(0).getTransactionId());
+
+        assertThrows(BookingException.class, () -> reopened.bookings.resumePending(pending.bookingCode(), "other"));
+        var resumed = reopened.bookings.resumePending(pending.bookingCode(), "P00001");
+        assertEquals(pending.quote().totalAmount(), resumed.quote().totalAmount());
+        reopened.bookings.confirmBooking(resumed.bookingCode(), payment(resumed));
+        var refund = reopened.bookings.cancelBooking(issued.bookingCode(), List.of());
+        assertTrue(refund.refundAmount().signum() > 0);
+
+        var finalApp = AppContext.create(storage, LEGACY, null);
+        assertEquals(free - 1, finalApp.inventory.availability(request.tripCode()).seats(SeatCategory.DECK));
+        assertEquals(BookingStatus.CANCELLED, finalApp.daos.getBookingDAO().findById(issued.bookingCode())
+                .orElseThrow().getStatus());
+        assertNotEquals(issued.bookingCode(), finalApp.bookings.createBooking(request).bookingCode());
+    }
+
+    @Test
+    void fleetAndTariffsPersistWithoutChangingLockedPricesOrOversellingSeats() throws Exception {
+        var app = AppContext.create(storage, LEGACY, null);
+        SystemClock.getInstance().setTime(LocalDate.of(2027, 7, 1).atTime(10, 0));
+        var pending = app.bookings.createBooking(bookingRequest());
+        var admin = new FleetAdministrationService(app.daos, app.inventory, app::getCurrentUser);
+        assertThrows(IllegalStateException.class, admin::overview);
+        app.daos.getUserDAO().save("admin-test", new Admin("admin-test", "test123", "ADMIN"));
+        app.setCurrentUser("admin-test");
+        var ship = admin.overview().ships().stream().filter(vessel -> vessel.id().equals("KYD")).findFirst().orElseThrow();
+        assertThrows(BookingException.class, () -> admin.saveShip(new FleetAdministrationService.ShipSpec(ship.id(),
+                ship.name(), ship.readyMinutes(), Map.of(SeatCategory.NUMBERED_SEAT, 300), ship.vehicles())));
+        assertThrows(IllegalStateException.class, () -> admin.deleteShip(ship.id()));
+        assertThrows(IllegalStateException.class, () -> admin.saveShip(new FleetAdministrationService.ShipSpec("FIFTH",
+                "Fifth", 15, Map.of(SeatCategory.DECK, 10), Map.of(VehicleCategory.CAR, 2))));
+        admin.saveShip(new FleetAdministrationService.ShipSpec(ship.id(), "Κύδων Επίδειξης",
+                ship.readyMinutes(), ship.seats(), ship.vehicles()));
+        admin.assignShip(bookingRequest().tripCode(), "ITA");
+        admin.saveTariff(new FleetAdministrationService.TariffSpec("T101", TariffCategoryType.SEAT,
+                "DECK", Season.HIGH, new BigDecimal("55.50"), new BigDecimal("30")));
+        assertEquals(pending.quote().totalAmount(), app.bookings.confirmBooking(pending.bookingCode(), payment(pending))
+                .totalAmount());
+
+        var reopened = AppContext.create(storage, LEGACY, null);
+        assertEquals("Κύδων Επίδειξης", reopened.daos.getShipDAO().findById("KYD").orElseThrow().getName());
+        assertEquals("ITA", reopened.daos.getTripDAO().findById(bookingRequest().tripCode()).orElseThrow()
+                .getShip().getShipId());
+        assertEquals(new BigDecimal("55.50"), reopened.bookings.createBooking(bookingRequest())
+                .quote().passengers().get(0).fare());
+    }
+
+    private static BookingRequest bookingRequest() {
+        return new BookingRequest("T101-20270706", "T101", LocalDate.of(2027, 7, 6), "P00001",
+                List.of(new PassengerRequest("Test Customer", LocalDate.of(1990, 1, 1),
+                        PassengerCategory.ADULT, SeatCategory.DECK, null, null, "AB123456")), List.of(), null);
+    }
+
+    private static PaymentRequest payment(PendingBooking pending) {
+        return new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD);
+    }
+
+    @Test
+    void portStaffCheckInRequiresTheRightPortAndMatchingDocuments() throws Exception {
+        var app = AppContext.create(storage, LEGACY, null);
+        var trip = app.daos.getTripDAO().findById("T101-20270706").orElseThrow();
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime().minusDays(1));
+        app.setCurrentUser("P00001");
+        var pending = app.bookings.createBooking(new BookingRequest(trip.getTripCode(),
+                trip.getRoute().getRouteCode(), trip.getDepartureDateTime().toLocalDate(), "P00001",
+                List.of(new PassengerRequest("Test Customer", LocalDate.of(1990, 1, 1),
+                        PassengerCategory.STUDENT, SeatCategory.DECK, "ST-123", null, "AB123456")),
+                List.of(), null));
+        var result = app.bookings.confirmBooking(pending.bookingCode(), new PaymentRequest(pending.bookingCode(),
+                pending.quote().totalAmount(), PaymentMethodType.CARD));
+        String ticket = result.ticketNumbers().get(0);
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime().minusHours(1));
+        var ops = new PortOperationsService(app.daos, app::getCurrentUser, AppContext.CONFIG);
+        assertThrows(IllegalStateException.class, () -> ops.checkIn(pending.bookingCode(), ticket, "AB123456", "ST-123"));
+        app.daos.getUserDAO().save("staff", new PortStaff("staff", "staff123", "PS", trip.getRoute().getDeparturePort()));
+        app.setCurrentUser("staff");
+        assertThrows(IllegalArgumentException.class,
+                () -> ops.checkIn(pending.bookingCode(), ticket, "AB123456", ""));
+        ops.checkIn(pending.bookingCode(), ticket, "AB123456", "ST-123");
+        assertTrue(app.daos.getBookingDAO().findById(pending.bookingCode()).orElseThrow()
+                .getTickets().get(0).isCheckedIn());
+        assertThrows(IllegalStateException.class,
+                () -> ops.checkIn(pending.bookingCode(), ticket, "AB123456", "ST-123"));
+    }
+
+    @Test
     void aLoggedInCustomerCanBookAndSeeTheBooking() throws Exception {
         AppContext app = AppContext.create(storage, LEGACY, null);
         SystemClock.getInstance().setTime(LocalDate.of(2027, 7, 1).atTime(10, 0));
@@ -79,5 +205,18 @@ class AppContextTest {
         List<Notification> sent = app.daos.getNotificationDAO().findAll();
         assertFalse(sent.isEmpty());
         assertTrue(sent.stream().allMatch(n -> n.getStatus() == NotificationStatus.SENT));
+    }
+
+    @Test
+    void dotEnvLoaderReadsValuesAndIgnoresComments() throws Exception {
+        Path dotEnv = storage.resolve(".env");
+        java.nio.file.Files.writeString(dotEnv, """
+                # comment
+                TUC_WEATHER_PROVIDER="HNMS"
+                TUC_ADMIN_PASSWORD='secret'
+                """);
+        var env = AppContext.mergedEnvironment(dotEnv);
+        assertEquals("HNMS", env.get("TUC_WEATHER_PROVIDER"));
+        assertEquals("secret", env.get("TUC_ADMIN_PASSWORD"));
     }
 }

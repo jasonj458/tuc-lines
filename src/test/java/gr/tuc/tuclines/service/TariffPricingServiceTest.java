@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -84,6 +85,22 @@ class TariffPricingServiceTest {
         assertEquals(euros("10.00"), q.passengers().get(1).discount());    // φοιτητής 25% στο κατάστρωμα
         assertEquals(euros("0.00"), q.passengers().get(2).discount());     // όχι σε καμπίνα (BR-13)
         assertEquals(euros("12.00"), q.passengers().get(3).discount());    // κάτοικος 30%
+    }
+
+    @Test
+    void tenthPassengerTriggersTheGroupDiscountForEligibleFares() throws BookingException {
+        var adult = ServiceFixtures.adult("Επιβάτης", SeatCategory.DECK);
+        assertEquals(euros("0.00"), quote(Collections.nCopies(9, adult).toArray(PassengerRequest[]::new))
+                .discountTotal());
+        assertEquals(euros("80.00"), quote(Collections.nCopies(10, adult).toArray(PassengerRequest[]::new))
+                .discountTotal());
+    }
+
+    @Test
+    void studentWithoutDeclaredDocumentDoesNotReceiveTheStudentDiscount() throws BookingException {
+        var student = new PassengerRequest("Επιβάτης", LocalDate.of(2000, 1, 1),
+                PassengerCategory.STUDENT, SeatCategory.DECK, " ", null);
+        assertEquals(euros("0.00"), quote(student).discountTotal());
     }
 
     @Test
@@ -195,5 +212,26 @@ class TariffPricingServiceTest {
         PassengerRequest newborn = new PassengerRequest("Νεογέννητο", departure,
                 PassengerCategory.INFANT, SeatCategory.DECK, null, null);
         assertEquals(euros("3.50"), quote(newborn).totalAmount());
+    }
+
+    @Test
+    void disabledCompanionGetsFiftyPercentWithDocumentAndPromoLookupIsCaseInsensitive() throws BookingException {
+        PassengerRequest companionWithDoc = new PassengerRequest("Συνοδός",
+                ServiceFixtures.DEPARTURE.toLocalDate().minusYears(30),
+                PassengerCategory.DISABLED_COMPANION, SeatCategory.DECK, "DOC-1", null);
+        PassengerRequest companionWithoutDoc = new PassengerRequest("Συνοδός 2",
+                ServiceFixtures.DEPARTURE.toLocalDate().minusYears(30),
+                PassengerCategory.DISABLED_COMPANION, SeatCategory.DECK, null, null);
+
+        assertEquals(euros("20.00"), quote(companionWithDoc).discountTotal());
+        assertEquals(euros("0.00"), quote(companionWithoutDoc).discountTotal());
+
+        var promos = Map.of("DEMO10", new DiscountRule("DEMO10", DiscountType.PROMO_PERCENTAGE,
+                BigDecimal.TEN, null));
+        var pricingWithPromo = new TariffPricingService(ServiceFixtures.daos().getTripDAO(), promos);
+        var q = pricingWithPromo.quote(new PricingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(),
+                List.of(ServiceFixtures.adult("Ενήλικας", SeatCategory.DECK)), List.of(), " demo10 "));
+        assertEquals(euros("4.00"), q.discountTotal());
     }
 }
