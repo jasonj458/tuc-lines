@@ -426,9 +426,8 @@ public final class BookingPanel extends JPanel {
 
         DatePickerCellEditor(JTable owner) {
             this.owner = owner;
-            int maxYear = Math.max(LocalDate.now().getYear(),
-                    Math.max(gr.tuc.tuclines.simulation.SystemClock.getInstance().now().getYear(),
-                            gr.tuc.tuclines.AppContext.DEMO_TO.getYear()));
+            int maxYear = Math.max(gr.tuc.tuclines.simulation.SystemClock.getInstance().now().getYear(),
+                    gr.tuc.tuclines.AppContext.DEMO_TO.getYear());
             picker.setYearRange(1920, maxYear);
             picker.addActionListener(event -> {
                 if (owner.isEditing() && owner.getCellEditor() == this) {

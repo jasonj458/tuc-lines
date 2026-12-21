@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.interfaces;
 
 import java.math.BigDecimal;
+import java.util.Optional;
 import java.util.UUID;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.TransactionType;
@@ -60,6 +61,22 @@ public interface PaymentService {
      * @throws BookingException αν ο πάροχος δεν απαντήσει
      */
     boolean hasNoPaymentEffect(UUID attemptId) throws BookingException;
+
+    default boolean supportsChargeLookup() {
+        return false;
+    }
+
+    /** Αναζητά την αρχική χρέωση με το αναγνωριστικό της, χωρίς νέα χρέωση. */
+    default Optional<PaymentReceipt> findCharge(PaymentRequest request, UUID attemptId) throws BookingException {
+        return Optional.empty();
+    }
+
+    /** Αντιλογίζει τη συγκεκριμένη χρέωση με σταθερό αναγνωριστικό επανάληψης. */
+    default RefundReceipt reverseRecoveredCharge(PaymentRequest request, PaymentReceipt capture, UUID reversalId)
+            throws BookingException {
+        return refund(new RefundRequest(request.bookingCode(), capture.amount(), "Αντιλογισμός εκπρόθεσμης πληρωμής"),
+                reversalId);
+    }
 
     default boolean hasNoPaymentEffect(UUID attemptId, TransactionType type, PaymentMethodType method,
             BigDecimal amount) throws BookingException {

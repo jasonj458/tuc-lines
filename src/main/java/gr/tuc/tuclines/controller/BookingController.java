@@ -166,16 +166,38 @@ public final class BookingController {
         }
         String code = unresolvedBookingCode;
         run("Έλεγχος συναλλαγής με τον πάροχο…",
-                () -> {
-                    bookings.reconcilePayment(code);
-                    return null;
-                },
-                ignored -> {
+                () -> bookings.reconcileBookingPayment(code),
+                confirmation -> {
                     unresolvedBookingCode = null;
-                    view.showReconciledForRetry();
+                    if (confirmation.isPresent()) {
+                        pending = null;
+                        view.showIssued(confirmation.get());
+                    } else if (pending != null && gr.tuc.tuclines.simulation.SystemClock.getInstance().now()
+                            .isAfter(pending.hold().expiresAt())) {
+                        pending = null;
+                        view.showForm("Ο έλεγχος ολοκληρώθηκε και η δέσμευση έχει λήξει.");
+                    } else {
+                        view.showReconciledForRetry();
+                    }
                 },
                 this::showFailure,
                 this::showUnexpectedFailure);
+    }
+
+    public void onPaymentReconciled(gr.tuc.tuclines.service.BookingLifecycleService.ReconciledPayment result) {
+        if (busy || !result.bookingCode().equals(unresolvedBookingCode)) {
+            return;
+        }
+        unresolvedBookingCode = null;
+        if (result.confirmation().isPresent()) {
+            pending = null;
+            view.showIssued(result.confirmation().get());
+        } else if (result.expired()) {
+            pending = null;
+            view.showForm("Ο έλεγχος ολοκληρώθηκε και η δέσμευση έχει λήξει.");
+        } else {
+            view.showReconciledForRetry();
+        }
     }
 
     public void back(Consumer<TripSearchPanel.Selection> returnToResults) {

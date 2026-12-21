@@ -309,6 +309,10 @@ class MyBookingsControllerTest {
             return null;
         });
         click(panel, "confirmCancellation");
+        assertTrue(waitFor(() -> ((JLabel) named(panel, "cancelBookingHeader")).getText().contains("Επιστροφή")));
+        assertEquals(gr.tuc.tuclines.model.booking.TicketStatus.ACTIVE,
+                daos.getBookingDAO().findById("BK1").orElseThrow().getTickets().get(1).getStatus());
+        click(panel, "confirmCancellation");
         assertTrue(waitFor(() -> ((JLabel) named(panel, "cancellationResultSummary")).getText()
                 .contains("Ποσό επιστροφής")));
 

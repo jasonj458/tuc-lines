@@ -26,7 +26,6 @@ public final class SimulationController {
     private boolean started;
     private String scenarioId;
     private long revision;
-    private SwingWorker<?, ?> activeWorker;
     private volatile boolean stopRequested;
 
     public SimulationController(SimulationPanel view, SimulationRunner runner, LocalDate firstDate, LocalDate lastDate,
@@ -36,6 +35,12 @@ public final class SimulationController {
         this.firstDate = firstDate;
         this.lastDate = lastDate;
         this.isAdmin = isAdmin;
+        var checkpoint = runner.currentCheckpoint();
+        if (checkpoint != null) {
+            started = true;
+            scenarioId = checkpoint.scenarioId();
+            view.setFrom(checkpoint.time().toString());
+        }
         view.onStart(this::start);
         view.onStop(() -> stopRequested = true);
         view.onReset(this::reset);
@@ -45,9 +50,7 @@ public final class SimulationController {
         revision++;
         stopRequested = true;
         loading = false;
-        if (activeWorker != null) {
-            activeWorker.cancel(true);
-        }
+        // Το τρέχον βήμα ολοκληρώνεται πριν επιτραπεί νέα εκκίνηση.
         view.setRunning(running);
     }
 
@@ -71,7 +74,7 @@ public final class SimulationController {
                 }
                 loading = false;
                 try {
-                    view.showScenarios(get());
+                    view.showScenarios(get(), scenarioId);
                     loaded = true;
                 } catch (ExecutionException failure) {
                     view.append("Αποτυχία λήψης σεναρίων: " + errorMessage(failure.getCause()));
@@ -98,14 +101,14 @@ public final class SimulationController {
 
             @Override
             protected void done() {
-                if (revision != requestRevision) {
-                    return;
-                }
                 running = false;
                 started = false;
                 scenarioId = null;
                 view.setFrom(firstDate + "T00:00");
                 view.setRunning(false);
+                if (revision != requestRevision) {
+                    return;
+                }
                 try {
                     get();
                     view.append("Η προσομοίωση επαναφέρθηκε.");
@@ -152,6 +155,7 @@ public final class SimulationController {
 
             @Override
             protected Void doInBackground() throws Exception {
+                runner.setAgencyPriority(request.settlementsFirst());
                 if (!resume) {
                     runner.start(request.scenario().id(), firstDate, from);
                     startSucceeded = true;
@@ -174,20 +178,17 @@ public final class SimulationController {
 
             @Override
             protected void done() {
-                if (activeWorker == this) {
-                    activeWorker = null;
-                }
                 running = false;
                 if (startSucceeded) {
                     started = true;
                     scenarioId = request.scenario().id();
                 }
-                if (revision != requestRevision) {
-                    return;
-                }
                 view.setRunning(false);
                 if (startSucceeded) {
                     view.setFrom(SystemClock.getInstance().now().withMinute(0).withSecond(0).withNano(0).toString());
+                }
+                if (revision != requestRevision) {
+                    return;
                 }
                 try {
                     get();
@@ -201,7 +202,6 @@ public final class SimulationController {
                 }
             }
         };
-        activeWorker = worker;
         worker.execute();
     }
 

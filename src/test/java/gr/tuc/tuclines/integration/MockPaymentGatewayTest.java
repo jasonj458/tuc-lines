@@ -190,6 +190,66 @@ class MockPaymentGatewayTest {
                 PaymentMethodType.CARD, new BigDecimal("40.00")));
     }
 
+    @Test
+    void aFreshGatewayLooksUpCardAndIrisAndReversesOnlyTheOriginalCapture() throws BookingException {
+        UUID cardAttempt = UUID.randomUUID();
+        UUID irisAttempt = UUID.randomUUID();
+        UUID cardReversal = UUID.randomUUID();
+        UUID irisReversal = UUID.randomUUID();
+        var refunds = new ArrayList<String>();
+        var client = new MockServerClient("http://localhost", "test-key", 1) {
+            @Override
+            public String pelagosFindCharges(String reference) {
+                assertEquals(cardAttempt.toString(), reference);
+                return """
+                        {"data":[{"id":"ch_2","status":"succeeded","reference":"%s",
+                                  "currency":"eur","amount":12550,"amount_refunded":0}]}
+                        """.formatted(reference);
+            }
+
+            @Override
+            public String ermisFindPayment(String reference) {
+                assertEquals(irisAttempt.toString(), reference);
+                return irisResponse(irisAttempt, "EGKRITHIKE");
+            }
+
+            @Override
+            public String pelagosCreateRefund(String body, String key) {
+                assertEquals("ch_2", SimpleJson.parseObject(body).get("charge"));
+                assertEquals(cardReversal.toString(), key);
+                refunds.add(key);
+                return """
+                        {"id":"re_2","status":"succeeded","charge":"ch_2","currency":"eur","amount":12550}
+                        """;
+            }
+
+            @Override
+            public String ermisRefund(String code, String xml) {
+                assertEquals("EG1", code);
+                org.junit.jupiter.api.Assertions.assertTrue(xml.contains(irisReversal.toString()));
+                refunds.add(irisReversal.toString());
+                return """
+                        <apantisi><apotelesma>OK</apotelesma>
+                        <epistrofi kodikos="ER2" monadikos_kodikos="%s" pliromi="EG1" poso="125,50"/>
+                        </apantisi>
+                        """.formatted(irisReversal);
+            }
+        };
+        var first = new MockPaymentGateway(client, () -> NOW);
+        var card = new PaymentRequest("BK1", new BigDecimal("125.50"), PaymentMethodType.CARD);
+        var iris = new PaymentRequest("BK2", new BigDecimal("125.50"), PaymentMethodType.IRIS);
+
+        var capturedCard = first.findCharge(card, cardAttempt).orElseThrow();
+        var capturedIris = first.findCharge(iris, irisAttempt).orElseThrow();
+        assertEquals("ch_2", capturedCard.transactionId());
+        assertEquals("EG1", capturedIris.transactionId());
+
+        var afterRestart = new MockPaymentGateway(client, () -> NOW.plusMinutes(6));
+        assertEquals(TransactionStatus.SUCCEEDED, afterRestart.reverseRecoveredCharge(card, capturedCard, cardReversal).status());
+        assertEquals(TransactionStatus.SUCCEEDED, afterRestart.reverseRecoveredCharge(iris, capturedIris, irisReversal).status());
+        assertEquals(List.of(cardReversal.toString(), irisReversal.toString()), refunds);
+    }
+
     private static String irisResponse(UUID reference, String status) {
         return """
                 <apantisi><apotelesma>OK</apotelesma><synallagi kodikos="EG1"

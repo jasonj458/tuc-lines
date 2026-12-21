@@ -73,7 +73,7 @@ public class TariffPricingService implements PricingService {
 
     @Override
     public PriceQuote quote(PricingRequest request) throws BookingException {
-        return quote(request, false);
+        return quote(request, true);
     }
 
     PriceQuote quote(PricingRequest request, boolean splitCabins) throws BookingException {
@@ -356,7 +356,7 @@ public class TariffPricingService implements PricingService {
         throw invalid("Η γραμμή " + route.getRouteCode() + " δεν έχει τιμή για " + categoryName + ".");
     }
 
-    private DiscountRule findPromo(String code) throws BookingException {
+    DiscountRule findPromo(String code) throws BookingException {
         if (code == null || code.isBlank()) {
             return null;
         }

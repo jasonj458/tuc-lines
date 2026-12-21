@@ -64,6 +64,36 @@ class AppContextTest {
     }
 
     @Test
+    void reopeningTheApplicationContinuesTheActiveSalesQueueWithoutSelectingTheScenarioAgain() throws Exception {
+        var scenarios = new gr.tuc.tuclines.integration.fake.FakeScenarioService();
+        var weather = new gr.tuc.tuclines.integration.fake.FakeWeatherService();
+        var gateway = new gr.tuc.tuclines.integration.fake.FakeAgencyGateway();
+        var mock = new gr.tuc.tuclines.integration.MockServices(scenarios, weather, gateway);
+        var app = AppContext.create(storage, LEGACY, ignored -> mock);
+        var day = LocalDate.of(2027, 7, 5);
+        var start = day.atTime(8, 0);
+        app.simulation.start("S1", day, start);
+        var pending = app.bookings.createBooking(bookingRequest());
+        app.bookings.confirmBooking(pending.bookingCode(), payment(pending));
+        gateway.failWith(new gr.tuc.tuclines.interfaces.IntegrationException("Temporary failure", true));
+        app.simulation.step();
+        assertTrue(Files.exists(storage.resolve("sales-outbox.json")));
+        SystemClock.getInstance().useRealTime();
+
+        var reopened = AppContext.create(storage, LEGACY, ignored -> mock);
+        assertEquals(start.plusHours(1), reopened.simulation.currentCheckpoint().time());
+        gateway.clearFailure();
+        reopened.simulation.start("S1", day, start.plusHours(1));
+        reopened.simulation.step();
+        reopened.simulation.step();
+
+        assertEquals(List.of("S1"), scenarios.selections());
+        assertEquals(List.of("SE0000001"), gateway.postedSalesEvents().stream()
+                .map(gr.tuc.tuclines.interfaces.SalesEvent::eventId).toList());
+        assertEquals(start.plusHours(1), gateway.postedSalesEvents().get(0).occurredAt());
+    }
+
+    @Test
     void aSecondStartReadsTheSavedDataWithoutDuplicates() {
         int trips = AppContext.create(storage, LEGACY, null).daos.getTripDAO().findAll().size();
 

@@ -48,6 +48,7 @@ public class TripInventoryService implements InventoryService {
         InventoryRequest request;
         boolean issued;
         boolean settling;
+        boolean paymentUnresolved;
         Thread settlingThread;
         InventoryRequest pendingRequest;
 
@@ -67,10 +68,15 @@ public class TripInventoryService implements InventoryService {
     }
 
     Hold recover(String bookingCode, Hold saved, InventoryRequest request, boolean issued) {
+        return recover(bookingCode, saved, request, issued, false);
+    }
+
+    Hold recover(String bookingCode, Hold saved, InventoryRequest request, boolean issued,
+            boolean paymentUnresolved) {
         synchronized (lock) {
             var hold = new Hold("recovered-" + bookingCode, saved.tripCode(), saved.createdAt(), saved.expiresAt());
             try {
-                if (issued || !isExpired(new Allocation(hold, request))) {
+                if (issued || paymentUnresolved || !isExpired(new Allocation(hold, request))) {
                     requireRoom(findTrip(hold.tripCode()), null, request);
                 }
             } catch (BookingException inconsistent) {
@@ -78,8 +84,18 @@ public class TripInventoryService implements InventoryService {
             }
             var allocation = new Allocation(hold, request);
             allocation.issued = issued;
+            allocation.paymentUnresolved = paymentUnresolved;
             allocations.put(hold.holdId(), allocation);
             return hold;
+        }
+    }
+
+    void setPaymentUnresolved(String holdId, boolean unresolved) {
+        synchronized (lock) {
+            Allocation allocation = allocations.get(holdId);
+            if (allocation != null) {
+                allocation.paymentUnresolved = unresolved;
+            }
         }
     }
 
@@ -236,7 +252,7 @@ public class TripInventoryService implements InventoryService {
     private void freeSpace(Trip trip, Ship ship, String skipHoldId, Map<SeatCategory, Long> seats,
             Map<VehicleCategory, Long> vehicles) {
         // Ληγμένες δεσμεύσεις ελευθερώνονται, εκτός αν εκκαθαρίζονται ήδη.
-        allocations.values().removeIf(a -> !a.issued && !a.settling && isExpired(a));
+        allocations.values().removeIf(a -> !a.issued && !a.settling && !a.paymentUnresolved && isExpired(a));
         for (ShipSeatCapacity capacity : ship.getSeatCapacities()) {
             seats.merge(capacity.getSeatCategory(), (long) capacity.getTotalSeats(), TripInventoryService::saturatingAdd);
         }

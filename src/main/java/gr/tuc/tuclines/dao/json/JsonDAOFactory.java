@@ -19,6 +19,8 @@ import gr.tuc.tuclines.interfaces.RouteDAO;
 import gr.tuc.tuclines.interfaces.ShipDAO;
 import gr.tuc.tuclines.interfaces.TripDAO;
 import gr.tuc.tuclines.interfaces.UserDAO;
+import gr.tuc.tuclines.service.SalesEventReporter;
+import gr.tuc.tuclines.simulation.SimulationRunner;
 
 /**
  * {@link DAOFactory} που αποθηκεύει σε αρχεία JSON μέσα σε έναν φάκελο (μοτίβα DAO, Abstract Factory).
@@ -46,6 +48,7 @@ public final class JsonDAOFactory extends DAOFactory {
     private final AgencyRequestDAO agencyRequestDAO;
     private final NotificationDAO notificationDAO;
     private final JsonSnapshots<ClockSnapshot> clock;
+    private final JsonSnapshots<SalesEventReporter.State> sales;
     private final InMemoryDAOFactory runtime = new InMemoryDAOFactory();
 
     /**
@@ -68,21 +71,35 @@ public final class JsonDAOFactory extends DAOFactory {
         agencyRequestDAO = new JsonAgencyRequestDAO(folder.resolve("agency-requests.json"), agencyDAO, bookingDAO);
         notificationDAO = new JsonNotificationDAO(folder.resolve("notifications.json"), userDAO, agencyDAO, tripDAO);
         clock = new JsonSnapshots<>(folder.resolve("clock.json"), ClockSnapshot.class, ignored -> "simulation");
+        sales = new JsonSnapshots<>(folder.resolve("sales-outbox.json"),
+                SalesEventReporter.State.class, ignored -> "sales");
+    }
+
+    public Optional<SalesEventReporter.State> salesState() {
+        return sales.findById("sales");
+    }
+
+    public void saveSalesState(SalesEventReporter.State state) {
+        sales.save("sales", state);
     }
 
     public Optional<LocalDateTime> simulationTime() {
         return clock.findById("simulation").map(ClockSnapshot::time);
     }
 
-    public void saveSimulationTime(LocalDateTime time) {
-        if (time == null) {
+    public Optional<SimulationRunner.Checkpoint> simulationCheckpoint() {
+        return clock.findById("simulation").map(ClockSnapshot::session);
+    }
+
+    public void saveSimulationCheckpoint(SimulationRunner.Checkpoint session) {
+        if (session == null) {
             clock.delete("simulation");
         } else {
-            clock.save("simulation", new ClockSnapshot(time));
+            clock.save("simulation", new ClockSnapshot(session.time(), session));
         }
     }
 
-    private record ClockSnapshot(LocalDateTime time) { }
+    private record ClockSnapshot(LocalDateTime time, SimulationRunner.Checkpoint session) { }
 
     @Override
     public PortDAO getPortDAO() {

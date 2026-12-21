@@ -199,6 +199,12 @@ public class Booking {
         return false;
     }
 
+    /** Κλείνει την προσωρινή κράτηση μετά τον αντιλογισμό μιας χρέωσης που δεν οδήγησε σε έκδοση. */
+    public synchronized void expireAfterPaymentReversal() {
+        requireStatus(BookingStatus.PENDING, "expireAfterPaymentReversal");
+        status = BookingStatus.EXPIRED;
+    }
+
     /** cancelBooking(): CONFIRMED → CANCELLED πριν το κλείσιμο check-in, όλα τα εισιτήρια CANCELLED (UC-08). */
     public synchronized void cancel() {
         requireStatus(BookingStatus.CONFIRMED, "cancel");

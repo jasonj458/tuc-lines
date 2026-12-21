@@ -40,10 +40,28 @@ import gr.tuc.tuclines.service.WeatherDisruptionService;
  */
 public class SimulationRunner {
 
-    private java.util.function.Consumer<LocalDateTime> checkpoint = ignored -> { };
+    public record Checkpoint(String scenarioId, LocalDate anchor, LocalDateTime time,
+            LocalDateTime lastWeatherFetch, LocalDateTime lastAgencyFetch) { }
 
-    public synchronized void onTimeCheckpoint(java.util.function.Consumer<LocalDateTime> checkpoint) {
-        this.checkpoint = Objects.requireNonNull(checkpoint);
+    private java.util.function.Consumer<Checkpoint> checkpoint = ignored -> { };
+    private String scenarioId;
+    private LocalDate anchor;
+
+    public synchronized void configureCheckpoint(Checkpoint restored,
+            java.util.function.Consumer<Checkpoint> saveCheckpoint) {
+        checkpoint = Objects.requireNonNull(saveCheckpoint);
+        if (restored != null) {
+            scenarioId = restored.scenarioId();
+            anchor = restored.anchor();
+            lastWeatherFetch = restored.lastWeatherFetch();
+            lastAgencyFetch = restored.lastAgencyFetch();
+            clock.setTime(restored.time());
+        }
+    }
+
+    public synchronized Checkpoint currentCheckpoint() {
+        return lastWeatherFetch == null ? null
+                : new Checkpoint(scenarioId, anchor, clock.now(), lastWeatherFetch, lastAgencyFetch);
     }
 
     public List<ScenarioInfo> listScenarios() throws IntegrationException {
@@ -97,13 +115,27 @@ public class SimulationRunner {
     public synchronized void start(String scenarioId, LocalDate anchor, LocalDateTime startTime)
             throws IntegrationException {
         Objects.requireNonNull(startTime, "startTime");
+        if (lastWeatherFetch != null && Objects.equals(this.scenarioId, scenarioId)
+                && Objects.equals(this.anchor, anchor) && startTime.equals(clock.now())) {
+            return;
+        }
         scenarios.selectScenario(scenarioId, anchor);
+        this.scenarioId = scenarioId;
+        this.anchor = anchor;
         weather.reset();                // τα δελτία μιας νέας εκτέλεσης δεν είναι «διπλά» της προηγούμενης
         resetAgencies();
         clock.setTime(startTime);
         lastWeatherFetch = startTime;
         lastAgencyFetch = startTime;
-        checkpoint.accept(startTime);
+        checkpoint.accept(currentCheckpoint());
+    }
+
+    public synchronized void setAgencyPriority(boolean settlementsFirst) {
+        if (agencyRequests != null) {
+            agencyRequests.setPriorityPolicy(settlementsFirst
+                    ? new gr.tuc.tuclines.policy.SettlementsFirstPolicy()
+                    : new gr.tuc.tuclines.policy.ArrivalOrderPolicy());
+        }
     }
 
     /** Ενεργοποιεί τη δήλωση των πωλήσεων και ακυρώσεων πελατών στο τέλος κάθε βήματος. */
@@ -115,13 +147,13 @@ public class SimulationRunner {
     public synchronized void reset() throws IntegrationException {
         try {
             scenarios.resetRun();
-        } finally {                     // ακόμη κι αν αποτύχει ο server, η εφαρμογή γυρίζει στον πραγματικό χρόνο
             weather.reset();
             resetAgencies();
+            checkpoint.accept(null);
+        } finally {
             clock.useRealTime();
             lastWeatherFetch = null;
             lastAgencyFetch = null;
-            checkpoint.accept(null);
         }
     }
 
@@ -138,12 +170,13 @@ public class SimulationRunner {
         handleAgencyRequests(now, events);
         for (Trip trip : trips.findAll()) {
             advanceTrip(trip, now, weatherKnown, events);
+            bookings.synchronizeVoyageBookings(trip);
         }
         expireBookings(events);
         if (salesReporter != null) {
             events.addAll(salesReporter.report());         // μετά τις λήξεις, ώστε να δηλωθούν κι αυτές
         }
-        checkpoint.accept(now);
+        checkpoint.accept(currentCheckpoint());
         return events;
     }
 
@@ -216,7 +249,8 @@ public class SimulationRunner {
         }
         try {
             ResultsReport report = agencyGateway.postResults(List.copyOf(outbox));
-            if (report.isComplete(outbox.size())) {
+            outbox.removeIf(result -> report.unknownRequestIds().contains(result.requestId()));
+            if (outbox.size() == report.stored() && report.errors().isEmpty()) {
                 outbox.clear();
             } else {
                 events.add("Μερική αποδοχή αποτελεσμάτων πρακτορείων (" + report.stored() + "/" + outbox.size() + ")");

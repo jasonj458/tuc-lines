@@ -2,7 +2,6 @@ package gr.tuc.tuclines.service;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
@@ -55,9 +54,13 @@ public final class TimetableGenerator {
             List<String> days = Arrays.stream(route.getDaysOfWeek().split(","))
                     .map(day -> day.strip().toUpperCase(Locale.ROOT))
                     .toList();
+            Trip prototype = null;
             for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
                 if (runsOn(route, days, date)) {
-                    created += createTrip(route, date) ? 1 : 0;
+                    if (prototype == null) {
+                        prototype = route.tripPrototype();
+                    }
+                    created += createTrip(route, prototype, date) ? 1 : 0;
                 }
             }
         }
@@ -70,13 +73,12 @@ public final class TimetableGenerator {
                 && days.contains(shortName(date.getDayOfWeek()));
     }
 
-    private boolean createTrip(Route route, LocalDate date) {
+    private boolean createTrip(Route route, Trip prototype, LocalDate date) {
         String code = route.getRouteCode() + "-" + date.format(DateTimeFormatter.BASIC_ISO_DATE);
         if (trips.findById(code).isPresent()) {
             return false;
         }
-        LocalDateTime departure = date.atTime(route.getDepartureTime());
-        Trip trip = route.scheduleTrip(code, departure, departure.plus(route.getDuration()), route.getDefaultShip());
+        Trip trip = prototype.copyFor(date);
         try {
             trips.save(code, trip);
         } catch (RuntimeException | Error failure) {

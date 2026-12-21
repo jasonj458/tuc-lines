@@ -183,6 +183,12 @@ public class Route {
         }
     }
 
+    /** Πρότυπο για παραγωγή δρομολογίων από το ωράριο, τη διάρκεια και το πλοίο της γραμμής. */
+    public Trip tripPrototype() {
+        var departure = getValidFrom().atTime(getDepartureTime());
+        return new Trip(getRouteCode(), departure, departure.plus(getDuration()), this, getDefaultShip());
+    }
+
     /**
      * Αφαιρεί το συγκεκριμένο instance από τη γραμμή (π.χ. όταν διαγράφεται από το DAO).
      * Το {@link Trip#getRoute()} δεν αλλάζει: το Trip ανήκει πάντα στη γραμμή που το δημιούργησε.

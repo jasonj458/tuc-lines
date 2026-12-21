@@ -4,7 +4,6 @@ import java.util.Objects;
 import java.util.function.Supplier;
 
 import gr.tuc.tuclines.interfaces.DAOFactory;
-import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
 import gr.tuc.tuclines.model.booking.TicketStatus;
@@ -86,16 +85,7 @@ public final class PortOperationsService {
             }
             daos.getTripDAO().save(tripCode, trip);
         }
-        for (Booking booking : daos.getBookingDAO().findAll()) {
-            if (booking.getTrip().equals(trip) && booking.getStatus() == BookingStatus.CONFIRMED) {
-                synchronized (booking) {
-                    if (booking.getStatus() == BookingStatus.CONFIRMED) {
-                        booking.boardingListFinalized();
-                        daos.getBookingDAO().save(booking.getBookingCode(), booking);
-                    }
-                }
-            }
-        }
+        VoyageBookings.update(daos.getBookingDAO(), trip);
     }
 
     public void arrive(String tripCode) {
@@ -111,16 +101,7 @@ public final class PortOperationsService {
             }
             daos.getTripDAO().save(tripCode, trip);
         }
-        for (Booking booking : daos.getBookingDAO().findAll()) {
-            if (booking.getTrip().equals(trip) && booking.getStatus() == BookingStatus.CONFIRMED) {
-                synchronized (booking) {
-                    if (booking.getStatus() == BookingStatus.CONFIRMED) {
-                        booking.tripCompleted();
-                        daos.getBookingDAO().save(booking.getBookingCode(), booking);
-                    }
-                }
-            }
-        }
+        VoyageBookings.update(daos.getBookingDAO(), trip);
     }
 
     public String assignedPortCode() {

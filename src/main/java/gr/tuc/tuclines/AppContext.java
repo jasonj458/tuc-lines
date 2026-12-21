@@ -88,9 +88,12 @@ public final class AppContext {
 
     private volatile String currentUser;        // ποιος έχει συνδεθεί στο GUI (null: κανείς)
 
-    private AppContext(DAOFactory daos, Function<AgencyDAO, MockServices> connect) {
+    private AppContext(JsonDAOFactory daos, Function<AgencyDAO, MockServices> connect) {
         MockServices mock = connect == null ? null : connect.apply(daos.getAgencyDAO());
         this.daos = daos;
+        if (mock != null) {
+            daos.simulationTime().ifPresent(time -> SystemClock.getInstance().setTime(time));
+        }
         inventory = new TripInventoryService(daos.getTripDAO());
         var demoPromo = new DiscountRule("DEMO10", DiscountType.PROMO_PERCENTAGE, BigDecimal.TEN, null);
         pricing = new TariffPricingService(daos.getTripDAO(), Map.of("DEMO10", demoPromo));
@@ -120,7 +123,8 @@ public final class AppContext {
             simulation = new SimulationRunner(mock.scenarios(), mock.weather(), weather, bookings,
                     daos.getTripDAO(), CONFIG, mock.agencies(), agencyRequests);
             simulation.setSalesReporter(new SalesEventReporter(daos.getBookingDAO(), mock.agencies(),
-                    SalesEvent.Channel.WEB));
+                    SalesEvent.Channel.WEB, daos.salesState().orElse(null), daos::saveSalesState));
+            simulation.configureCheckpoint(daos.simulationCheckpoint().orElse(null), daos::saveSimulationCheckpoint);
         }
     }
 
@@ -171,13 +175,7 @@ public final class AppContext {
         Function<AgencyDAO, MockServices> connect = key == null || key.isBlank() ? null
                 : agencies -> MockServices.connect(url, key.strip(), agencies, provider);
         var daos = load(storage, Path.of("data/demo/legacy"));
-        if (connect != null) {
-            daos.simulationTime().ifPresent(time -> SystemClock.getInstance().setTime(time));
-        }
         var context = new AppContext(daos, connect);
-        if (context.simulation != null) {
-            context.simulation.onTimeCheckpoint(daos::saveSimulationTime);
-        }
         context.configureLocalRoles(env.get("TUC_ADMIN_PASSWORD"), env.get("TUC_PORT_STAFF_PASSWORD"));
         return context;
     }

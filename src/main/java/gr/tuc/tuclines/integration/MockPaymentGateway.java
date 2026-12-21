@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -74,6 +75,16 @@ public final class MockPaymentGateway implements PaymentService {
                 }
             } else if (payment.getTransactionType() == TransactionType.REFUND && payment.getGatewayName() != null) {
                 try {
+                    if (payment.getReverses() != null) {
+                        var original = ledger.charges.stream().filter(balance ->
+                                balance.id.equals(payment.getReverses().getTransactionId())).findFirst()
+                                .orElseThrow(() -> new IllegalStateException("Λείπει η χρέωση προς αντιλογισμό."));
+                        if (original.remaining.compareTo(payment.getAmount()) < 0) {
+                            throw new IllegalStateException("Ο αντιλογισμός υπερβαίνει την αρχική χρέωση.");
+                        }
+                        original.remaining = original.remaining.subtract(payment.getAmount());
+                        continue;
+                    }
                     allocate(ledger, payment.getAmount()).forEach(part ->
                             part.balance().remaining = part.balance().remaining.subtract(part.amount()));
                 } catch (BookingException invalidHistory) {
@@ -169,6 +180,128 @@ public final class MockPaymentGateway implements PaymentService {
                     TransactionStatus.SUCCEEDED, clock.get());
             return attempt.receipt;
         }
+    }
+
+    @Override
+    public boolean supportsChargeLookup() {
+        return true;
+    }
+
+    @Override
+    public Optional<PaymentReceipt> findCharge(PaymentRequest request, UUID id) throws BookingException {
+        String reference = id.toString();
+        var ledger = ledgers.computeIfAbsent(request.bookingCode(), ignored -> new Ledger());
+        synchronized (ledger) {
+            var known = charges.get(id);
+            if (known != null && !samePaymentRequest(known.request, request)) {
+                throw unresolved();
+            }
+            GatewayCharge found = request.method() == PaymentMethodType.CARD
+                    ? lookupCardCharge(reference, request.amount()) : lookupIrisCharge(reference, request.amount());
+            if (found == null || found.status() != TransactionStatus.SUCCEEDED) {
+                return Optional.empty();
+            }
+            PaymentReceipt receipt = known != null && known.receipt != null
+                    && known.receipt.status() == TransactionStatus.SUCCEEDED
+                    && found.id().equals(known.receipt.transactionId())
+                    ? known.receipt : new PaymentReceipt(found.id(), request.bookingCode(), request.amount(),
+                            request.method(), TransactionStatus.SUCCEEDED, clock.get());
+            if (ledger.charges.stream().noneMatch(balance -> balance.id.equals(found.id())
+                    && balance.method == request.method())) {
+                ledger.charges.add(new Balance(found.id(), request.method(), request.amount()));
+            }
+            return Optional.of(receipt);
+        }
+    }
+
+    private GatewayCharge lookupCardCharge(String reference, BigDecimal amount) throws BookingException {
+        return invoke(() -> {
+            Object response = SimpleJson.parse(client.pelagosFindCharges(reference));
+            Object items = response instanceof Map<?, ?> page ? page.get("data") : response;
+            if (!(items instanceof List<?> list) || list.size() != 1
+                    || !(list.get(0) instanceof Map<?, ?> charge)) {
+                return null;
+            }
+            GatewayCharge result = parseCard(charge, reference, amount);
+            if (charge.get("amount_refunded") != null && cents(charge.get("amount_refunded")).signum() > 0) {
+                if (amount.compareTo(cents(charge.get("amount_refunded"))) == 0) {
+                    return null;
+                }
+                throw unresolved();
+            }
+            return result;
+        });
+    }
+
+    private GatewayCharge lookupIrisCharge(String reference, BigDecimal amount) throws BookingException {
+        return invoke(() -> {
+            String xml = client.ermisFindPayment(reference);
+            Element root = MockXml.parse(xml);
+            if (root.getElementsByTagName("sfalma").item(0) instanceof Element error
+                    && "E05".equals(error.getAttribute("kodikos"))) {
+                return null;
+            }
+            Element transaction = ermisElement(xml, "synallagi");
+            String refunded = transaction.getAttribute("epistrafike");
+            if ("EPISTRAFIKE".equals(transaction.getAttribute("katastasi"))
+                    || (!refunded.isBlank() && decimal(refunded).signum() > 0)) {
+                return null;
+            }
+            return parseIris(xml, reference, amount);
+        });
+    }
+
+    @Override
+    public RefundReceipt reverseRecoveredCharge(PaymentRequest request, PaymentReceipt capture, UUID reversalId)
+            throws BookingException {
+        if (!request.bookingCode().equals(capture.bookingCode()) || request.method() != capture.method()
+                || request.amount().compareTo(capture.amount()) != 0
+                || capture.status() != TransactionStatus.SUCCEEDED || capture.transactionId().isBlank()) {
+            throw unresolved();
+        }
+        var ledger = ledgers.computeIfAbsent(request.bookingCode(), ignored -> new Ledger());
+        synchronized (ledger) {
+            var part = new RefundPart(new Balance(capture.transactionId(), capture.method(), capture.amount()),
+                    capture.amount());
+            String reference = reversalId.toString();
+            String reason = "Αντιλογισμός πληρωμής χωρίς έκδοση";
+            try {
+                if (capture.method() == PaymentMethodType.CARD) {
+                    refundCard(part, reference, reason);
+                } else {
+                    refundIris(part, reference, reason);
+                }
+            } catch (BookingException failure) {
+                if (!isFullyReversed(capture)) {
+                    throw failure;
+                }
+            }
+            ledger.charges.stream().filter(balance -> balance.method == capture.method()
+                    && balance.id.equals(capture.transactionId())).forEach(balance -> balance.remaining = BigDecimal.ZERO);
+            return new RefundReceipt(reference, request.bookingCode(), capture.amount(),
+                    TransactionStatus.SUCCEEDED, clock.get());
+        }
+    }
+
+    private boolean isFullyReversed(PaymentReceipt capture) throws BookingException {
+        return invoke(() -> {
+            if (capture.method() == PaymentMethodType.CARD) {
+                var charge = SimpleJson.parseObject(client.pelagosGetCharge(capture.transactionId()));
+                requireEqual(capture.transactionId(), charge.get("id"));
+                requireEqual("eur", charge.get("currency"));
+                requireAmount(capture.amount(), cents(charge.get("amount")));
+                Object refunded = charge.get("amount_refunded");
+                return refunded != null && capture.amount().compareTo(cents(refunded)) == 0;
+            }
+            Element transaction = ermisElement(client.ermisGetPayment(capture.transactionId()), "synallagi");
+            requireEqual(capture.transactionId(), transaction.getAttribute("kodikos"));
+            requireEqual("IRIS", transaction.getAttribute("methodos"));
+            requireEqual("EUR", transaction.getAttribute("nomisma"));
+            requireAmount(capture.amount(), decimal(transaction.getAttribute("poso")));
+            String refunded = transaction.getAttribute("epistrafike");
+            return "EPISTRAFIKE".equals(transaction.getAttribute("katastasi")) && !refunded.isBlank()
+                    && capture.amount().compareTo(decimal(refunded)) == 0;
+        });
     }
 
     @Override

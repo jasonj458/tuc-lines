@@ -855,19 +855,94 @@ class BookingLifecycleServiceTest {
     }
 
     @Test
+    void cancellingOneCabinOccupantCannotCancelCheckedInCabinMate() throws BookingException {
+        var pending = book(ServiceFixtures.adult("Occupant A", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.adult("Occupant B", SeatCategory.CABIN_2_BED));
+        var confirmed = pay(pending);
+        var booking = stored(pending.bookingCode());
+        booking.getTickets().get(1).checkIn();
+
+        assertEquals(Reason.NOT_CANCELLABLE, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of(confirmed.ticketNumbers().get(0)))).reason());
+        assertEquals(0, payments.refunds);
+        assertEquals(0, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        assertEquals(TicketStatus.ACTIVE, booking.getTickets().get(1).getStatus());
+    }
+
+    @Test
+    void cancellingOneCabinOccupantCannotLeaveCarWithoutDriver() throws BookingException {
+        var pending = book(List.of(new VehicleRequest(VehicleCategory.CAR, "ABC-1234", 1)),
+                ServiceFixtures.adult("Occupant A", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.adult("Driver B", SeatCategory.CABIN_2_BED));
+        var confirmed = pay(pending);
+
+        assertEquals(Reason.NOT_CANCELLABLE, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of(confirmed.ticketNumbers().get(0)))).reason());
+        assertEquals(0, payments.refunds);
+        assertEquals(BookingStatus.CONFIRMED, stored(pending.bookingCode()).getStatus());
+    }
+
+    @Test
+    void unknownInitialPaymentKeepsSeatsPastDeadlineUntilReconciled() throws BookingException {
+        var pending = book(deck("Passenger A"));
+        payments.nextChargeTransactionId = "";
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class, () -> pay(pending)).reason());
+
+        SystemClock.getInstance().setTime(pending.hold().expiresAt().plusSeconds(1));
+        assertEquals(2, freeDeck());
+        assertEquals(List.of(), service.expireOverdueBookings());
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        assertEquals(BookingStatus.EXPIRED, stored(pending.bookingCode()).getStatus());
+        assertEquals(3, freeDeck());
+    }
+
+    @Test
+    void changingSeatCategoryCountsCabinOnceAndDoesNotAllocateInfantSeat() throws BookingException {
+        var pending = book(ServiceFixtures.adult("Occupant A", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.adult("Occupant B", SeatCategory.CABIN_2_BED), deck("Passenger C"),
+                ServiceFixtures.passenger("Infant", gr.tuc.tuclines.model.booking.PassengerCategory.INFANT,
+                        SeatCategory.DECK));
+        var confirmed = pay(pending);
+        var quote = service.quoteCategoryChange(pending.bookingCode(), confirmed.ticketNumbers().get(2),
+                SeatCategory.NUMBERED_SEAT);
+        service.changeCategory(quote);
+
+        assertEquals(0, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        assertEquals(3, freeDeck());
+        var booking = stored(pending.bookingCode());
+        assertEquals(((PassengerTicket) booking.getTickets().get(0)).getSeatNumber(),
+                ((PassengerTicket) booking.getTickets().get(1)).getSeatNumber());
+        assertEquals(SeatCategory.NUMBERED_SEAT,
+                ((PassengerTicket) booking.getTickets().get(2)).getSeatCategory());
+    }
+
+    @Test
+    void cancellingLastAdultRequiresCancellingInfantToo() throws BookingException {
+        var pending = book(deck("Adult"),
+                ServiceFixtures.passenger("Infant", gr.tuc.tuclines.model.booking.PassengerCategory.INFANT,
+                        SeatCategory.DECK));
+        var confirmed = pay(pending);
+
+        assertEquals(Reason.NOT_CANCELLABLE, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of(confirmed.ticketNumbers().get(0)))).reason());
+        assertEquals(0, payments.refunds);
+        service.cancelBooking(pending.bookingCode(), List.of());
+        assertEquals(3, freeDeck());
+    }
+    @Test
     void customerWholeCabinSplitsFareConsumesOneUnitAndCancelsTogetherWhileInfantTakesNoSeat() throws BookingException {
         PendingBooking cabinBooking = book(
                 ServiceFixtures.adult("Ενήλικας Α", SeatCategory.CABIN_2_BED),
                 ServiceFixtures.adult("Ενήλικας Β", SeatCategory.CABIN_2_BED),
+                deck("Συνοδός"),
                 ServiceFixtures.passenger("Βρέφος", gr.tuc.tuclines.model.booking.PassengerCategory.INFANT,
                         SeatCategory.DECK));
-        // 1 καμπίνα (120 € μοιρασμένα σε 60+60) + 0 € βρέφος + 3*(2+1.50)=10.50 -> 130.50 €
-        assertEquals(euros("130.50"), cabinBooking.quote().totalAmount());
-        assertEquals(0, daos.getTripDAO().findById("T1").orElseThrow()
-                .getShip().getSeatCapacities().stream()
-                .filter(c -> c.getSeatCategory() == SeatCategory.CABIN_2_BED)
-                .findFirst().orElseThrow().getTotalSeats() - 1);
-        assertEquals(3, freeDeck());
+        // Καμπίνα 120 €, συνοδός 40 €, βρέφος χωρίς ναύλο και τέλη 3,50 € ανά επιβάτη.
+        assertEquals(euros("174.00"), cabinBooking.quote().totalAmount());
+        assertEquals(0, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        assertEquals(2, freeDeck());
 
         service.confirmBooking(cabinBooking.bookingCode(),
                 new PaymentRequest(cabinBooking.bookingCode(), cabinBooking.quote().totalAmount(),
@@ -879,5 +954,8 @@ class BookingLifecycleServiceTest {
         assertEquals(TicketStatus.CANCELLED, booking.getTickets().get(0).getStatus());
         assertEquals(TicketStatus.CANCELLED, booking.getTickets().get(1).getStatus());
         assertEquals(TicketStatus.ACTIVE, booking.getTickets().get(2).getStatus());
+        assertEquals(TicketStatus.ACTIVE, booking.getTickets().get(3).getStatus());
+        assertEquals(1, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        assertEquals(2, freeDeck());
     }
 }

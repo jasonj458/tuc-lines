@@ -76,8 +76,17 @@ public class TripNotifier implements TripStatusListener {
             }
             Customer customer = booking.getCustomer();
             if (customer != null) {
-                ChannelType type = customer.getNotificationChannel() != null
-                        ? customer.getNotificationChannel() : ChannelType.IN_APP;
+                ChannelType type = switch (customer.getNotificationChannel() == null
+                        ? ChannelType.IN_APP : customer.getNotificationChannel()) {
+                    case EMAIL -> customer.getEmail() == null || customer.getEmail().isBlank()
+                            ? ChannelType.IN_APP : ChannelType.EMAIL;
+                    case SMS -> customer.getPhone() == null || customer.getPhone().isBlank()
+                            ? ChannelType.IN_APP : ChannelType.SMS;
+                    case IN_APP -> ChannelType.IN_APP;
+                };
+                if (!channels.containsKey(type)) {
+                    type = ChannelType.IN_APP;
+                }
                 Notification notification = new Notification(newId(), type, message, NotificationStatus.PENDING);
                 notification.setCustomer(customer);
                 notification.setTrip(trip);

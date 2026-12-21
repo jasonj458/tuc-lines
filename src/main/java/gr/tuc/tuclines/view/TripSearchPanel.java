@@ -42,7 +42,8 @@ public final class TripSearchPanel extends JPanel {
     private final JLabel status = new JLabel(" ");
     private final JLabel tripUpdate = new JLabel(" ");
     private final DefaultTableModel results = new DefaultTableModel(
-            new String[] {"Δρομολόγιο", "Πωλήσεις", "Θέσεις καταστρώματος", "Θέσεις Ι.Χ."}, 0) {
+            new String[] {"Δρομολόγιο", "Πωλήσεις", "Κατάστρωμα", "Αριθμημένες θέσεις",
+                    "Δίκλινες", "Τετράκλινες", "Ι.Χ.", "Μοτοσικλέτες", "Φορτηγά"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -132,12 +133,11 @@ public final class TripSearchPanel extends JPanel {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFillsViewportHeight(true);
         UiTheme.styleTable(table);
-        UiTheme.rightAlignColumn(table, 2);
-        UiTheme.rightAlignColumn(table, 3);
-        table.getColumnModel().getColumn(0).setPreferredWidth(170);
-        table.getColumnModel().getColumn(1).setPreferredWidth(110);
-        table.getColumnModel().getColumn(2).setPreferredWidth(190);
-        table.getColumnModel().getColumn(3).setPreferredWidth(140);
+        for (int column = 2; column < table.getColumnCount(); column++) {
+            UiTheme.rightAlignColumn(table, column);
+        }
+        table.getColumnModel().getColumn(0).setPreferredWidth(150);
+        table.getColumnModel().getColumn(3).setPreferredWidth(145);
         book.setName("bookSelectedTrip");
         book.setEnabled(false);
         table.getSelectionModel().addListSelectionListener(event -> {
@@ -246,12 +246,19 @@ public final class TripSearchPanel extends JPanel {
         setSearching(true);
     }
 
+    void showBookingUnavailable() {
+        status.setText("Η νέα κράτηση είναι διαθέσιμη από λογαριασμό πελάτη.");
+    }
+
     public void showResults(List<Availability> trips, LocalDate date) {
         displayedTrips = List.copyOf(trips);
         displayedDate = date;
         for (Availability trip : trips) {
             results.addRow(new Object[] {trip.tripCode(), trip.salesOpen() ? "Ανοιχτές" : "Κλειστές",
-                    trip.seats(SeatCategory.DECK), trip.vehicles(VehicleCategory.CAR)});
+                    trip.seats(SeatCategory.DECK), trip.seats(SeatCategory.NUMBERED_SEAT),
+                    trip.seats(SeatCategory.CABIN_2_BED), trip.seats(SeatCategory.CABIN_4_BED),
+                    trip.vehicles(VehicleCategory.CAR), trip.vehicles(VehicleCategory.MOTORCYCLE),
+                    trip.vehicles(VehicleCategory.TRUCK)});
         }
         status.setText(trips.isEmpty() ? "Δεν βρέθηκαν δρομολόγια." : "Δρομολόγια: " + trips.size());
         setSearching(false);

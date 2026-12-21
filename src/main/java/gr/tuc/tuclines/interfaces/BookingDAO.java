@@ -19,7 +19,15 @@ import gr.tuc.tuclines.model.users.PaymentMethodType;
 public interface BookingDAO {
     record CustomerRecovery(BookingRequest request, Hold hold, LocalDateTime priceValidUntil,
             PaymentMethodType paymentMethod, UUID unresolvedAttempt,
-            TransactionType unresolvedType, BigDecimal unresolvedAmount) {
+            TransactionType unresolvedType, BigDecimal unresolvedAmount, PaymentReceipt capturedPayment,
+            UUID reversalId) {
+        public CustomerRecovery(BookingRequest request, Hold hold, LocalDateTime priceValidUntil,
+                PaymentMethodType paymentMethod, UUID unresolvedAttempt,
+                TransactionType unresolvedType, BigDecimal unresolvedAmount) {
+            this(request, hold, priceValidUntil, paymentMethod, unresolvedAttempt, unresolvedType,
+                    unresolvedAmount, null, null);
+        }
+
         public CustomerRecovery(BookingRequest request, Hold hold, LocalDateTime priceValidUntil,
                 PaymentMethodType paymentMethod, UUID unresolvedAttempt) {
             this(request, hold, priceValidUntil, paymentMethod, unresolvedAttempt, null, null);

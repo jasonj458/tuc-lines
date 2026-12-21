@@ -58,7 +58,7 @@ public final class DatePickerField extends JPanel {
     private final Set<LocalDate> highlightedDates = new HashSet<>();
 
     private int minYear = 1920;
-    private int maxYear = LocalDate.now().getYear() + 5;
+    private int maxYear = gr.tuc.tuclines.simulation.SystemClock.getInstance().now().getYear() + 5;
     private YearMonth visibleMonth;
     private boolean updatingText;
     private boolean syncingHeader;
@@ -244,7 +244,7 @@ public final class DatePickerField extends JPanel {
 
     public void openPopup() {
         LocalDate parsed = tryParseDate();
-        visibleMonth = parsed != null ? YearMonth.from(parsed) : YearMonth.now();
+        visibleMonth = parsed != null ? YearMonth.from(parsed) : YearMonth.from(gr.tuc.tuclines.simulation.SystemClock.getInstance().now());
         renderMonth();
         if (isShowing()) {
             popup.show(this, 0, getHeight());

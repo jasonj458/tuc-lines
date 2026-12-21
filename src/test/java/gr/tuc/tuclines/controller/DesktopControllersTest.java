@@ -229,9 +229,9 @@ class DesktopControllersTest {
                                     BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
                                     List.of(), List.of(), LocalDateTime.now().plusMinutes(5)));
                     case "confirmBooking" -> throw new BookingException("Άγνωστη", Reason.PAYMENT_UNRESOLVED);
-                    case "reconcilePayment" -> {
+                    case "reconcileBookingPayment" -> {
                         reconciled.set(true);
-                        yield null;
+                        yield java.util.Optional.empty();
                     }
                     default -> throw new UnsupportedOperationException(method.getName());
                 });

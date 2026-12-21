@@ -32,6 +32,7 @@ import gr.tuc.tuclines.interfaces.AccountService.Role;
 import gr.tuc.tuclines.model.network.Port;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatusEvents;
+import gr.tuc.tuclines.service.BookingLifecycleService;
 import gr.tuc.tuclines.service.PortOperationsService;
 import gr.tuc.tuclines.service.FleetAdministrationService;
 import gr.tuc.tuclines.view.AuthPanel;
@@ -150,7 +151,7 @@ public final class TucLinesApp {
             context.setCurrentUser(account.username());
             currentRole[0] = account.role();
             holder[0].setSession(account);
-            holder[0].showHome();
+            holder[0].finishSignIn();
         });
         authPanel.onLogin(auth::login);
         authPanel.onRegister(auth::register);
@@ -316,6 +317,23 @@ public final class TucLinesApp {
                         "Αποτυχία λήξης κράτησης", failure);
             }
         }, 1, 1, TimeUnit.SECONDS);
+        executor.scheduleWithFixedDelay(() -> {
+            try {
+                var resolved = context.bookings.reconcileOutstandingCharges();
+                if (!resolved.isEmpty()) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (window.isDisplayable()) {
+                            resolved.forEach(booking::onPaymentReconciled);
+                            myBookings.refreshAfterExpiry(resolved.stream()
+                                    .map(BookingLifecycleService.ReconciledPayment::bookingCode).toList());
+                        }
+                    });
+                }
+            } catch (RuntimeException failure) {
+                System.getLogger(TucLinesApp.class.getName()).log(System.Logger.Level.WARNING,
+                        "Αποτυχία ελέγχου εκκρεμών πληρωμών", failure);
+            }
+        }, 5, 10, TimeUnit.SECONDS);
         window.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent event) {

@@ -2,23 +2,23 @@
 
 Αντιστοίχιση των GUI storyboards της Φάσης ΙΙ στις κλήσεις service, ώστε το GUI (G1) να γνωρίζει ποιο συμβόλαιο καλεί κάθε οθόνη. Οι ονομασίες services ευθυγραμμίζονται με τα συμβόλαια F1.2 (`InventoryService`, `PricingService`, `BookingService`, `PaymentService`) όπου υπάρχουν.
 
-Οι κλήσεις του F1.2 (#25) και τα συμβόλαια ανάγνωσης του F1.4 (#28) περιγράφουν τη σύνδεση του GUI. Οι υλοποιήσεις αναζήτησης, ανάγνωσης και ταυτοποίησης εκκρεμούν. Οι προτάσεις για λογαριασμούς και ιστορικό δεν έχουν ακόμη αντίστοιχο Java interface. Το GUI δεν καλεί απευθείας το `PaymentService`.
+Οι Swing controllers καλούν τα συμβόλαια υπηρεσιών. Ο `BookingController` και ο `MyBookingsController` ζητούν πληρωμές ή επιστροφές μέσω του `BookingService`, που επικοινωνεί με τον πάροχο.
 
 | Storyboard | UC | Οθόνη | Κλήση και ευθύνη |
 | --- | --- | --- | --- |
-| 7.1 | UC-05 | Εγγραφή | Πρόταση `AccountService.register` για εγγραφή λογαριασμού. |
-| 7.2 | UC-06 | Σύνδεση | Πρόταση `AccountService.login` για ταυτοποίηση και ανάκτηση ρόλου. |
+| 7.1 | UC-05 | Εγγραφή | `AccountService.register` για εγγραφή λογαριασμού. |
+| 7.2 | UC-06 | Σύνδεση | `AccountService.login` για ταυτοποίηση και ανάκτηση ρόλου. |
 | 7.3 | UC-07 | Αναζήτηση | `TripSearchService.findTripCodes` με λιμάνια και ημερομηνία, μετά `InventoryService.availability` ανά κωδικό για επιβάτες και οχήματα. |
-| 7.4 | UC-01 | Νέα κράτηση | Προαιρετική προεπισκόπηση με `PricingService.quote`. Μία κλήση `BookingService.createBooking` δεσμεύει θέσεις και κλειδώνει τιμή. |
+| 7.4 | UC-01 | Νέα κράτηση | Η `BookingService.createBooking` επιστρέφει την προσφορά και δεσμεύει τις θέσεις. Η `resumePending` συνεχίζει υπάρχουσα προσωρινή κράτηση του πελάτη. |
 | 7.5 | UC-10 | Πληρωμή και έκδοση | Μόνο `BookingService.confirmBooking` με το κλειδωμένο ποσό. Η υπηρεσία ελέγχει τη λήξη και χρεώνει πριν από την έκδοση. |
 | 7.6 | UC-04 | Οι κρατήσεις μου | `BookingQueryService.myBookings` και `myTickets` για την επιλεγμένη κράτηση του συνδεδεμένου χρήστη. |
 | 7.7 | UC-03 | Τροποποίηση | Επιλογή εισιτηρίου από `myTickets` και μετάβαση στη ροή αλλαγής κατηγορίας ή ονόματος. |
 | 7.8 | UC-17 | Αλλαγή κατηγορίας | `BookingService.quoteCategoryChange` για προεπισκόπηση διαφοράς χωρίς χρέωση. |
 | 7.9 | UC-28 | Διαφορά τιμής | Υποβάλλεται το `PriceDifference` που αποδέχτηκε ο πελάτης στο `BookingService.changeCategory`. Αν επιστραφεί `PRICE_CHANGED`, δείχνουμε νέα προσφορά για επιβεβαίωση. |
 | 7.10 | UC-18 | Διόρθωση ονόματος | `BookingService.renamePassenger` για εισιτήριο επιβάτη. |
-| 7.11 | UC-08 | Ακύρωση | `BookingService.cancelBooking` με μοναδικούς αριθμούς εισιτηρίων ή κενή λίστα για όλα. Απαγορεύεται `null` ή ακύρωση οδηγού που αφήνει όχημα χωρίς οδηγό. Η υπηρεσία εκτελεί την επιστροφή. |
-| 7.12 | UC-02 | Προφίλ | Πρόταση `AccountService.profile` και `updateProfile` για προφίλ και μεθόδους πληρωμής. |
-| 7.13 | UC-09 | Ιστορικό ειδοποιήσεων | Πρόταση `NotificationQueryService.myNotifications` για ανάγνωση ιστορικού. Το `notification.NotificationChannel` αφορά αποστολή. |
+| 7.11 | UC-08 | Ακύρωση | Η `BookingService.previewCancellation` δίνει τα εισιτήρια και τα ποσά επιστροφής, παρακράτησης και τυχόν χρέωσης. Η `cancelBooking` ελέγχει ξανά την αποδεκτή προεπισκόπηση πριν εκτελέσει τη συναλλαγή. |
+| 7.12 | UC-02 | Προφίλ | `AccountService.profile` και `updateProfile` για προφίλ και μεθόδους πληρωμής. |
+| 7.13 | UC-09 | Ιστορικό ειδοποιήσεων | `NotificationQueryService.myNotifications` για ανάγνωση ιστορικού. Το `notification.NotificationChannel` αφορά αποστολή. |
 
 ## Κύκλος ζωής οθόνης Swing
 

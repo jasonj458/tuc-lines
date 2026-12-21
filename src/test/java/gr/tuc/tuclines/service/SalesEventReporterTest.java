@@ -103,6 +103,35 @@ class SalesEventReporterTest {
     }
 
     @Test
+    void rejectedSailingIsNotRetriedWithOtherAcceptedEvents() throws Exception {
+        book(SeatCategory.DECK);
+        book(SeatCategory.NUMBERED_SEAT);
+        var submissions = new java.util.ArrayList<List<SalesEvent>>();
+        var selectiveSender = new gr.tuc.tuclines.interfaces.SalesEventSender() {
+            @Override
+            public gr.tuc.tuclines.interfaces.ResultsReport postResults(
+                    List<gr.tuc.tuclines.interfaces.AgencyRequestResult> results) {
+                throw new AssertionError("Unexpected agency result submission");
+            }
+
+            @Override
+            public gr.tuc.tuclines.interfaces.SalesEventsReport postSalesEvents(List<SalesEvent> events) {
+                submissions.add(events);
+                return new gr.tuc.tuclines.interfaces.SalesEventsReport(1, List.of(),
+                        List.of("SE0000001"));
+            }
+        };
+        var localReporter = new SalesEventReporter(daos.getBookingDAO(), selectiveSender, SalesEvent.Channel.WEB);
+
+        assertTrue(localReporter.report().stream().anyMatch(line -> line.contains("SE0000001")));
+        localReporter.report();
+
+        assertEquals(0, localReporter.pending());
+        assertEquals(List.of(List.of("SE0000001", "SE0000002")),
+                submissions.stream().map(events -> events.stream().map(SalesEvent::eventId).toList()).toList());
+    }
+
+    @Test
     void resetStartsTheDeclarationsOver() throws Exception {
         PendingBooking pending = book(SeatCategory.DECK);
         service.confirmBooking(pending.bookingCode(), new PaymentRequest(pending.bookingCode(),

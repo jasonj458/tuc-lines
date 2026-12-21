@@ -30,6 +30,7 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.table.DefaultTableModel;
 
+import gr.tuc.tuclines.interfaces.CancellationPreview;
 import gr.tuc.tuclines.interfaces.CancellationQuote;
 import gr.tuc.tuclines.interfaces.PriceDifference;
 import gr.tuc.tuclines.model.booking.Booking;
@@ -612,16 +613,20 @@ public final class MyBookingsPanel extends JPanel {
         cancellationSelectionChanged = Objects.requireNonNull(action);
     }
 
-    public void showCancellationCharge(BigDecimal charge) {
-        cancelBookingHeaderLabel.setText("Η ομαδική έκπτωση χάνεται. Πρόσθετη χρέωση: "
-                + UiTheme.formatCurrency(charge));
-        confirmCancelButton.setText("Αποδοχή χρέωσης και ακύρωση");
+    public void showCancellationPreview(CancellationPreview preview) {
+        String extra = preview.extraCharge().signum() > 0
+                ? "<br>Πρόσθετη χρέωση: " + escape(UiTheme.formatCurrency(preview.extraCharge())) : "";
+        cancelBookingHeaderLabel.setText("<html>Εισιτήρια: " + escape(String.join(", ", preview.ticketNumbers()))
+                + "<br>Επιστροφή: " + escape(UiTheme.formatCurrency(preview.refundAmount()))
+                + " · Παρακράτηση: " + escape(UiTheme.formatCurrency(preview.retainedAmount()))
+                + extra + "</html>");
+        confirmCancelButton.setText("Επιβεβαίωση ακύρωσης");
         showMessage(" ");
     }
 
     public void resetCancellationChargeNotice() {
         cancelBookingHeaderLabel.setText(CANCELLATION_PROMPT);
-        confirmCancelButton.setText("Επιβεβαίωση ακύρωσης");
+        confirmCancelButton.setText("Προεπισκόπηση ακύρωσης");
     }
 
     private void resetCancellationChoice() {

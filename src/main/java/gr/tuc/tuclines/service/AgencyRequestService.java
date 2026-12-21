@@ -139,11 +139,10 @@ public class AgencyRequestService {
             if (stored.getRequestType() == AgencyRequestType.SETTLEMENT
                     && stored.getStatus() == AgencyRequestStatus.ACCEPTED
                     && stored.getAgency() != null
-                    && stored.getDetails() != null
-                    && stored.getDetails().paymentReference() != null
-                    && !stored.getDetails().paymentReference().isBlank()) {
-                settledReferences.add(stored.getAgency().getAgencyCode()
-                        + "/" + stored.getDetails().paymentReference().strip());
+                    && stored.getDetails() != null) {
+                String ref = stored.getDetails().paymentReference();
+                settledReferences.add(stored.getAgency().getAgencyCode() + "/"
+                        + (ref == null || ref.isBlank() ? stored.getRequestId() : ref.strip()));
             }
         }
         if (inventory instanceof TripInventoryService service) {
@@ -217,7 +216,7 @@ public class AgencyRequestService {
         }
         reservations.values().removeIf(reservation -> reservation.booking == null);
         processed.clear();
-        settledReferences.clear();
+        // Οι εγγεγραμμένες εξοφλήσεις παραμένουν στο πορτοφόλι και κρατούν το αναγνωριστικό τους.
     }
 
     /**
@@ -386,8 +385,11 @@ public class AgencyRequestService {
         for (Vehicle v : details.vehicles()) {
             pricedVehicles.add(new VehicleRequest(v.category(), v.plateNumber(), positionOf(passengers, v.driverIndex())));
         }
-        PriceQuote quote = pricing.quote(new PricingRequest(r.trip.getTripCode(), r.trip.getRoute().getRouteCode(),
-                r.trip.getDepartureDateTime().toLocalDate(), pricedPassengers, pricedVehicles, null));
+        var pricingRequest = new PricingRequest(r.trip.getTripCode(), r.trip.getRoute().getRouteCode(),
+                r.trip.getDepartureDateTime().toLocalDate(), pricedPassengers, pricedVehicles, null);
+        // Τα πρακτορεία ορίζουν ρητά τους επιβάτες κάθε καμπίνας στην έκδοση.
+        PriceQuote quote = pricing instanceof TariffPricingService tariffs
+                ? tariffs.quote(pricingRequest, false) : pricing.quote(pricingRequest);
         List<BigDecimal[]> prices = agencyPrices(r, passengers, quote);
         BigDecimal charge = BigDecimal.ZERO;
         for (BigDecimal[] price : prices) {
@@ -497,6 +499,9 @@ public class AgencyRequestService {
         if (toCancel.isEmpty()) {
             return rejected(request, "Δεν υπάρχουν ενεργά εισιτήρια για ακύρωση");
         }
+        if (toCancel.stream().anyMatch(Ticket::isCheckedIn)) {
+            return rejected(request, "Η ακύρωση περιλαμβάνει εισιτήριο που έχει ήδη κάνει check-in");
+        }
         for (Map.Entry<Integer, VehicleTicket> vehicle : r.vehicles.entrySet()) {
             VehicleTicket ticket = vehicle.getValue();
             if (ticket.getStatus() == TicketStatus.ACTIVE && !toCancel.contains(ticket)
@@ -541,14 +546,13 @@ public class AgencyRequestService {
             return rejected(request, "Μη έγκυρο ποσό εξόφλησης");
         }
         String ref = details.paymentReference() == null ? null : details.paymentReference().strip();
-        String refKey = ref == null || ref.isEmpty() ? null : agency.getAgencyCode() + "/" + ref;
-        if (refKey != null && settledReferences.contains(refKey)) {
+        String refKey = agency.getAgencyCode() + "/" + (ref == null || ref.isEmpty()
+                ? request.getRequestId() : ref);
+        if (settledReferences.contains(refKey)) {
             return rejected(request, "Ο κωδικός εξόφλησης έχει ήδη καταχωριστεί");
         }
         addDebt(agency, details.amount().negate());     // υπερπληρωμή: αρνητική οφειλή = προπληρωμή (κανόνας 18)
-        if (refKey != null) {
-            settledReferences.add(refKey);
-        }
+        settledReferences.add(refKey);
         return AgencyRequestResult.accepted(request.getRequestId(), null, details.amount().negate(), debt(agency),
                 now());
     }
