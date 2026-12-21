@@ -313,6 +313,39 @@ class AgencyCrashRecoveryTest {
         assertEquals(TripStatus.CHECK_IN_OPEN, trip.getStatus());
     }
 
+    @Test
+    void replayingCancellationDoesNotDropAnotherAgencysReservationWithSameReference() {
+        SystemClock.getInstance().setTime(ServiceFixtures.NOW);
+        var daos = seed(dir);
+        var a = daos.getAgencyDAO().findById("AEGH").orElseThrow();
+        var b = new Agency("B", "B", null, "B", new BigDecimal("8.00"), true,
+                new AgencyWallet(BigDecimal.ZERO, new BigDecimal("1000.00")));
+        daos.getAgencyDAO().save("B", b);
+        var service = service(daos);
+        var accepted = service.process(List.of(reserve(a, "Q-A", "SHARED"), reserve(b, "Q-B", "SHARED")));
+        assertEquals(2, accepted.size());
+        var holdA = daos.getBookingDAO().agencyHolds().stream()
+                .filter(hold -> a.getAgencyCode().equals(hold.agencyCode())).findFirst().orElseThrow();
+        assertEquals(2, daos.getBookingDAO().agencyHolds().size());
+        var details = new AgencyRequestDetails("SHARED", null, null, null, 0, null,
+                null, null, null, null, null, null);
+        daos.getAgencyRequestDAO().saveIntent(new gr.tuc.tuclines.interfaces.AgencyCommitIntent(
+                "Q-CANCEL", "CANCEL", "Q-CANCEL", a.getAgencyCode(), holdA.bookingCode(),
+                "SHARED", BigDecimal.ZERO, BigDecimal.ZERO, null, "CANCEL", details,
+                BigDecimal.ONE, ServiceFixtures.NOW, List.of()));
+        var restarted = new JsonDAOFactory(dir);
+        var newA = restarted.getAgencyDAO().findById("AEGH").orElseThrow();
+        var result = service(restarted).process(List.of(req("Q-CANCEL", newA, AgencyRequestType.CANCEL, details)));
+        assertEquals(1, result.size());
+        assertEquals(AgencyRequestResult.Status.ACCEPTED, result.get(0).status());
+        var surviving = restarted.getBookingDAO().agencyHolds().stream().map(BookingDAO.AgencyHold::agencyCode).toList();
+        assertEquals(List.of("B"), surviving);
+        var next = new JsonDAOFactory(dir);
+        var otherAgency = next.getAgencyDAO().findById("B").orElseThrow();
+        var issued = service(next).process(List.of(issueDeck(otherAgency, "Q-ISSUE-B", "SHARED")));
+        assertEquals(AgencyRequestResult.Status.ACCEPTED, issued.get(0).status());
+    }
+
     private static JsonDAOFactory seed(Path dir) {
         JsonDAOFactory daos = new JsonDAOFactory(dir);
         Route route = ServiceFixtures.route();

@@ -265,7 +265,7 @@ class OperationsFindingsTest {
     }
 
     @Test
-    void concurrentOppositeLegacyTripsDoNotBlockEachOtherWhileSequentialLegsStillDo() throws Exception {
+    void sameVesselCannotDepartOnOverlappingOppositeTrips() throws Exception {
         InMemoryDAOFactory daos = new InMemoryDAOFactory();
         Port chq = new Port("CHQ", "Σούδα", "Χανιά", ServiceFixtures.PORT_FEE);
         Port pir = new Port("PIR", "Πειραιάς", "Αττική", ServiceFixtures.PORT_FEE);
@@ -289,10 +289,14 @@ class OperationsFindingsTest {
         List<String> events = runner.step();
 
         assertEquals(TripStatus.DEPARTED, t101.getStatus());
-        assertEquals(TripStatus.DEPARTED, t102.getStatus());
-        assertFalse(events.stream().anyMatch(e -> e.contains("προετοιμασία πλοίου")), events.toString());
-        assertFalse(TripReadiness.shipIsSailing(t102, List.of(t101, t102)));
-        assertTrue(TripReadiness.isReady(t102, List.of(t101, t102), DEPARTURE));
+        assertEquals(TripStatus.CHECK_IN_CLOSED, t102.getStatus());
+        assertTrue(events.stream().anyMatch(e -> e.contains("πλοίο εκτελεί άλλο δρομολόγιο")), events.toString());
+        assertTrue(TripReadiness.shipIsSailing(t102, List.of(t101, t102)));
+        assertFalse(TripReadiness.isReady(t102, List.of(t101, t102), DEPARTURE));
+        daos.getUserDAO().save("admin", new gr.tuc.tuclines.model.users.Admin("admin", "pw", "A1"));
+        var port = new PortOperationsService(daos, () -> "admin", config, () -> false);
+        assertThrows(IllegalStateException.class, () -> port.approveDeparture("T102"));
+        assertEquals(TripStatus.CHECK_IN_CLOSED, t102.getStatus());
 
         // Ίδια κατεύθυνση και ίδια ώρα αναχώρησης στο ίδιο πλοίο εξακολουθεί να μπλοκάρει
         Trip dup = ab.scheduleTrip("T101-DUP", DEPARTURE, DEPARTURE.plusHours(9), kydon);

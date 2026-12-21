@@ -112,10 +112,14 @@ public final class PortOperationsService {
             if (!weatherKnown.getAsBoolean()) {
                 throw new IllegalStateException("Η αναχώρηση δεν επιτρέπεται χωρίς επιβεβαιωμένο δελτίο καιρού.");
             }
-            if (!TripReadiness.isReady(trip, daos.getTripDAO().findAll(), now)) {
-                throw new IllegalStateException("Το πλοίο βρίσκεται ακόμη σε χρόνο προετοιμασίας.");
+            synchronized (trip.getShip()) {
+                var allTrips = daos.getTripDAO().findAll();
+                requireShipInPort(trip, allTrips);
+                if (!TripReadiness.isReady(trip, allTrips, now)) {
+                    throw new IllegalStateException("Το πλοίο βρίσκεται ακόμη σε χρόνο προετοιμασίας.");
+                }
+                recordDeparture(tripCode, trip);
             }
-            recordDeparture(tripCode, trip);
         }
         VoyageBookings.update(daos.getBookingDAO(), trip, onNoShow);
     }
@@ -138,19 +142,25 @@ public final class PortOperationsService {
                 throw new IllegalStateException("Η ώρα αναχώρησης δεν έχει φτάσει.");
             }
             requireNoSailingBan(trip);
-            var allTrips = daos.getTripDAO().findAll();
-            if (TripReadiness.shipIsSailing(trip, allTrips)) {
-                throw new IllegalStateException("Το πλοίο εκτελεί ήδη άλλο δρομολόγιο.");
+            synchronized (trip.getShip()) {
+                var allTrips = daos.getTripDAO().findAll();
+                requireShipInPort(trip, allTrips);
+                boolean weatherOk = weatherKnown.getAsBoolean();
+                boolean shipReady = TripReadiness.isReady(trip, allTrips, now);
+                if (weatherOk && shipReady) {
+                    throw new IllegalStateException(
+                            "Η έγκριση χρειάζεται μόνο όταν λείπει έγκυρο δελτίο καιρού ή εκκρεμεί προετοιμασία πλοίου.");
+                }
+                recordDeparture(tripCode, trip);
             }
-            boolean weatherOk = weatherKnown.getAsBoolean();
-            boolean shipReady = TripReadiness.isReady(trip, allTrips, now);
-            if (weatherOk && shipReady) {
-                throw new IllegalStateException(
-                        "Η έγκριση χρειάζεται μόνο όταν λείπει έγκυρο δελτίο καιρού ή εκκρεμεί προετοιμασία πλοίου.");
-            }
-            recordDeparture(tripCode, trip);
         }
         VoyageBookings.update(daos.getBookingDAO(), trip, onNoShow);
+    }
+
+    private static void requireShipInPort(Trip trip, List<Trip> allTrips) {
+        if (TripReadiness.shipIsSailing(trip, allTrips)) {
+            throw new IllegalStateException("Το πλοίο εκτελεί ήδη άλλο δρομολόγιο.");
+        }
     }
 
     private static void requireClosedCheckIn(Trip trip) {
@@ -180,13 +190,15 @@ public final class PortOperationsService {
         Trip trip = trip(tripCode);
         requirePort(staff, trip.getRoute().getArrivalPort().getPortCode());
         synchronized (trip) {
-            try {
-                trip.arrive();
-            } catch (IllegalStateException invalid) {
-                throw new IllegalStateException("Το δρομολόγιο δεν μπορεί να ολοκληρωθεί πριν αναχωρήσει.",
-                        invalid);
+            synchronized (trip.getShip()) {
+                try {
+                    trip.arrive();
+                } catch (IllegalStateException invalid) {
+                    throw new IllegalStateException("Το δρομολόγιο δεν μπορεί να ολοκληρωθεί πριν αναχωρήσει.",
+                            invalid);
+                }
+                daos.getTripDAO().save(tripCode, trip);
             }
-            daos.getTripDAO().save(tripCode, trip);
         }
         VoyageBookings.update(daos.getBookingDAO(), trip, onNoShow);
     }

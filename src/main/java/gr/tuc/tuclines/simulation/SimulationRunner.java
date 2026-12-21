@@ -287,20 +287,25 @@ public class SimulationRunner {
         synchronized (trip) {
             TripStatus before = trip.getStatus();
             trip.refreshCheckIn(config);
-            // Χωρίς γνωστό καιρό δεν φεύγει πλοίο (BR-055): η αναχώρηση είναι μη αναστρέψιμη.
-            if (trip.getStatus() == TripStatus.CHECK_IN_CLOSED && !now.isBefore(trip.getDepartureDateTime())) {
-                if (!weatherKnown) {
-                    events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (άγνωστος καιρός)");
-                } else if (weather.hasActiveSailingBan(trip)) {
-                    events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (απαγορευτικό απόπλου)");
-                } else if (!TripReadiness.isReady(trip, allTrips, now)) {
-                    events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (προετοιμασία πλοίου)");
-                } else {
-                    trip.depart();
+            // Η κατάσταση του ίδιου πλοίου ελέγχεται και από τις χειροκίνητες αναχωρήσεις του λιμένα.
+            synchronized (trip.getShip()) {
+                // Χωρίς γνωστό καιρό δεν φεύγει πλοίο (BR-055): η αναχώρηση είναι μη αναστρέψιμη.
+                if (trip.getStatus() == TripStatus.CHECK_IN_CLOSED && !now.isBefore(trip.getDepartureDateTime())) {
+                    if (!weatherKnown) {
+                        events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (άγνωστος καιρός)");
+                    } else if (weather.hasActiveSailingBan(trip)) {
+                        events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (απαγορευτικό απόπλου)");
+                    } else if (TripReadiness.shipIsSailing(trip, allTrips)) {
+                        events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (το πλοίο εκτελεί άλλο δρομολόγιο)");
+                    } else if (!TripReadiness.isReady(trip, allTrips, now)) {
+                        events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (προετοιμασία πλοίου)");
+                    } else {
+                        trip.depart();
+                    }
                 }
-            }
-            if (trip.getStatus() == TripStatus.DEPARTED && !now.isBefore(trip.getArrivalDateTime())) {
-                trip.arrive();
+                if (trip.getStatus() == TripStatus.DEPARTED && !now.isBefore(trip.getArrivalDateTime())) {
+                    trip.arrive();
+                }
             }
             if (trip.getStatus() != before) {
                 events.add("Δρομολόγιο " + trip.getTripCode() + ": " + before + " → " + trip.getStatus());

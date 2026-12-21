@@ -1611,10 +1611,7 @@ public class AgencyRequestService {
         }
         if (("RESERVE".equals(resume.kind()) || "BOOK".equals(resume.kind()))
                 && daos.getBookingDAO().agencyHolds().stream()
-                        .noneMatch(hold -> resume.bookingCode() != null
-                                && resume.bookingCode().equals(hold.bookingCode())
-                                || resume.agencyRef() != null && hold.details() != null
-                                && resume.agencyRef().equals(hold.details().agencyRef()))
+                        .noneMatch(hold -> matchesHold(resume, hold))
                 && (resume.bookingCode() == null
                         || daos.getBookingDAO().findById(resume.bookingCode()).isEmpty())) {
             abortIntent(request.getRequestId());
@@ -1625,12 +1622,10 @@ public class AgencyRequestService {
             if (daos.getBookingDAO().findById(resume.bookingCode()).isPresent()) {
                 return null;
             }
-            reservations.values().stream()
-                    .filter(r -> resume.bookingCode().equals(r.bookingCode)
-                            || (resume.agencyRef() != null && resume.agencyRef().equals(r.agencyRef)))
-                    .toList()
-                    .forEach(this::releaseQuietly);
-            daos.getBookingDAO().deleteAgencyHold(resume.bookingCode());
+            reservations.values().stream().filter(r -> r.booking == null && matchesReservation(resume, r))
+                    .toList().forEach(this::releaseQuietly);
+            daos.getBookingDAO().agencyHolds().stream().filter(hold -> matchesHold(resume, hold))
+                    .forEach(hold -> daos.getBookingDAO().deleteAgencyHold(hold.bookingCode()));
         }
         repairWallet(agency, resume);
         if ("SETTLEMENT".equals(resume.kind())) {
@@ -1712,20 +1707,37 @@ public class AgencyRequestService {
         return intent.bookingCode() != null && daos.getBookingDAO().findById(intent.bookingCode()).isPresent();
     }
 
-    private boolean cancelApplied(AgencyCommitIntent intent) {
-        if (intent.bookingCode() == null) {
-            return intent.agencyRef() != null && reservations.values().stream()
-                    .noneMatch(reservation -> intent.agencyRef().equals(reservation.agencyRef)
-                            && reservation.booking == null);
+    private static boolean matchesReservation(AgencyCommitIntent intent, Reservation reservation) {
+        return matchesReservationIdentity(intent, reservation.agency.getAgencyCode(), reservation.bookingCode,
+                reservation.agencyRef);
+    }
+
+    private static boolean matchesHold(AgencyCommitIntent intent, BookingDAO.AgencyHold hold) {
+        return matchesReservationIdentity(intent, hold.agencyCode(), hold.bookingCode(),
+                hold.details() == null ? null : hold.details().agencyRef());
+    }
+
+    private static boolean matchesReservationIdentity(AgencyCommitIntent intent, String agencyCode, String bookingCode,
+            String agencyRef) {
+        if (intent.agencyCode() == null || !intent.agencyCode().equals(agencyCode)) {
+            return false;
         }
-        Booking booking = daos.getBookingDAO().findById(intent.bookingCode()).orElse(null);
+        return intent.bookingCode() != null ? intent.bookingCode().equals(bookingCode)
+                : intent.agencyRef() != null && intent.agencyRef().equals(agencyRef);
+    }
+
+    private boolean cancelApplied(AgencyCommitIntent intent) {
+        if (intent.agencyCode() == null || (intent.bookingCode() == null && intent.agencyRef() == null)) {
+            return false;
+        }
+        Booking booking = intent.bookingCode() == null ? null
+                : daos.getBookingDAO().findById(intent.bookingCode()).orElse(null);
         if (booking == null) {
-            boolean stillHeld = reservations.values().stream().anyMatch(r ->
-                    intent.bookingCode().equals(r.bookingCode)
-                    || (intent.agencyRef() != null && intent.agencyRef().equals(r.agencyRef)))
-                    || daos.getBookingDAO().agencyHolds().stream().anyMatch(h ->
-                    intent.bookingCode().equals(h.bookingCode()));
-            return !stillHeld;
+            return reservations.values().stream().noneMatch(r -> r.booking == null && matchesReservation(intent, r))
+                    && daos.getBookingDAO().agencyHolds().stream().noneMatch(hold -> matchesHold(intent, hold));
+        }
+        if (booking.getAgency() == null || !intent.agencyCode().equals(booking.getAgency().getAgencyCode())) {
+            return false;
         }
         if (intent.ticketNumbers() == null || intent.ticketNumbers().isEmpty()) {
             return booking.getTickets().stream().noneMatch(ticket -> ticket.getStatus() == TicketStatus.ACTIVE);
