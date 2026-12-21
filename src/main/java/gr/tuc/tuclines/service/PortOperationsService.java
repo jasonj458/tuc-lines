@@ -72,6 +72,9 @@ public final class PortOperationsService {
                 if (booking.getStatus() != BookingStatus.CONFIRMED || !open) {
                     throw new IllegalStateException("Το check-in δεν είναι ανοικτό για την κράτηση.");
                 }
+                if (booking.isChangeInProgress()) {
+                    throw new IllegalStateException("Η κράτηση αλλάζει αυτή τη στιγμή· δοκιμάστε ξανά.");
+                }
                 var ticket = booking.getTickets().stream().filter(t -> t.getTicketNumber().equals(ticketNumber))
                         .findFirst().orElseThrow(() -> new IllegalArgumentException("Το εισιτήριο δεν βρέθηκε."));
                 if (ticket.getStatus() != TicketStatus.ACTIVE || ticket.isCheckedIn()) {

@@ -63,6 +63,23 @@ class MockPaymentGatewayTest {
     }
 
     @Test
+    void refundsAChargeThatWasMadeWithoutTheMockServer() throws BookingException {
+        // Η κράτηση πληρώθηκε σε εκτέλεση χωρίς κλειδί (προσομοιωμένη πληρωμή, χωρίς όνομα παρόχου).
+        var booking = gr.tuc.tuclines.model.booking.BookingFixtures.booking("BK9");
+        var charge = new gr.tuc.tuclines.model.booking.Payment("SIM-1",
+                gr.tuc.tuclines.model.booking.TransactionType.CHARGE, new BigDecimal("40.00"), NOW);
+        charge.setStatus(TransactionStatus.SUCCEEDED);
+        booking.addPayment(charge);
+        var gateway = new MockPaymentGateway(new MockServerClient("http://localhost", "test-key", 1), () -> NOW);
+        gateway.restore(booking, PaymentMethodType.CARD);
+
+        var refund = gateway.refund(new RefundRequest("BK9", new BigDecimal("20.00"), "Ακύρωση"), UUID.randomUUID());
+
+        assertEquals(TransactionStatus.SUCCEEDED, refund.status());
+        assertEquals(new BigDecimal("20.00"), refund.amount());
+    }
+
+    @Test
     void rejectsSuccessfulResponseForAnotherReference() {
         var client = new MockServerClient("http://localhost", "test-key", 1) {
             @Override

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -44,6 +45,8 @@ public final class MockPaymentGateway implements PaymentService {
     private final Map<String, Ledger> ledgers = new ConcurrentHashMap<>();
     private final Map<UUID, ChargeAttempt> charges = new ConcurrentHashMap<>();
     private final Map<UUID, RefundAttempt> refunds = new ConcurrentHashMap<>();
+    /** Κρατήσεις που πληρώθηκαν με την προσομοιωμένη πληρωμή (εκτέλεση χωρίς κλειδί mock server). */
+    private final Set<String> simulatedCharges = ConcurrentHashMap.newKeySet();
 
     public MockPaymentGateway(MockServerClient client, Supplier<LocalDateTime> clock) {
         this(client, clock, Thread::sleep);
@@ -68,6 +71,9 @@ public final class MockPaymentGateway implements PaymentService {
                 continue;
             }
             if (payment.getTransactionType() == TransactionType.CHARGE) {
+                if (payment.getGatewayName() == null) {
+                    simulatedCharges.add(booking.getBookingCode());     // δεν πέρασε από πάροχο
+                }
                 for (PaymentMethodType type : PaymentMethodType.values()) {
                     if (origin(type).equals(payment.getGatewayName())) {
                         ledger.charges.add(new Balance(payment.getTransactionId(), type, payment.getAmount()));
@@ -146,6 +152,11 @@ public final class MockPaymentGateway implements PaymentService {
             throw unresolved();
         }
         var ledger = ledgers.get(request.bookingCode());
+        if (ledger == null && simulatedCharges.contains(request.bookingCode())) {
+            // Η χρέωση έγινε όσο η εφαρμογή έτρεχε χωρίς mock server: επιστρέφεται κι αυτή προσομοιωμένα.
+            return new RefundReceipt("SIM-" + id, request.bookingCode(), request.amount(),
+                    TransactionStatus.SUCCEEDED, clock.get());
+        }
         if (ledger == null) {
             throw failed("Δεν βρέθηκε χρέωση προς επιστροφή.");
         }

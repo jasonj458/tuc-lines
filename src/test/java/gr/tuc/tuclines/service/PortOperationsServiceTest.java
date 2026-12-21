@@ -85,6 +85,62 @@ class PortOperationsServiceTest {
     }
 
     @Test
+    void checkInIsRefusedWhileTheSameBookingIsBeingCancelled() throws BookingException {
+        // Ο πάροχος πληρωμών είναι αργός: την ώρα της επιστροφής ο υπάλληλος δοκιμάζει check-in.
+        var stub = new StubPaymentService(SystemClock.getInstance().asClock());
+        var checkInDuringRefund = new java.util.ArrayList<RuntimeException>();
+        var slowPayments = new gr.tuc.tuclines.interfaces.PaymentService() {
+            String bookingCode;
+            String otherTicket;
+
+            @Override
+            public gr.tuc.tuclines.interfaces.PaymentReceipt charge(PaymentRequest request, java.util.UUID id)
+                    throws BookingException {
+                return stub.charge(request, id);
+            }
+
+            @Override
+            public gr.tuc.tuclines.interfaces.RefundReceipt refund(gr.tuc.tuclines.interfaces.RefundRequest request,
+                    java.util.UUID id) throws BookingException {
+                try {
+                    ops.checkIn(bookingCode, otherTicket, "ID200", "");
+                } catch (RuntimeException refused) {
+                    checkInDuringRefund.add(refused);
+                }
+                return stub.refund(request, id);
+            }
+
+            @Override
+            public boolean hasNoPaymentEffect(java.util.UUID id) {
+                return stub.hasNoPaymentEffect(id);
+            }
+        };
+        bookings = new BookingLifecycleService(daos, inventory, new TariffPricingService(daos.getTripDAO()),
+                slowPayments, new StandardRefundPolicy());
+        var request = new BookingRequest("T101-20270706", "T101", trip.getDepartureDateTime().toLocalDate(), "cust",
+                List.of(new PassengerRequest("Μαρία Παππά", LocalDate.of(1990, 1, 1),
+                                PassengerCategory.ADULT, SeatCategory.DECK, null, null, "ID100"),
+                        new PassengerRequest("Γιάννης Κ", LocalDate.of(1992, 1, 1),
+                                PassengerCategory.ADULT, SeatCategory.DECK, null, null, "ID200")), List.of(), null);
+        var pending = bookings.createBooking(request);
+        var confirmed = bookings.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+        slowPayments.bookingCode = pending.bookingCode();
+        slowPayments.otherTicket = confirmed.ticketNumbers().get(1);
+        currentUser = "staff-chq";
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime().minusHours(1));
+
+        bookings.cancelBooking(pending.bookingCode(), List.of(confirmed.ticketNumbers().get(0)));
+
+        assertEquals(1, checkInDuringRefund.size());
+        assertEquals("Η κράτηση αλλάζει αυτή τη στιγμή· δοκιμάστε ξανά.", checkInDuringRefund.get(0).getMessage());
+        // Μετά το τέλος της ακύρωσης το check-in του επιβάτη που μένει περνά κανονικά.
+        ops.checkIn(pending.bookingCode(), confirmed.ticketNumbers().get(1), "ID200", "");
+        assertEquals(true, daos.getBookingDAO().findById(pending.bookingCode()).orElseThrow()
+                .getTickets().get(1).isCheckedIn());
+    }
+
+    @Test
     void checkInBlocksCancelAndModifyWhileDepartMarksNoShowAndReloadSurvives() throws BookingException {
         var reqChecked = new BookingRequest("T101-20270706", "T101", trip.getDepartureDateTime().toLocalDate(), "cust",
                 List.of(new PassengerRequest("Μαρία Παππά", LocalDate.of(1990, 1, 1),

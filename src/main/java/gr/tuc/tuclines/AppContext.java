@@ -27,6 +27,7 @@ import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.operations.WeatherProvider;
 import gr.tuc.tuclines.model.users.Admin;
 import gr.tuc.tuclines.model.users.PortStaff;
+import gr.tuc.tuclines.model.users.User;
 import gr.tuc.tuclines.notification.SimulatedChannel;
 import gr.tuc.tuclines.notification.TripNotifier;
 import gr.tuc.tuclines.policy.ArrivalOrderPolicy;
@@ -232,22 +233,34 @@ public final class AppContext {
     }
 
     private void configureLocalRoles(String adminPassword, String staffPassword) {
-        var users = daos.getUserDAO();
-        if (adminPassword != null && !adminPassword.isBlank() && users.findById("admin").isEmpty()) {
-            users.save("admin", new Admin("admin", adminPassword, "ADM-01"));
+        if (adminPassword != null && !adminPassword.isBlank()) {
+            saveStaff("admin", adminPassword, Admin.class, () -> new Admin("admin", adminPassword, "ADM-01"));
         }
         if (staffPassword != null && !staffPassword.isBlank()) {
             var ports = daos.getPortDAO().findAll();
-            if (users.findById("port-staff").isEmpty()) {
-                ports.stream().findFirst().ifPresent(port ->
-                        users.save("port-staff", new PortStaff("port-staff", staffPassword, "PS-01", port)));
-            }
+            ports.stream().findFirst().ifPresent(port -> saveStaff("port-staff", staffPassword, PortStaff.class,
+                    () -> new PortStaff("port-staff", staffPassword, "PS-01", port)));
             for (var port : ports) {
                 String username = "port-staff-" + port.getPortCode().toLowerCase(Locale.ROOT);
-                if (users.findById(username).isEmpty()) {
-                    users.save(username, new PortStaff(username, staffPassword, "PS-" + port.getPortCode(), port));
-                }
+                saveStaff(username, staffPassword, PortStaff.class,
+                        () -> new PortStaff(username, staffPassword, "PS-" + port.getPortCode(), port));
             }
+        }
+    }
+
+    /**
+     * Δημιουργεί τον λογαριασμό προσωπικού αν λείπει (ή αν το όνομα το έχει άλλος ρόλος) και αλλιώς
+     * ενημερώνει μόνο τον κωδικό, ώστε μια αλλαγή στο .env να ισχύει και σε υπάρχοντα δεδομένα.
+     */
+    private void saveStaff(String username, String password, Class<? extends User> role,
+            java.util.function.Supplier<User> create) {
+        var users = daos.getUserDAO();
+        User existing = users.findById(username).orElse(null);
+        if (role.isInstance(existing)) {
+            existing.setPassword(password);
+            users.save(username, existing);
+        } else {
+            users.save(username, create.get());
         }
     }
 

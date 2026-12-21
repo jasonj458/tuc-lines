@@ -53,13 +53,22 @@ public class AccountServiceImpl implements AccountService {
             throw invalid("Ο κωδικός πρέπει να έχει τουλάχιστον " + MIN_PASSWORD_LENGTH + " χαρακτήρες.");
         }
         checkContactDetails(request.fullName(), request.email(), request.phone(), request.notificationChannel());
-        if (users.findById(request.username()).isPresent()) {
+        if (users.findById(request.username()).isPresent() || isReservedStaffName(request.username())) {
             throw new AccountException("Το όνομα χρήστη χρησιμοποιείται ήδη.", Reason.USERNAME_TAKEN);
         }
         Customer customer = new Customer(request.username(), request.password(), request.fullName(),
                 request.email(), request.phone(), null, request.notificationChannel());
         users.save(customer.getUsername(), customer);
         return new AccountInfo(customer.getUsername(), Role.CUSTOMER);
+    }
+
+    /**
+     * Τα ονόματα admin, port-staff και port-staff-* κρατούνται για τους λογαριασμούς προσωπικού
+     * που δημιουργεί η εφαρμογή στην εκκίνηση· ένας πελάτης δεν μπορεί να τα πάρει πρώτος.
+     */
+    public static boolean isReservedStaffName(String username) {
+        String name = username.strip().toLowerCase(java.util.Locale.ROOT);
+        return name.equals("admin") || name.equals("port-staff") || name.startsWith("port-staff-");
     }
 
     @Override

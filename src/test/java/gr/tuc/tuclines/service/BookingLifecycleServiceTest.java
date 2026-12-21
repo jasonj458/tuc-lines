@@ -36,6 +36,7 @@ import gr.tuc.tuclines.interfaces.VehicleRequest;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.DiscountRule;
+import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.booking.DiscountType;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
 import gr.tuc.tuclines.model.booking.TicketStatus;
@@ -781,6 +782,43 @@ class BookingLifecycleServiceTest {
         Booking booking = stored(pending.bookingCode());
         assertEquals(euros("10.00"), booking.getTickets().get(0).getDiscountAmount());
         assertEquals(euros("43.50"), booking.getTickets().get(0).getFinalPrice());
+        assertEquals(euros("10.00"), booking.getTickets().get(1).getDiscountAmount());
+    }
+
+    @Test
+    void abandonIsRefusedWhileAChargeIsUnresolved() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        payments.crashNextCharge = true;
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class, () -> pay(pending)).reason());
+
+        // Η χρέωση μπορεί να πέρασε: η κράτηση και οι θέσεις μένουν ως να ξεκαθαρίσει ο πάροχος.
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class,
+                () -> service.abandonPendingBooking(pending.bookingCode())).reason());
+        assertTrue(daos.getBookingDAO().findById(pending.bookingCode()).isPresent());
+    }
+
+    @Test
+    void passengerCategoryChangeAfterPartialCancelDoesNotReapplyCancelledFixedCouponShare()
+            throws BookingException {
+        var promos = Map.of("MINUS20", new DiscountRule("MINUS20",
+                DiscountType.PROMO_FIXED_AMOUNT, null, euros("20")));
+        service = new BookingLifecycleService(daos, inventory, new TariffPricingService(daos.getTripDAO(), promos),
+                payments, new StandardRefundPolicy());
+        PendingBooking pending = service.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Α"), deck("Β")), List.of(),
+                "MINUS20"));
+        pay(pending); // 10 € κουπόνι στον καθένα
+        service.cancelBooking(pending.bookingCode(), List.of("BK1-2"));
+
+        // Μετά την ακύρωση μένουν 10 € κουπόνι: δεν ξαναδίνονται και τα 20 € στον επιβάτη που μένει.
+        PriceDifference difference = service.quotePassengerCategoryChange(pending.bookingCode(), "BK1-1",
+                PassengerCategory.STUDENT, "STU-1");
+        service.changePassengerCategory(pending.bookingCode(), "BK1-1", PassengerCategory.STUDENT, "STU-1",
+                difference.amountDue());
+        Booking booking = stored(pending.bookingCode());
+        // 10 € φοιτητική + 10 € υπόλοιπο κουπονιού (όχι 10 + 20): ο ναύλος πέφτει από 33.50 σε 23.50 €.
+        assertEquals(euros("20.00"), booking.getTickets().get(0).getDiscountAmount());
+        assertEquals(euros("23.50"), booking.getTickets().get(0).getFinalPrice());
         assertEquals(euros("10.00"), booking.getTickets().get(1).getDiscountAmount());
     }
 
