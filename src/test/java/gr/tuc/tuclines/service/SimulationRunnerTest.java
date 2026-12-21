@@ -287,4 +287,15 @@ class SimulationRunnerTest {
         assertEquals(null, scenarios.selectedScenario());
         assertTrue(scenarios.selections().isEmpty());
     }
+
+    @Test
+    void checkpointPreservesPendingAgencyResults() {
+        var result = gr.tuc.tuclines.interfaces.AgencyRequestResult.rejected("REQ-1", "Αποτυχία", START);
+        var saved = new SimulationRunner.Checkpoint("S1", START.toLocalDate(), START.plusHours(1),
+                START, START, java.util.List.of(result));
+        runner.configureCheckpoint(saved, ignored -> { });
+        var restored = runner.currentCheckpoint();
+        assertEquals(1, restored.pendingResults().size());
+        assertEquals("REQ-1", restored.pendingResults().get(0).requestId());
+    }
 }

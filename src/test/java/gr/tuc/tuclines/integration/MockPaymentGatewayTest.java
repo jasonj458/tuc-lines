@@ -250,6 +250,48 @@ class MockPaymentGatewayTest {
         assertEquals(List.of(cardReversal.toString(), irisReversal.toString()), refunds);
     }
 
+    @Test
+    void hasNoRefundEffectQueriesProviderAfterRestart() throws Exception {
+        var amountRefunded = new java.util.concurrent.atomic.AtomicInteger(0);
+        MockServerClient client = new MockServerClient("http://localhost", "k", 5) {
+            @Override
+            public String pelagosGetCharge(String id) {
+                return "{\"id\":\"" + id + "\",\"currency\":\"eur\",\"amount\":12550,\"amount_refunded\":"
+                        + amountRefunded.get() + "}";
+            }
+        };
+        var ship = new gr.tuc.tuclines.model.network.Ship("S1", "Κύδων", java.time.Duration.ofHours(1));
+        var route = new gr.tuc.tuclines.model.network.Route("R1",
+                java.time.LocalTime.of(9, 0), java.time.Duration.ofHours(8), "1234567",
+                NOW.toLocalDate(), NOW.toLocalDate().plusDays(30), Boolean.TRUE,
+                new gr.tuc.tuclines.model.network.Port("CHQ", "Χανιά", "Κρητικό", BigDecimal.ZERO),
+                new gr.tuc.tuclines.model.network.Port("PIR", "Πειραιάς", "Σαρωνικός", BigDecimal.ZERO),
+                ship);
+        var trip = route.scheduleTrip("T1", NOW.plusDays(2), NOW.plusDays(2).plusHours(8), ship);
+        var customer = new gr.tuc.tuclines.model.users.Customer("cust", "pass", "Πελάτης", "c@tuc.gr",
+                null, null, gr.tuc.tuclines.model.operations.ChannelType.EMAIL);
+        var booking = new gr.tuc.tuclines.model.booking.Booking("BK-REF", trip, NOW, NOW.plusMinutes(5));
+        customer.addBooking(booking);
+        var ticket = new gr.tuc.tuclines.model.booking.PassengerTicket("BK-REF-1", "Πελάτης", "ID1",
+                gr.tuc.tuclines.model.booking.PassengerCategory.ADULT,
+                gr.tuc.tuclines.model.network.SeatCategory.DECK);
+        ticket.setPrice(new BigDecimal("125.50"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        booking.addTicket(ticket);
+        var charge = new gr.tuc.tuclines.model.booking.Payment("ch_9",
+                gr.tuc.tuclines.model.booking.TransactionType.CHARGE, new BigDecimal("125.50"), NOW);
+        charge.setStatus(TransactionStatus.SUCCEEDED);
+        booking.confirmPayment(charge);
+
+        var afterRestart = new MockPaymentGateway(client, () -> NOW.plusMinutes(10));
+        UUID refundAttempt = UUID.randomUUID();
+        org.junit.jupiter.api.Assertions.assertTrue(afterRestart.hasNoRefundEffect(
+                booking, refundAttempt, PaymentMethodType.CARD, new BigDecimal("125.50")));
+
+        amountRefunded.set(12550);
+        org.junit.jupiter.api.Assertions.assertFalse(afterRestart.hasNoRefundEffect(
+                booking, refundAttempt, PaymentMethodType.CARD, new BigDecimal("125.50")));
+    }
+
     private static String irisResponse(UUID reference, String status) {
         return """
                 <apantisi><apotelesma>OK</apotelesma><synallagi kodikos="EG1"

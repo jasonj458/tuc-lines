@@ -39,6 +39,7 @@ import gr.tuc.tuclines.model.booking.VehicleTicket;
 import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.network.VehicleCategory;
 import gr.tuc.tuclines.model.users.Agency;
 import gr.tuc.tuclines.model.users.AgencyRequest;
@@ -85,6 +86,7 @@ public class AgencyRequestService {
 
     /** Διάρκεια δέσμευσης RESERVE (όπως στο παράδειγμα του οδηγού: «held until» +24 ώρες). */
     public static final Duration RESERVATION_HOLD = Duration.ofHours(24);
+    private static final SystemConfig DEFAULT_CONFIG = new SystemConfig(5, 3, 30);
 
     /** Μια δέσμευση πρακτορείου από το RESERVE ως το ISSUE και τις ακυρώσεις. */
     private static final class Reservation {
@@ -491,6 +493,7 @@ public class AgencyRequestService {
             return AgencyRequestResult.accepted(request.getRequestId(), r.bookingCode, BigDecimal.ZERO.setScale(2),
                     debt(agency), now());
         }
+        r.trip.refreshCheckIn(DEFAULT_CONFIG);
         if (r.trip.getStatus() != TripStatus.SCHEDULED && r.trip.getStatus() != TripStatus.CHECK_IN_OPEN
                 && r.trip.getStatus() != TripStatus.DELAYED) {
             return rejected(request, "Η ακύρωση δεν επιτρέπεται πια για αυτό το δρομολόγιο");

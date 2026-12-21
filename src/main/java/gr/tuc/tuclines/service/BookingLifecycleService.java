@@ -186,6 +186,13 @@ public class BookingLifecycleService implements BookingService {
         if (request == null) {
             throw invalid("Λείπει το αίτημα κράτησης.");
         }
+        boolean hasInfant = request.passengers().stream()
+                .anyMatch(p -> p.category() == PassengerCategory.INFANT);
+        boolean hasAdultCompanion = request.passengers().stream()
+                .anyMatch(p -> p.category() != PassengerCategory.INFANT && p.category() != PassengerCategory.CHILD);
+        if (hasInfant && !hasAdultCompanion) {
+            throw invalid("Βρέφος χωρίς θέση δεν μπορεί να ταξιδέψει χωρίς ενήλικο συνοδό.");
+        }
         Trip trip = trips.findById(request.tripCode())
                 .orElseThrow(() -> invalid("Άγνωστο δρομολόγιο " + request.tripCode() + "."));
         Customer customer = findCustomer(request.customerUsername());
@@ -744,7 +751,10 @@ public class BookingLifecycleService implements BookingService {
                 return settleRecoveredCharge(booking, info, attempt, request, capture);
             }
         }
-        if (!payments.hasNoPaymentEffect(attempt.id(), attempt.type(), method, attempt.amount())) {
+        boolean noEffect = attempt.type() == TransactionType.REFUND
+                ? payments.hasNoRefundEffect(booking, attempt.id(), method, attempt.amount())
+                : payments.hasNoPaymentEffect(attempt.id(), attempt.type(), method, attempt.amount());
+        if (!noEffect) {
             throw unresolvedError();
         }
         finishReconciliation(booking, info, attempt, false);

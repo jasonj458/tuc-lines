@@ -29,6 +29,7 @@ import gr.tuc.tuclines.interfaces.RefundReceipt;
 import gr.tuc.tuclines.interfaces.RefundRequest;
 import gr.tuc.tuclines.model.booking.TransactionStatus;
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.Payment;
 import gr.tuc.tuclines.model.booking.TransactionType;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 
@@ -40,7 +41,6 @@ public final class MockPaymentGateway implements PaymentService {
     private final MockServerClient client;
     private final Supplier<LocalDateTime> clock;
     private final Sleeper sleeper;
-    private final int demoCardExpiryYear = LocalDate.now().getYear() + 2;
     private final Map<String, Ledger> ledgers = new ConcurrentHashMap<>();
     private final Map<UUID, ChargeAttempt> charges = new ConcurrentHashMap<>();
     private final Map<UUID, RefundAttempt> refunds = new ConcurrentHashMap<>();
@@ -310,6 +310,46 @@ public final class MockPaymentGateway implements PaymentService {
     }
 
     @Override
+    public boolean hasNoRefundEffect(Booking booking, UUID attemptId, PaymentMethodType method, BigDecimal amount)
+            throws BookingException {
+        Objects.requireNonNull(attemptId, "attemptId");
+        RefundAttempt refund = refunds.get(attemptId);
+        if (refund != null && refund.receipt != null) {
+            return refund.receipt.status() == TransactionStatus.FAILED;
+        }
+        if (booking == null || method == null) {
+            return false;
+        }
+        List<Payment> succeededCharges = booking.getPayments().stream()
+                .filter(p -> p.getTransactionType() == TransactionType.CHARGE
+                        && p.getStatus() == TransactionStatus.SUCCEEDED
+                        && p.getTransactionId() != null && !p.getTransactionId().isBlank())
+                .toList();
+        if (succeededCharges.isEmpty()) {
+            return false;
+        }
+        BigDecimal providerRefunded = BigDecimal.ZERO;
+        for (Payment chargePayment : succeededCharges) {
+            providerRefunded = providerRefunded.add(invoke(() -> {
+                if (method == PaymentMethodType.CARD) {
+                    var charge = SimpleJson.parseObject(client.pelagosGetCharge(chargePayment.getTransactionId()));
+                    Object refunded = charge.get("amount_refunded");
+                    return refunded == null ? BigDecimal.ZERO : cents(refunded);
+                }
+                Element transaction = ermisElement(client.ermisGetPayment(chargePayment.getTransactionId()), "synallagi");
+                String refunded = transaction.getAttribute("epistrafike");
+                return refunded == null || refunded.isBlank() ? BigDecimal.ZERO : decimal(refunded);
+            }));
+        }
+        BigDecimal recordedRefunded = booking.getPayments().stream()
+                .filter(p -> p.getTransactionType() == TransactionType.REFUND
+                        && p.getStatus() == TransactionStatus.SUCCEEDED)
+                .map(Payment::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return providerRefunded.compareTo(recordedRefunded) == 0;
+    }
+
+    @Override
     public boolean hasNoPaymentEffect(UUID id, TransactionType type, PaymentMethodType method, BigDecimal amount)
             throws BookingException {
         Objects.requireNonNull(id, "id");
@@ -396,7 +436,7 @@ public final class MockPaymentGateway implements PaymentService {
         var card = new JsonObject();
         card.addProperty("number", DEMO_CARD);
         card.addProperty("exp_month", 12);
-        card.addProperty("exp_year", demoCardExpiryYear);
+        card.addProperty("exp_year", clock.get().getYear() + 2);
         card.addProperty("cvc", "123");
         card.addProperty("holder_name", "TUC LINES TEST");
         var body = new JsonObject();

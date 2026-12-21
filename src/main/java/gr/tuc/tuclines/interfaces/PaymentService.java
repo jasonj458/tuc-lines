@@ -82,4 +82,9 @@ public interface PaymentService {
             BigDecimal amount) throws BookingException {
         return hasNoPaymentEffect(attemptId);
     }
+
+    default boolean hasNoRefundEffect(Booking booking, UUID attemptId, PaymentMethodType method, BigDecimal amount)
+            throws BookingException {
+        return hasNoPaymentEffect(attemptId, TransactionType.REFUND, method, amount);
+    }
 }

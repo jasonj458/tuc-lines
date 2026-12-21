@@ -253,6 +253,27 @@ class DesktopControllersTest {
                 && onEdt(() -> find(reconcilePanel, "confirmBooking", JButton.class).isEnabled()));
     }
 
+    @Test
+    void bookingControllerShowsReconcileWhenResumingUnresolvedBooking() throws Exception {
+        var panel = onEdt(BookingPanel::new);
+        BookingService unresolvedResume = (BookingService) java.lang.reflect.Proxy.newProxyInstance(
+                BookingService.class.getClassLoader(), new Class<?>[] {BookingService.class},
+                (proxy, method, args) -> {
+                    if ("resumePending".equals(method.getName())) {
+                        throw new BookingException("Εκκρεμής συναλλαγή", Reason.PAYMENT_UNRESOLVED);
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        var controller = BookingController.withCustomerSupplier(panel, unresolvedResume, null,
+                t -> "T101", () -> "cust");
+        var failureCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        onEdt(() -> controller.resume("BK-UNR",
+                t -> new TripSearchPanel.Selection(t, "CHQ", "PIR", LocalDate.of(2027, 7, 6)),
+                msg -> failureCalled.set(true)));
+        waitUntil(() -> onEdt(() -> find(panel, "reconcilePayment", JButton.class).isVisible()));
+        assertFalse(failureCalled.get());
+    }
+
     private static <T> T onEdt(java.util.concurrent.Callable<T> action) throws Exception {
         if (SwingUtilities.isEventDispatchThread()) {
             return action.call();

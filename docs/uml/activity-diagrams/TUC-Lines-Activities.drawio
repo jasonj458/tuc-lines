@@ -24,6 +24,7 @@
       <mxCell id="e9" value="Άγνωστο" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;rounded=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="n6" target="n8"><mxGeometry relative="1" as="geometry"/></mxCell>
       <mxCell id="e10" value="Έγκριση" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;rounded=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="n6" target="n9"><mxGeometry relative="1" as="geometry"/></mxCell>
       <mxCell id="e11" value="" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;rounded=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="n9" target="n10"><mxGeometry relative="1" as="geometry"/></mxCell>
+      <mxCell id="e12" value="Έλεγχος συναλλαγής" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;rounded=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="n8" target="n6"><mxGeometry relative="1" as="geometry"/></mxCell>
     </root></mxGraphModel>
   </diagram>
   <diagram id="activity-2" name="UC-08 - Ακύρωση εισιτηρίων">

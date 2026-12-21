@@ -41,7 +41,18 @@ import gr.tuc.tuclines.service.WeatherDisruptionService;
 public class SimulationRunner {
 
     public record Checkpoint(String scenarioId, LocalDate anchor, LocalDateTime time,
-            LocalDateTime lastWeatherFetch, LocalDateTime lastAgencyFetch) { }
+            LocalDateTime lastWeatherFetch, LocalDateTime lastAgencyFetch,
+            List<AgencyRequestResult> pendingResults) {
+
+        public Checkpoint {
+            pendingResults = pendingResults == null ? List.of() : List.copyOf(pendingResults);
+        }
+
+        public Checkpoint(String scenarioId, LocalDate anchor, LocalDateTime time,
+                LocalDateTime lastWeatherFetch, LocalDateTime lastAgencyFetch) {
+            this(scenarioId, anchor, time, lastWeatherFetch, lastAgencyFetch, List.of());
+        }
+    }
 
     private java.util.function.Consumer<Checkpoint> checkpoint = ignored -> { };
     private String scenarioId;
@@ -55,13 +66,16 @@ public class SimulationRunner {
             anchor = restored.anchor();
             lastWeatherFetch = restored.lastWeatherFetch();
             lastAgencyFetch = restored.lastAgencyFetch();
+            outbox.clear();
+            outbox.addAll(restored.pendingResults());
             clock.setTime(restored.time());
         }
     }
 
     public synchronized Checkpoint currentCheckpoint() {
         return lastWeatherFetch == null ? null
-                : new Checkpoint(scenarioId, anchor, clock.now(), lastWeatherFetch, lastAgencyFetch);
+                : new Checkpoint(scenarioId, anchor, clock.now(), lastWeatherFetch, lastAgencyFetch,
+                        List.copyOf(outbox));
     }
 
     public List<ScenarioInfo> listScenarios() throws IntegrationException {
@@ -250,7 +264,7 @@ public class SimulationRunner {
         try {
             ResultsReport report = agencyGateway.postResults(List.copyOf(outbox));
             outbox.removeIf(result -> report.unknownRequestIds().contains(result.requestId()));
-            if (outbox.size() == report.stored() && report.errors().isEmpty()) {
+            if (outbox.size() == report.stored() || !report.errors().isEmpty()) {
                 outbox.clear();
             } else {
                 events.add("Μερική αποδοχή αποτελεσμάτων πρακτορείων (" + report.stored() + "/" + outbox.size() + ")");

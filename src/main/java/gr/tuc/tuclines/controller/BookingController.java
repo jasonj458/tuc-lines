@@ -102,6 +102,14 @@ public final class BookingController {
             pending = restored;
             view.showQuote(restored);
         }, failure -> {
+            if (failure.reason() == BookingException.Reason.PAYMENT_UNRESOLVED) {
+                unresolvedBookingCode = code;
+                trip = null;
+                pending = null;
+                view.showMessage(failure.getMessage());
+                view.showPaymentUnresolved();
+                return;
+            }
             if (onResumeFailure != null) {
                 onResumeFailure.accept(failure.getMessage());
             } else {

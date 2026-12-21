@@ -104,7 +104,8 @@ class DatePickerFieldTest {
             picker.setEnabled(false);
             return null;
         });
-        assertEquals(LocalDate.now(), edt(picker::parseDate));
+        assertEquals(gr.tuc.tuclines.simulation.SystemClock.getInstance().now().toLocalDate(),
+                edt(picker::parseDate));
         assertFalse(edt(() -> picker.popup().isVisible()));
     }
 
