@@ -35,7 +35,14 @@ public final class FleetAdministrationService {
     public record PortSpec(String code, String name, BigDecimal portFee) { }
 
     public record ConfigSpec(int holdMinutes, int checkInOpenHours, int checkInCloseMinutes,
-            int passengerSalesCloseMinutes, int vehicleSalesCloseMinutes, int freeCancelDelayMinutes) { }
+            int passengerSalesCloseMinutes, int vehicleSalesCloseMinutes, int freeCancelDelayMinutes,
+            int weatherCancelDelayHours) {
+        public ConfigSpec(int holdMinutes, int checkInOpenHours, int checkInCloseMinutes,
+                int passengerSalesCloseMinutes, int vehicleSalesCloseMinutes, int freeCancelDelayMinutes) {
+            this(holdMinutes, checkInOpenHours, checkInCloseMinutes, passengerSalesCloseMinutes,
+                    vehicleSalesCloseMinutes, freeCancelDelayMinutes, 3);
+        }
+    }
 
     public record Overview(List<ShipSpec> ships, List<String> routes, Set<String> inactiveRoutes,
             List<TariffSpec> tariffs, List<TripSpec> trips, List<PortSpec> ports, ConfigSpec config) {
@@ -93,7 +100,8 @@ public final class FleetAdministrationService {
                         .toList(),
                 new ConfigSpec(config.getReservationHoldMinutes(), config.getCheckInOpenHoursBefore(),
                         config.getCheckInCloseMinutesBefore(), config.getPassengerSalesCloseMinutes(),
-                        config.getVehicleSalesCloseMinutes(), config.getFreeCancelDelayMinutes()));
+                        config.getVehicleSalesCloseMinutes(), config.getFreeCancelDelayMinutes(),
+                        config.getWeatherCancelDelayHours()));
     }
 
     public synchronized void updatePortFee(String portCode, BigDecimal portFee) {
@@ -125,6 +133,7 @@ public final class FleetAdministrationService {
         int oldPassSales = config.getPassengerSalesCloseMinutes();
         int oldVehSales = config.getVehicleSalesCloseMinutes();
         int oldDelay = config.getFreeCancelDelayMinutes();
+        int oldWeatherHours = config.getWeatherCancelDelayHours();
         try {
             config.setReservationHoldMinutes(spec.holdMinutes());
             config.setCheckInOpenHoursBefore(spec.checkInOpenHours());
@@ -132,6 +141,7 @@ public final class FleetAdministrationService {
             config.setPassengerSalesCloseMinutes(spec.passengerSalesCloseMinutes());
             config.setVehicleSalesCloseMinutes(spec.vehicleSalesCloseMinutes());
             config.setFreeCancelDelayMinutes(spec.freeCancelDelayMinutes());
+            config.setWeatherCancelDelayHours(spec.weatherCancelDelayHours());
             saveConfig.accept(config);
         } catch (RuntimeException failure) {
             config.setReservationHoldMinutes(oldHold);
@@ -140,6 +150,7 @@ public final class FleetAdministrationService {
             config.setPassengerSalesCloseMinutes(oldPassSales);
             config.setVehicleSalesCloseMinutes(oldVehSales);
             config.setFreeCancelDelayMinutes(oldDelay);
+            config.setWeatherCancelDelayHours(oldWeatherHours);
             throw failure;
         }
     }

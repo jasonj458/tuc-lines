@@ -49,6 +49,9 @@ public final class PendingCallService {
         if (call.getStatus() == ServiceCallStatus.SUCCEEDED) {
             return "Η κλήση " + callId + " έχει ήδη ολοκληρωθεί.";
         }
+        if (call.getStatus() == ServiceCallStatus.ABANDONED) {
+            return "Η κλήση χρειάζεται χειροκίνητη διεκπεραίωση.";
+        }
         call.setRetryCount(call.getRetryCount() + 1);
         call.setLastAttemptAt(SystemClock.getInstance().now());
         boolean resolved = false;
@@ -79,8 +82,9 @@ public final class PendingCallService {
                             .toList();
                     bookings.refundNoShowPortFees(booking, noShows);
                     resolved = daos.getPendingServiceCallDAO().findById(callId)
-                            .map(c -> c.getRetryCount() == call.getRetryCount()).orElse(true);
-                    note = "Έγινε προσπάθεια επιστροφής λιμενικών τελών.";
+                            .map(c -> c.getStatus() == ServiceCallStatus.SUCCEEDED).orElse(true);
+                    note = resolved ? "Η επιστροφή λιμενικών τελών ολοκληρώθηκε."
+                            : "Έγινε προσπάθεια επιστροφής λιμενικών τελών.";
                 }
             }
             case "POST_AGENCY_RESULTS" -> {
@@ -92,6 +96,10 @@ public final class PendingCallService {
                 }
             }
             default -> note = "Άγνωστος τύπος λειτουργίας: " + call.getOperationType();
+        }
+        if (daos.getPendingServiceCallDAO().findById(callId)
+                .filter(latest -> latest.getStatus() == ServiceCallStatus.ABANDONED).isPresent()) {
+            return "Η υπηρεσία απέρριψε αποτελέσματα που χρειάζονται χειροκίνητο έλεγχο.";
         }
         call.setStatus(resolved ? ServiceCallStatus.SUCCEEDED : ServiceCallStatus.RETRYING);
         daos.getPendingServiceCallDAO().save(callId, call);

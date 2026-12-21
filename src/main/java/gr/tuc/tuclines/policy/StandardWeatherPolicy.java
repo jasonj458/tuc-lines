@@ -10,6 +10,7 @@ import java.util.Set;
 
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.operations.WeatherBulletin;
 
 /**
@@ -31,9 +32,19 @@ public class StandardWeatherPolicy implements WeatherPolicy {
     public static final int WARNING_BEAUFORT = 8;
 
     private final Set<String> smallShipIds;     // πλοία με την ειδική πολιτική (π.χ. Αράδαινα)
+    private final SystemConfig config;          // null: προεπιλογή 3 ωρών (BR-025)
 
     public StandardWeatherPolicy(Set<String> smallShipIds) {
+        this(smallShipIds, null);
+    }
+
+    public StandardWeatherPolicy(Set<String> smallShipIds, SystemConfig config) {
         this.smallShipIds = Set.copyOf(Objects.requireNonNull(smallShipIds, "smallShipIds"));
+        this.config = config;
+    }
+
+    private Duration maxDelay() {
+        return config == null ? Trip.MAX_DELAY : Duration.ofHours(config.getWeatherCancelDelayHours());
     }
 
     @Override
@@ -86,10 +97,11 @@ public class StandardWeatherPolicy implements WeatherPolicy {
         if (next.equals(original)) {
             return WeatherDecision.restore("Η απαγόρευση απόπλου άρθηκε.");
         }
-        if (Duration.between(original, next).compareTo(Trip.MAX_DELAY) <= 0) {
+        Duration limit = maxDelay();
+        if (Duration.between(original, next).compareTo(limit) <= 0) {
             return WeatherDecision.delay(next, "Απαγόρευση απόπλου");
         }
-        return WeatherDecision.cancel("Απαγόρευση απόπλου πάνω από 3 ώρες");
+        return WeatherDecision.cancel("Απαγόρευση απόπλου πάνω από " + limit.toHours() + " ώρες");
     }
 
     private static LocalDateTime firstAllowedDeparture(LocalDateTime start, List<WeatherBulletin> bans) {

@@ -2,13 +2,20 @@ package gr.tuc.tuclines.view;
 
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
-import java.awt.GridLayout;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JFileChooser;
+import javax.swing.JOptionPane;
+import javax.swing.JTextField;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
@@ -18,6 +25,7 @@ import javax.swing.table.DefaultTableModel;
 
 import gr.tuc.tuclines.model.operations.PendingServiceCall;
 import gr.tuc.tuclines.service.ReportingService.AgencyLedgerRow;
+import gr.tuc.tuclines.service.ReportingService.Filter;
 import gr.tuc.tuclines.service.ReportingService.PaymentSummaryRow;
 import gr.tuc.tuclines.service.ReportingService.ReportBundle;
 import gr.tuc.tuclines.service.ReportingService.TripReportRow;
@@ -26,6 +34,17 @@ import gr.tuc.tuclines.service.ReportingService.TripReportRow;
 public final class AdminOperationsPanel extends JPanel {
 
     private final JTabbedPane tabs = new JTabbedPane();
+    private final JTabbedPane reportTables = new JTabbedPane();
+    private final JTextField from = new JTextField(10);
+    private final JTextField to = new JTextField(10);
+    private final JTextField tripCode = new JTextField(12);
+    private final JButton approveDepartureButton = UiTheme.secondaryButton("Έγκριση αναχώρησης");
+    private Consumer<String> approveDepartureAction;
+    private final JButton exportButton = UiTheme.secondaryButton("Εξαγωγή CSV");
+    private Consumer<ReportExport> exportAction = export -> { };
+    private boolean reportsLoaded;
+
+    public record ReportExport(Path path, List<List<String>> rows, boolean replace) { }
     private final DefaultTableModel tripsModel = nonEditableModel(
             "Δρομολόγιο", "Γραμμή", "Αναχώρηση", "Κατάσταση", "Εισιτήρια", "Χωρητικότητα", "Πληρότητα %", "Έσοδα");
     private final DefaultTableModel paymentsModel = nonEditableModel(
@@ -35,6 +54,13 @@ public final class AdminOperationsPanel extends JPanel {
     private final DefaultTableModel callsModel = nonEditableModel(
             "Κωδικός", "Υπηρεσία", "Λειτουργία", "Φορτίο", "Προσπάθειες", "Τελευταία", "Κατάσταση");
 
+    private final JTable ledgerTable = reportTable("reportLedger", "Συναλλαγή", "Χρόνος", "Δρομολόγιο", "Κράτηση",
+            "Πάροχος", "Κίνηση", "Ποσό", "Κατάσταση", "Αιτιολογία");
+    private final JTable refundsTable = reportTable("reportRefunds", "Αιτιολογία", "Πλήθος", "Ποσό");
+    private final JTable promosTable = reportTable("reportPromos", "Κωδικός", "Κρατήσεις");
+    private final JTable salesTable = reportTable("reportSales", "Κανάλι", "Κατηγορία", "Εισιτήρια", "Αξία");
+    private final JTable walletTable = reportTable("reportWallet", "Πρακτορείο", "Χρόνος", "Κράτηση", "Αναφορά",
+            "Κίνηση", "Ποσό", "Οφειλή μετά την κίνηση");
     private final JTable tripsTable = new JTable(tripsModel);
     private final JTable paymentsTable = new JTable(paymentsModel);
     private final JTable agenciesTable = new JTable(agenciesModel);
@@ -69,6 +95,12 @@ public final class AdminOperationsPanel extends JPanel {
         paymentsTable.setName("reportPaymentsTable");
         agenciesTable.setName("reportAgenciesTable");
 
+        from.setName("reportFrom");
+        to.setName("reportTo");
+        tripCode.setName("reportTripCode");
+        exportButton.setName("exportReportCsv");
+        approveDepartureButton.setName("approveDeparture");
+        approveDepartureButton.setVisible(false);
         refreshReportsButton.setName("refreshAdminOps");
         refreshCallsButton.setName("refreshPendingCalls");
         retryCallButton.setName("retryPendingCall");
@@ -84,6 +116,19 @@ public final class AdminOperationsPanel extends JPanel {
         add(statusLabel, BorderLayout.SOUTH);
 
         refreshReportsButton.addActionListener(e -> refreshAction.run());
+        exportButton.addActionListener(e -> exportSelectedReport());
+        approveDepartureButton.addActionListener(e -> {
+            int row = tripsTable.getSelectedRow();
+            if (row >= 0 && approveDepartureAction != null) {
+                String code = tripsModel.getValueAt(tripsTable.convertRowIndexToModel(row), 0).toString();
+                if (JOptionPane.showConfirmDialog(this, "Να εγκριθεί η αναχώρηση του " + code + ";",
+                        "Έγκριση αναχώρησης", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                    approveDepartureAction.accept(code);
+                }
+            }
+        });
+        tripsTable.getSelectionModel().addListSelectionListener(e -> updateButtons());
+        reportTables.addChangeListener(e -> updateButtons());
         refreshCallsButton.addActionListener(e -> refreshAction.run());
         retryNotificationsButton.addActionListener(e -> retryNotificationsAction.run());
         retryCallButton.addActionListener(e -> {
@@ -107,19 +152,40 @@ public final class AdminOperationsPanel extends JPanel {
     }
 
     private JPanel buildReportsTab() {
-        var tables = new JPanel(new GridLayout(3, 1, 0, 10));
-        tables.setOpaque(false);
-        tables.add(section("Πωλήσεις και πληρότητα δρομολογίων", tripsTable));
-        tables.add(section("Πληρωμές και επιστροφές", paymentsTable));
-        tables.add(section("Καρτέλες πρακτορείων", agenciesTable));
+        reportTables.addTab("Πληρότητα", reportPane(tripsTable));
+        reportTables.addTab("Πωλήσεις", reportPane(salesTable));
+        reportTables.addTab("Πληρωμές", reportPane(paymentsTable));
+        reportTables.addTab("Καθολικό", reportPane(ledgerTable));
+        reportTables.addTab("Επιστροφές", reportPane(refundsTable));
+        reportTables.addTab("Προσφορές", reportPane(promosTable));
+        reportTables.addTab("Πρακτορεία", reportPane(agenciesTable));
+        reportTables.addTab("Κινήσεις wallet", reportPane(walletTable));
+
+        var filters = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        filters.setOpaque(false);
+        var fromLabel = new JLabel("Από (ΗΗ/ΜΜ/ΕΕΕΕ)");
+        fromLabel.setLabelFor(from);
+        filters.add(fromLabel);
+        filters.add(from);
+        var toLabel = new JLabel("Έως");
+        toLabel.setLabelFor(to);
+        filters.add(toLabel);
+        filters.add(to);
+        var tripLabel = new JLabel("Κωδικός δρομολογίου");
+        tripLabel.setLabelFor(tripCode);
+        filters.add(tripLabel);
+        filters.add(tripCode);
 
         var footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         footer.setOpaque(false);
+        footer.add(approveDepartureButton);
+        footer.add(exportButton);
         footer.add(refreshReportsButton);
 
         var panel = new JPanel(new BorderLayout(0, 8));
         panel.setOpaque(false);
-        panel.add(tables, BorderLayout.CENTER);
+        panel.add(filters, BorderLayout.NORTH);
+        panel.add(reportTables, BorderLayout.CENTER);
         panel.add(footer, BorderLayout.SOUTH);
         return panel;
     }
@@ -139,12 +205,67 @@ public final class AdminOperationsPanel extends JPanel {
         return panel;
     }
 
-    private static JPanel section(String title, JTable table) {
-        var card = UiTheme.cardPanel();
-        card.setLayout(new BorderLayout(0, 6));
-        card.add(UiTheme.sectionLabel(title), BorderLayout.NORTH);
-        card.add(UiTheme.styleScrollPane(new JScrollPane(table)), BorderLayout.CENTER);
-        return card;
+    private static JScrollPane reportPane(JTable table) {
+        return UiTheme.styleScrollPane(new JScrollPane(table));
+    }
+
+    private static JTable reportTable(String name, String... columns) {
+        JTable table = new JTable(nonEditableModel(columns));
+        table.setName(name);
+        UiTheme.styleTable(table);
+        return table;
+    }
+
+    public Filter filter() {
+        try {
+            return new Filter(parseDate(from), parseDate(to), tripCode.getText());
+        } catch (DateTimeParseException invalid) {
+            throw new IllegalArgumentException("Συμπλήρωσε τις ημερομηνίες ως ΗΗ/ΜΜ/ΕΕΕΕ.", invalid);
+        }
+    }
+
+    private static LocalDate parseDate(JTextField field) {
+        String text = field.getText().strip();
+        return text.isEmpty() ? null : LocalDate.parse(text, DatePickerField.DATE_FORMAT);
+    }
+
+    public void onApproveDeparture(Consumer<String> action) {
+        approveDepartureAction = Objects.requireNonNull(action);
+        updateButtons();
+    }
+
+    public void onExport(Consumer<ReportExport> action) {
+        exportAction = Objects.requireNonNull(action);
+    }
+
+    private void exportSelectedReport() {
+        var chooser = new JFileChooser();
+        chooser.setDialogTitle("Εξαγωγή αναφοράς");
+        chooser.setSelectedFile(new java.io.File("tuc-lines-report.csv"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        Path path = chooser.getSelectedFile().toPath();
+        boolean replace = Files.exists(path);
+        if (replace && JOptionPane.showConfirmDialog(this, "Το αρχείο υπάρχει. Να αντικατασταθεί;",
+                "Εξαγωγή αναφοράς", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
+            return;
+        }
+        JTable table = (JTable) ((JScrollPane) reportTables.getSelectedComponent()).getViewport().getView();
+        List<List<String>> rows = new ArrayList<>();
+        List<String> headers = new ArrayList<>();
+        for (int col = 0; col < table.getColumnCount(); col++) {
+            headers.add(table.getColumnName(col));
+        }
+        rows.add(headers);
+        for (int row = 0; row < table.getRowCount(); row++) {
+            List<String> values = new ArrayList<>();
+            for (int col = 0; col < table.getColumnCount(); col++) {
+                values.add(Objects.toString(table.getValueAt(row, col), ""));
+            }
+            rows.add(values);
+        }
+        exportAction.accept(new ReportExport(path, rows, replace));
     }
 
     public void onRefresh(Runnable action) {
@@ -180,6 +301,15 @@ public final class AdminOperationsPanel extends JPanel {
                     UiTheme.formatCurrency(r.creditLimit()), UiTheme.formatCurrency(r.currentDebt()),
                     UiTheme.formatCurrency(r.availableCredit()), r.activeBookings()});
         }
+        clear(ledgerTable, refundsTable, promosTable, salesTable, walletTable);
+        reports.ledger().forEach(row -> add(ledgerTable, row.id(), row.time(), row.trip(), row.booking(), row.provider(),
+                row.type(), row.amount(), row.status(), row.reason()));
+        reports.refunds().forEach(row -> add(refundsTable, row.reason(), row.count(), row.amount()));
+        reports.promos().forEach(row -> add(promosTable, row.code(), row.bookings()));
+        reports.sales().forEach(row -> add(salesTable, row.channel(), row.category(), row.tickets(), row.amount()));
+        reports.wallet().forEach(row -> add(walletTable, row.agency(), row.time(), row.booking(), row.reference(),
+                row.operation(), row.amount(), row.debtAfter()));
+        reportsLoaded = true;
         callsModel.setRowCount(0);
         for (PendingServiceCall call : calls) {
             callsModel.addRow(new Object[] {call.getCallId(), call.getTargetService().name(),
@@ -191,6 +321,16 @@ public final class AdminOperationsPanel extends JPanel {
             callsTable.setRowSelectionInterval(0, 0);
         }
         updateButtons();
+    }
+
+    private static void clear(JTable... tables) {
+        for (JTable table : tables) {
+            ((DefaultTableModel) table.getModel()).setRowCount(0);
+        }
+    }
+
+    private static void add(JTable table, Object... values) {
+        ((DefaultTableModel) table.getModel()).addRow(values);
     }
 
     public void setBusy(boolean busy) {
@@ -211,6 +351,12 @@ public final class AdminOperationsPanel extends JPanel {
         boolean hasSelection = callsTable.getSelectedRow() >= 0;
         refreshReportsButton.setEnabled(!busy);
         refreshCallsButton.setEnabled(!busy);
+        exportButton.setEnabled(!busy && reportsLoaded);
+        approveDepartureButton.setVisible(approveDepartureAction != null && reportTables.getSelectedIndex() == 0);
+        approveDepartureButton.setEnabled(!busy && tripsTable.getSelectedRow() >= 0);
+        from.setEnabled(!busy);
+        to.setEnabled(!busy);
+        tripCode.setEnabled(!busy);
         retryNotificationsButton.setEnabled(!busy);
         retryCallButton.setEnabled(!busy && hasSelection);
         resolveCallButton.setEnabled(!busy && hasSelection);

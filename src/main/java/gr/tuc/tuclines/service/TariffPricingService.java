@@ -54,10 +54,17 @@ public class TariffPricingService implements PricingService {
     private static final BigDecimal ZERO = new BigDecimal("0.00");
 
     private final TripDAO trips;
+    private final java.util.function.IntSupplier priceLockMinutes;
     private final Map<String, DiscountRule> promoCodes;     // κωδικός προσφοράς -> κανόνας
 
     public TariffPricingService(TripDAO trips, Map<String, DiscountRule> promoCodes) {
+        this(trips, promoCodes, () -> PRICE_LOCK_MINUTES);
+    }
+
+    public TariffPricingService(TripDAO trips, Map<String, DiscountRule> promoCodes,
+            java.util.function.IntSupplier priceLockMinutes) {
         this.trips = Objects.requireNonNull(trips, "trips");
+        this.priceLockMinutes = Objects.requireNonNull(priceLockMinutes, "priceLockMinutes");
         var normalized = new java.util.LinkedHashMap<String, DiscountRule>();
         Objects.requireNonNull(promoCodes, "promoCodes").forEach((code, rule) -> {
             if (code != null && !code.isBlank() && rule != null) {
@@ -140,7 +147,7 @@ public class TariffPricingService implements PricingService {
 
         BigDecimal total = fareTotal.subtract(discountTotal).add(portFeeTotal).add(serviceFeeTotal);
         return new PriceQuote(total, fareTotal, discountTotal, portFeeTotal, serviceFeeTotal,
-                passengerLines, vehicleLines, SystemClock.getInstance().now().plusMinutes(PRICE_LOCK_MINUTES));
+                passengerLines, vehicleLines, SystemClock.getInstance().now().plusMinutes(priceLockMinutes.getAsInt()));
     }
 
     static int cabinBerths(SeatCategory category) {
@@ -197,7 +204,7 @@ public class TariffPricingService implements PricingService {
     }
 
     /** BR-01: υψηλή περίοδος 1/6–30/9, με βάση την ημερομηνία αναχώρησης. */
-    static Season seasonOf(LocalDate departureDate) {
+    public static Season seasonOf(LocalDate departureDate) {
         int month = departureDate.getMonthValue();
         return month >= 6 && month <= 9 ? Season.HIGH : Season.LOW;
     }

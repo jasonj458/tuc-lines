@@ -20,6 +20,15 @@
 | 7.12 | UC-02 | Προφίλ | `AccountService.profile` και `updateProfile` για προφίλ και μεθόδους πληρωμής. |
 | 7.13 | UC-09 | Ιστορικό ειδοποιήσεων | `NotificationQueryService.myNotifications` για ανάγνωση ιστορικού. Το `notification.NotificationChannel` αφορά αποστολή. |
 
+## Διαχείριση και λιμένας
+
+| Απαίτηση | Οθόνη | Κλήση |
+| --- | --- | --- |
+| FR-41 | Αναφορές & Εκκρεμότητες | Η `ReportingService.generate` εφαρμόζει περίοδο και κωδικό δρομολογίου. Η `ReportingService.export` αποθηκεύει την επιλεγμένη καρτέλα. |
+| FR-43 | Εκκρεμείς κλήσεις | Η `PendingCallService` εμφανίζει, επαναλαμβάνει ή σημειώνει ως διεκπεραιωμένη μία κλήση. |
+| UC-19 / FR-51 | Έγκριση αναχώρησης | Ο διαχειριστής επιλέγει δρομολόγιο από την Πληρότητα. Η `PortOperationsService.approveDeparture` ελέγχει τον ρόλο, τον απόπλου και την κατάσταση του δρομολογίου. |
+| FR-55 | Λιμάνια & Ρυθμίσεις | Η `FleetAdministrationService.updateSystemConfig` αποθηκεύει τα όρια πωλήσεων, check-in και αυτόματης ακύρωσης λόγω καιρού. |
+
 ## Κύκλος ζωής οθόνης Swing
 
 - Κατά το άνοιγμα, κρατάμε τον ίδιο προσαρμογέα `EdtTripStatusListener` για `attach` και `detach`.

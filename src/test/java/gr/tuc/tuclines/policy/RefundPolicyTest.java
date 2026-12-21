@@ -53,8 +53,8 @@ class RefundPolicyTest {
     @Test
     void delayOfNinetyMinutesRefundsTheWholeFare() {
         trip.reschedule(DEPARTURE.plusMinutes(90), trip.getArrivalDateTime().plusMinutes(90));
-        // 100% του 80, συν 3, ακόμη και λίγο πριν την αναχώρηση. Το τέλος υπηρεσίας δεν επιστρέφεται.
-        assertEquals(new BigDecimal("83.00"), standard.refund(ticket, trip, DEPARTURE.minusHours(1)));
+        // BR-020: καθυστέρηση ≥ 90 λεπτά επιστρέφει όλη την τελική τιμή, μαζί με το τέλος υπηρεσίας.
+        assertEquals(new BigDecimal("84.50"), standard.refund(ticket, trip, DEPARTURE.minusHours(1)));
     }
 
     @Test

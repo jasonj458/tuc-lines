@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import gr.tuc.tuclines.interfaces.DAOFactory;
@@ -16,6 +17,7 @@ import gr.tuc.tuclines.model.booking.VehicleTicket;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.operations.SystemConfig;
+import gr.tuc.tuclines.model.users.Admin;
 import gr.tuc.tuclines.model.users.PortStaff;
 import gr.tuc.tuclines.simulation.SystemClock;
 
@@ -25,23 +27,31 @@ public final class PortOperationsService {
     private final Supplier<String> currentUser;
     private final SystemConfig config;
     private final BooleanSupplier weatherKnown;
+    private final Predicate<Trip> sailingBanActive;
     private final BiConsumer<Booking, List<Ticket>> onNoShow;
 
     public PortOperationsService(DAOFactory daos, Supplier<String> currentUser, SystemConfig config) {
-        this(daos, currentUser, config, () -> true, (booking, noShows) -> { });
+        this(daos, currentUser, config, () -> true, trip -> false, (booking, noShows) -> { });
     }
 
     public PortOperationsService(DAOFactory daos, Supplier<String> currentUser, SystemConfig config,
             BooleanSupplier weatherKnown) {
-        this(daos, currentUser, config, weatherKnown, (booking, noShows) -> { });
+        this(daos, currentUser, config, weatherKnown, trip -> false, (booking, noShows) -> { });
     }
 
     public PortOperationsService(DAOFactory daos, Supplier<String> currentUser, SystemConfig config,
             BooleanSupplier weatherKnown, BiConsumer<Booking, List<Ticket>> onNoShow) {
+        this(daos, currentUser, config, weatherKnown, trip -> false, onNoShow);
+    }
+
+    public PortOperationsService(DAOFactory daos, Supplier<String> currentUser, SystemConfig config,
+            BooleanSupplier weatherKnown, Predicate<Trip> sailingBanActive,
+            BiConsumer<Booking, List<Ticket>> onNoShow) {
         this.daos = daos;
         this.currentUser = currentUser;
         this.config = config;
         this.weatherKnown = Objects.requireNonNull(weatherKnown, "weatherKnown");
+        this.sailingBanActive = Objects.requireNonNull(sailingBanActive, "sailingBanActive");
         this.onNoShow = Objects.requireNonNull(onNoShow, "onNoShow");
     }
 
@@ -93,25 +103,76 @@ public final class PortOperationsService {
         requirePort(staff, trip.getRoute().getDeparturePort().getPortCode());
         synchronized (trip) {
             var now = SystemClock.getInstance().now();
+            trip.refreshCheckIn(config);
+            requireClosedCheckIn(trip);
             if (now.isBefore(trip.getDepartureDateTime())) {
                 throw new IllegalStateException("Η ώρα αναχώρησης δεν έχει φτάσει.");
             }
+            requireNoSailingBan(trip);
             if (!weatherKnown.getAsBoolean()) {
                 throw new IllegalStateException("Η αναχώρηση δεν επιτρέπεται χωρίς επιβεβαιωμένο δελτίο καιρού.");
             }
             if (!TripReadiness.isReady(trip, daos.getTripDAO().findAll(), now)) {
                 throw new IllegalStateException("Το πλοίο βρίσκεται ακόμη σε χρόνο προετοιμασίας.");
             }
-            trip.refreshCheckIn(config);
-            try {
-                trip.depart();
-            } catch (IllegalStateException invalid) {
-                throw new IllegalStateException("Το δρομολόγιο δεν μπορεί να αναχωρήσει στην παρούσα κατάσταση.",
-                        invalid);
-            }
-            daos.getTripDAO().save(tripCode, trip);
+            recordDeparture(tripCode, trip);
         }
         VoyageBookings.update(daos.getBookingDAO(), trip, onNoShow);
+    }
+
+    /**
+     * UC-19 / FR-51: έγκριση υπεύθυνου όταν λείπει έγκυρο δελτίο καιρού ή δεν έχει συμπληρωθεί
+     * ο χρόνος προετοιμασίας. Το check-in πρέπει να έχει κλείσει και δεν παρακάμπτεται απαγορευτικό.
+     */
+    public void approveDeparture(String tripCode) {
+        String user = currentUser.get();
+        if (user == null || !(daos.getUserDAO().findById(user).orElse(null) instanceof Admin)) {
+            throw new IllegalStateException("Η έγκριση αναχώρησης απαιτεί διαχειριστή.");
+        }
+        Trip trip = trip(tripCode);
+        synchronized (trip) {
+            var now = SystemClock.getInstance().now();
+            trip.refreshCheckIn(config);
+            requireClosedCheckIn(trip);
+            if (now.isBefore(trip.getDepartureDateTime())) {
+                throw new IllegalStateException("Η ώρα αναχώρησης δεν έχει φτάσει.");
+            }
+            requireNoSailingBan(trip);
+            var allTrips = daos.getTripDAO().findAll();
+            if (TripReadiness.shipIsSailing(trip, allTrips)) {
+                throw new IllegalStateException("Το πλοίο εκτελεί ήδη άλλο δρομολόγιο.");
+            }
+            boolean weatherOk = weatherKnown.getAsBoolean();
+            boolean shipReady = TripReadiness.isReady(trip, allTrips, now);
+            if (weatherOk && shipReady) {
+                throw new IllegalStateException(
+                        "Η έγκριση χρειάζεται μόνο όταν λείπει έγκυρο δελτίο καιρού ή εκκρεμεί προετοιμασία πλοίου.");
+            }
+            recordDeparture(tripCode, trip);
+        }
+        VoyageBookings.update(daos.getBookingDAO(), trip, onNoShow);
+    }
+
+    private static void requireClosedCheckIn(Trip trip) {
+        if (trip.getStatus() != TripStatus.CHECK_IN_CLOSED) {
+            throw new IllegalStateException("Η αναχώρηση απαιτεί κλειστό check-in.");
+        }
+    }
+
+    private void requireNoSailingBan(Trip trip) {
+        if (sailingBanActive.test(trip)) {
+            throw new IllegalStateException("Η αναχώρηση δεν επιτρέπεται όσο ισχύει απαγορευτικό απόπλου.");
+        }
+    }
+
+    private void recordDeparture(String tripCode, Trip trip) {
+        try {
+            trip.depart();
+        } catch (IllegalStateException invalid) {
+            throw new IllegalStateException("Το δρομολόγιο δεν μπορεί να αναχωρήσει στην παρούσα κατάσταση.",
+                    invalid);
+        }
+        daos.getTripDAO().save(tripCode, trip);
     }
 
     public void arrive(String tripCode) {

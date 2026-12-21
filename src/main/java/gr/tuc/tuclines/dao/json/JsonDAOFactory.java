@@ -33,7 +33,7 @@ import gr.tuc.tuclines.simulation.SimulationRunner;
  *
  * <p>Οι κρατήσεις, τα δρομολόγια, τα αιτήματα πρακτορείων και οι ειδοποιήσεις διατηρούνται σε
  * {@code bookings.json}, {@code trips.json}, {@code agency-requests.json} και {@code notifications.json}.
- * Οι εκκρεμείς κλήσεις μιας εκτέλεσης μένουν στη μνήμη.</p>
+ * Οι εκκρεμείς κλήσεις διατηρούνται στο {@code pending-calls.json}.</p>
  *
  * <p>Τα DAO δημιουργούνται με τη σειρά των σχέσεων: πρώτα λιμάνια και πλοία, μετά οι γραμμές
  * και οι χρήστες που δείχνουν σε αυτά.</p>
@@ -103,6 +103,8 @@ public final class JsonDAOFactory extends DAOFactory {
             cfg.setPassengerSalesCloseMinutes(snap.passengerSalesCloseMinutes());
             cfg.setVehicleSalesCloseMinutes(snap.vehicleSalesCloseMinutes());
             cfg.setFreeCancelDelayMinutes(snap.freeCancelDelayMinutes());
+            int weatherHours = snap.weatherCancelDelayHours();
+            cfg.setWeatherCancelDelayHours(weatherHours <= 0 ? 3 : weatherHours);
             return cfg;
         });
     }
@@ -114,13 +116,13 @@ public final class JsonDAOFactory extends DAOFactory {
             configFile.save("config", new SystemConfigSnapshot(config.getReservationHoldMinutes(),
                     config.getCheckInOpenHoursBefore(), config.getCheckInCloseMinutesBefore(),
                     config.getPassengerSalesCloseMinutes(), config.getVehicleSalesCloseMinutes(),
-                    config.getFreeCancelDelayMinutes()));
+                    config.getFreeCancelDelayMinutes(), config.getWeatherCancelDelayHours()));
         }
     }
 
     private record SystemConfigSnapshot(int reservationHoldMinutes, int checkInOpenHoursBefore,
             int checkInCloseMinutesBefore, int passengerSalesCloseMinutes,
-            int vehicleSalesCloseMinutes, int freeCancelDelayMinutes) { }
+            int vehicleSalesCloseMinutes, int freeCancelDelayMinutes, int weatherCancelDelayHours) { }
 
     public Optional<SalesEventReporter.State> salesState() {
         return sales.findById("sales");

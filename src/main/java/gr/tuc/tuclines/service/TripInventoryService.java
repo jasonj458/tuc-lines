@@ -74,6 +74,11 @@ public class TripInventoryService implements InventoryService {
         this.config = Objects.requireNonNull(config, "config");
     }
 
+    /** Οι ίδιες ρυθμίσεις που χρησιμοποιεί το απόθεμα και η διαχείριση. */
+    public SystemConfig systemConfig() {
+        return config;
+    }
+
     Hold recover(String bookingCode, Hold saved, InventoryRequest request, boolean issued) {
         return recover(bookingCode, saved, request, issued, false);
     }
@@ -370,7 +375,12 @@ public class TripInventoryService implements InventoryService {
         TripStatus status = trip.getStatus();
         boolean openStatus = status == TripStatus.SCHEDULED || status == TripStatus.CHECK_IN_OPEN
                 || status == TripStatus.DELAYED;
-        return openStatus && now().isBefore(trip.getDepartureDateTime().minusMinutes(config.getPassengerSalesCloseMinutes()));
+        LocalDateTime departure = trip.getDepartureDateTime();
+        LocalDateTime time = now();
+        boolean closingCheckIn = status == TripStatus.CHECK_IN_CLOSED
+                && time.equals(departure.minusMinutes(config.getCheckInCloseMinutesBefore()));
+        return (openStatus || closingCheckIn) && time.isBefore(departure)
+                && !time.isAfter(departure.minusMinutes(config.getPassengerSalesCloseMinutes()));
     }
 
     private boolean salesOpenFor(Trip trip, InventoryRequest request) {
@@ -378,7 +388,7 @@ public class TripInventoryService implements InventoryService {
             return false;
         }
         if (request != null && !request.vehicles().isEmpty()) {
-            return now().isBefore(trip.getDepartureDateTime().minusMinutes(config.getVehicleSalesCloseMinutes()));
+            return !now().isAfter(trip.getDepartureDateTime().minusMinutes(config.getVehicleSalesCloseMinutes()));
         }
         return true;
     }

@@ -98,7 +98,8 @@ public final class AppContext {
         }
         inventory = new TripInventoryService(daos.getTripDAO(), config);
         var demoPromo = new DiscountRule("DEMO10", DiscountType.PROMO_PERCENTAGE, BigDecimal.TEN, null);
-        pricing = new TariffPricingService(daos.getTripDAO(), Map.of("DEMO10", demoPromo));
+        pricing = new TariffPricingService(daos.getTripDAO(), Map.of("DEMO10", demoPromo),
+                config::getReservationHoldMinutes);
         var payments = mock != null && mock.payments() != null
                 ? mock.payments() : new StubPaymentService(SystemClock.getInstance().asClock());
         var refundPolicy = new StandardRefundPolicy(config);
@@ -115,7 +116,7 @@ public final class AppContext {
                 ChannelType.IN_APP, new SimulatedChannel()));
         notifier.retryUnsent();
         notifier.watch(daos.getTripDAO());      // Observer: κάθε δρομολόγιο ειδοποιεί για τις αλλαγές του
-        weather = new WeatherDisruptionService(daos.getTripDAO(), new StandardWeatherPolicy(SMALL_SHIPS),
+        weather = new WeatherDisruptionService(daos.getTripDAO(), new StandardWeatherPolicy(SMALL_SHIPS, config),
                 notifier, bookings, config);
         weather.configurePersistence(daos.weatherState().orElse(null), daos::saveWeatherState);
         weather.configureOutbox(daos.getPendingServiceCallDAO());

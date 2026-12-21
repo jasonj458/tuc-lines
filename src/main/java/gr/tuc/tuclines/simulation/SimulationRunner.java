@@ -29,38 +29,48 @@ import gr.tuc.tuclines.service.AgencyRequestService;
 import gr.tuc.tuclines.service.BookingLifecycleService;
 import gr.tuc.tuclines.service.SalesEventReporter;
 import gr.tuc.tuclines.service.WeatherDisruptionService;
+import gr.tuc.tuclines.service.TripReadiness;
 
 /**
  * Η ωριαία προσομοίωση (S1). Σε κάθε {@link #step()} προχωρά το κοινό {@link SystemClock} κατά μία ώρα
- * και, με αυτή τη σειρά:
+ * και, με τη σειρά της Αναφοράς Φάσης ΙΙ §3.4:
  * <ol>
- *   <li>φέρνει τα νέα δελτία καιρού και τα εφαρμόζει στα δρομολόγια (ακύρωση: και στις κρατήσεις πρακτορείων),</li>
+ *   <li>λήγει τις κρατήσεις που πέρασαν την προθεσμία δέσμευσης,</li>
+ *   <li>φέρνει τα νέα δελτία καιρού και τα εφαρμόζει στα δρομολόγια (ακύρωση: επιστροφές και κρατήσεις πρακτορείων),</li>
  *   <li>φέρνει τα νέα αιτήματα πρακτορείων, τα εκτελεί και στέλνει ένα αποτέλεσμα ανά αίτημα,</li>
  *   <li>ανοίγει/κλείνει το check-in και κάνει αναχώρηση/άφιξη όταν έρθει η ώρα,</li>
- *   <li>λήγει τις κρατήσεις που πέρασαν τα 5 λεπτά,</li>
- *   <li>δηλώνει στο Agency Service τις πωλήσεις και ακυρώσεις πελατών (αν έχει οριστεί reporter).</li>
+ *   <li>ξαναδοκιμάζει εκκρεμείς επιστροφές ακυρωμένων δρομολογίων και δηλώνει πωλήσεις πελατών.</li>
  * </ol>
  * Όλα διαβάζουν το ίδιο ρολόι, άρα και η ένδειξη ώρας του GUI (SystemClock.now()) συμφωνεί.
+ * Το {@link #reset()} επαναφέρει την επιχειρησιακή κατάσταση των δρομολογίων για επανάληψη σεναρίου·
+ * κρατήσεις, wallet και πληρωμές μένουν ως καταγεγραμμένο ιστορικό.
  */
 public class SimulationRunner {
 
     public record Checkpoint(String scenarioId, LocalDate anchor, LocalDateTime time,
             LocalDateTime lastWeatherFetch, LocalDateTime lastAgencyFetch,
-            List<AgencyRequestResult> pendingResults) {
+            List<AgencyRequestResult> pendingResults, Map<String, Trip.OperationalState> initialTrips) {
 
         public Checkpoint {
             pendingResults = pendingResults == null ? List.of() : List.copyOf(pendingResults);
+            initialTrips = initialTrips == null ? Map.of() : Map.copyOf(initialTrips);
         }
 
         public Checkpoint(String scenarioId, LocalDate anchor, LocalDateTime time,
                 LocalDateTime lastWeatherFetch, LocalDateTime lastAgencyFetch) {
             this(scenarioId, anchor, time, lastWeatherFetch, lastAgencyFetch, List.of());
         }
+
+        public Checkpoint(String scenarioId, LocalDate anchor, LocalDateTime time,
+                LocalDateTime lastWeatherFetch, LocalDateTime lastAgencyFetch, List<AgencyRequestResult> pendingResults) {
+            this(scenarioId, anchor, time, lastWeatherFetch, lastAgencyFetch, pendingResults, Map.of());
+        }
     }
 
     private java.util.function.Consumer<Checkpoint> checkpoint = ignored -> { };
     private String scenarioId;
     private LocalDate anchor;
+    private Map<String, Trip.OperationalState> initialTrips = Map.of();
 
     public synchronized void configureCheckpoint(Checkpoint restored,
             java.util.function.Consumer<Checkpoint> saveCheckpoint) {
@@ -70,6 +80,7 @@ public class SimulationRunner {
             anchor = restored.anchor();
             lastWeatherFetch = restored.lastWeatherFetch();
             lastAgencyFetch = restored.lastAgencyFetch();
+            initialTrips = restored.initialTrips();
             outbox.clear();
             outbox.addAll(restored.pendingResults());
             clock.setTime(restored.time());
@@ -86,7 +97,7 @@ public class SimulationRunner {
     public synchronized Checkpoint currentCheckpoint() {
         return lastWeatherFetch == null ? null
                 : new Checkpoint(scenarioId, anchor, clock.now(), lastWeatherFetch, lastAgencyFetch,
-                        List.copyOf(outbox));
+                        List.copyOf(outbox), initialTrips);
     }
 
     public List<ScenarioInfo> listScenarios() throws IntegrationException {
@@ -150,6 +161,14 @@ public class SimulationRunner {
             return;
         }
         scenarios.selectScenario(scenarioId, anchor);
+        if (lastWeatherFetch != null) {
+            restoreScenarioTrips();
+        }
+        var baseline = new java.util.LinkedHashMap<String, Trip.OperationalState>();
+        for (Trip trip : trips.findAll()) {
+            baseline.put(trip.getTripCode(), trip.operationalState());
+        }
+        initialTrips = Map.copyOf(baseline);
         this.scenarioId = scenarioId;
         this.anchor = anchor;
         weather.reset();                // τα δελτία μιας νέας εκτέλεσης δεν είναι «διπλά» της προηγούμενης
@@ -179,19 +198,28 @@ public class SimulationRunner {
             scenarios.resetRun();
             weather.reset();
             resetAgencies();
+            restoreScenarioTrips();
             checkpoint.accept(null);
         } finally {
             clock.useRealTime();
-            for (Trip trip : trips.findAll()) {
-                synchronized (trip) {
-                    if (trip.getStatus() == TripStatus.DELAYED) {
-                        trip.restoreSchedule(config);
-                        trips.save(trip.getTripCode(), trip);
-                    }
-                }
-            }
             lastWeatherFetch = null;
             lastAgencyFetch = null;
+            initialTrips = Map.of();
+        }
+    }
+
+    private void restoreScenarioTrips() {
+        for (Trip trip : trips.findAll()) {
+            synchronized (trip) {
+                Trip.OperationalState baseline = initialTrips.get(trip.getTripCode());
+                if (baseline != null && !baseline.equals(trip.operationalState())) {
+                    trip.restoreOperationalState(baseline);
+                    trips.save(trip.getTripCode(), trip);
+                } else if (initialTrips.isEmpty() && trip.getStatus() == TripStatus.DELAYED) {
+                    trip.restoreSchedule(config);
+                    trips.save(trip.getTripCode(), trip);
+                }
+            }
         }
     }
 
@@ -204,17 +232,18 @@ public class SimulationRunner {
         LocalDateTime now = clock.now();
         List<String> events = new ArrayList<>();
 
-        boolean weatherKnown = applyWeather(now, events);
-        for (String recovered : weather.retryFailedRefunds()) {
-            events.add("Επαναληπτική επιστροφή ακυρωμένου δρομολογίου " + recovered);
-        }
         expireBookings(events);
+        boolean weatherKnown = applyWeather(now, events);
         handleAgencyRequests(now, events);
         List<Trip> allTrips = trips.findAll();
         for (Trip trip : allTrips) {
             advanceTrip(trip, allTrips, now, weatherKnown, events);
             bookings.synchronizeVoyageBookings(trip);
         }
+        for (String recovered : weather.retryFailedRefunds()) {
+            events.add("Επαναληπτική επιστροφή ακυρωμένου δρομολογίου " + recovered);
+        }
+        bookings.reconcileOutstandingCharges();
         if (salesReporter != null) {
             events.addAll(salesReporter.report());         // μετά τις λήξεις, ώστε να δηλωθούν κι αυτές
         }
@@ -254,7 +283,9 @@ public class SimulationRunner {
             if (trip.getStatus() == TripStatus.CHECK_IN_CLOSED && !now.isBefore(trip.getDepartureDateTime())) {
                 if (!weatherKnown) {
                     events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (άγνωστος καιρός)");
-                } else if (!isShipReady(trip, allTrips, now)) {
+                } else if (weather.hasActiveSailingBan(trip)) {
+                    events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (απαγορευτικό απόπλου)");
+                } else if (!TripReadiness.isReady(trip, allTrips, now)) {
                     events.add("Δρομολόγιο " + trip.getTripCode() + ": αναχώρηση σε αναμονή (προετοιμασία πλοίου)");
                 } else {
                     trip.depart();
@@ -267,21 +298,6 @@ public class SimulationRunner {
                 events.add("Δρομολόγιο " + trip.getTripCode() + ": " + before + " → " + trip.getStatus());
             }
         }
-    }
-
-    private static boolean isShipReady(Trip trip, List<Trip> allTrips, LocalDateTime now) {
-        var ship = trip.getShip();
-        for (Trip other : allTrips) {
-            if (other == trip || !other.getShip().equals(ship) || other.getStatus() != TripStatus.COMPLETED) {
-                continue;
-            }
-            LocalDateTime arrived = other.getActualArrivalTime() != null
-                    ? other.getActualArrivalTime() : other.getArrivalDateTime();
-            if (!arrived.isAfter(now) && arrived.plus(ship.getGettingReadyTime()).isAfter(now)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /**
@@ -317,22 +333,40 @@ public class SimulationRunner {
             return true;
         }
         try {
-            List<String> sentIds = outbox.stream().map(AgencyRequestResult::requestId).toList();
-            ResultsReport report = agencyGateway.postResults(List.copyOf(outbox));
-            outbox.removeIf(result -> report.unknownRequestIds().contains(result.requestId()));
-            agencyRequests.markResultsPosted(report.unknownRequestIds());
-            if (outbox.size() == report.stored()
-                    || (!report.errors().isEmpty() && report.stored() + report.errors().size() >= outbox.size())) {
+            List<AgencyRequestResult> batch = List.copyOf(outbox);
+            List<String> sentIds = batch.stream().map(AgencyRequestResult::requestId).toList();
+            ResultsReport report = agencyGateway.postResults(batch);
+            List<String> unknown = report.unknownRequestIds();
+            List<String> errors = report.errors();
+            if (!unknown.isEmpty() || !errors.isEmpty()) {
+                String diagnostic = "Άγνωστα αιτήματα: " + unknown + " · Σφάλματα: " + errors;
+                events.add(diagnostic);
+                if (pendingCalls != null) {
+                    String id = "AGENCY-RESULTS-" + sentIds.get(0);
+                    pendingCalls.save(id, new PendingServiceCall(id, ExternalService.AGENCY_SERVICE,
+                            "POST_AGENCY_RESULTS", diagnostic, 0, clock.now(), ServiceCallStatus.ABANDONED));
+                }
+            }
+            outbox.removeIf(result -> unknown.contains(result.requestId()));
+            if (!unknown.isEmpty()) {
+                agencyRequests.markResultsPosted(unknown);
+            }
+            if (report.isComplete(batch.size())) {
                 agencyRequests.markResultsPosted(sentIds);
                 outbox.clear();
                 markAgencyOutboxCall(ServiceCallStatus.SUCCEEDED, sentIds);
                 return true;
-            } else {
-                events.add("Μερική αποδοχή αποτελεσμάτων πρακτορείων (" + report.stored() + "/" + outbox.size() + ")");
             }
-            if (!report.unknownRequestIds().isEmpty() || !report.errors().isEmpty()) {
-                events.add("Αποτελέσματα πρακτορείων με προβλήματα: " + report.unknownRequestIds() + " " + report.errors());
+            int permanent = unknown.size() + errors.size();
+            if (permanent > 0 && report.stored() + permanent >= batch.size()) {
+                List<String> remaining = outbox.stream().map(AgencyRequestResult::requestId).toList();
+                agencyRequests.markResultsPosted(remaining);
+                outbox.clear();
+                markAgencyOutboxCall(ServiceCallStatus.ABANDONED, sentIds);
+                events.add("Τα μόνιμα σφάλματα καταγράφηκαν χωρίς αυτόματη επανυποβολή.");
+                return false;
             }
+            events.add("Μερική αποδοχή αποτελεσμάτων πρακτορείων (" + report.stored() + "/" + batch.size() + ")");
             return false;
         } catch (IntegrationException failure) {
             events.add("Αποτυχία αποστολής αποτελεσμάτων (" + outbox.size() + "): " + failure.getMessage());

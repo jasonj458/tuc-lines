@@ -3,10 +3,10 @@ package gr.tuc.tuclines.controller;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.concurrent.ExecutionException;
 import javax.swing.SwingWorker;
 
-import gr.tuc.tuclines.interfaces.Availability;
 import gr.tuc.tuclines.interfaces.InventoryService;
 import gr.tuc.tuclines.interfaces.TripSearchService;
 import gr.tuc.tuclines.interfaces.TripStatusSubject;
@@ -19,7 +19,7 @@ public final class TripSearchController {
     private final InventoryService inventory;
     private final TripStatusSubject statusEvents;
     private EdtTripStatusListener statusListener;
-    private SwingWorker<List<Availability>, Void> activeSearch;
+    private SwingWorker<List<TripSearchPanel.Result>, Void> activeSearch;
 
     public TripSearchController(TripSearchPanel view, TripSearchService trips,
             InventoryService inventory, TripStatusSubject statusEvents) {
@@ -54,21 +54,22 @@ public final class TripSearchController {
         if (statusListener == null || activeSearch != null) {
             return;
         }
-        boolean includeNextDay = view.isIncludeNextDay();
         view.showLoading();
         activeSearch = new SwingWorker<>() {
             @Override
-            protected List<Availability> doInBackground() throws Exception {
-                var codes = new java.util.LinkedHashSet<>(trips.findTripCodes(origin, destination, departureDate));
-                if (includeNextDay) {
-                    codes.addAll(trips.findTripCodes(origin, destination, departureDate.plusDays(1)));
+            protected List<TripSearchPanel.Result> doInBackground() throws Exception {
+                var datesByTrip = new LinkedHashMap<String, LocalDate>();
+                for (LocalDate day : List.of(departureDate, departureDate.plusDays(1))) {
+                    for (String code : trips.findTripCodes(origin, destination, day)) {
+                        datesByTrip.putIfAbsent(code, day);
+                    }
                 }
-                var results = new ArrayList<Availability>();
-                for (String code : codes) {
+                var results = new ArrayList<TripSearchPanel.Result>();
+                for (var entry : datesByTrip.entrySet()) {
                     if (isCancelled()) {
                         break;
                     }
-                    results.add(inventory.availability(code));
+                    results.add(view.result(inventory.availability(entry.getKey()), entry.getValue()));
                 }
                 return results;
             }
@@ -80,7 +81,7 @@ public final class TripSearchController {
                 }
                 activeSearch = null;
                 try {
-                    view.showResults(get(), departureDate);
+                    view.showSearchResults(get(), departureDate);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     view.showSearchError();

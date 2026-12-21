@@ -61,6 +61,7 @@ public class WeatherDisruptionService {
     private final Set<String> supersededIds = new HashSet<>();              // παλιά δελτία που αναθεωρήθηκαν
     private final List<String> failedRefunds = new ArrayList<>();           // κρατήσεις για νέα προσπάθεια
     private volatile boolean weatherKnown = true;
+    private volatile List<WeatherBulletin> activeBans = List.of();
     private Consumer<State> saveState = ignored -> { };
     private PendingServiceCallDAO pendingCalls;
 
@@ -93,6 +94,7 @@ public class WeatherDisruptionService {
                 }
             }
             this.weatherKnown = restored.weatherKnown();
+            publishActiveBans();
         }
     }
 
@@ -102,6 +104,25 @@ public class WeatherDisruptionService {
 
     public boolean isWeatherKnown() {
         return weatherKnown;
+    }
+
+    /**
+     * Ενεργό απαγορευτικό απόπλου στην τρέχουσα ώρα αναχώρησης του δρομολογίου (BR-025).
+     * Η λήξη του απαγορευτικού επιτρέπει τον απόπλου.
+     */
+    public boolean hasActiveSailingBan(Trip trip) {
+        Objects.requireNonNull(trip, "trip");
+        LocalDateTime now = SystemClock.getInstance().now();
+        LocalDateTime departure = trip.getDepartureDateTime();
+        LocalDateTime effectiveTime = departure.isAfter(now) ? departure : now;
+        String port = trip.getRoute().getDeparturePort().getPortCode();
+        return activeBans.stream().filter(ban -> port.equals(ban.getPortCode()))
+                .anyMatch(ban -> !effectiveTime.isBefore(ban.getBanStart()) && effectiveTime.isBefore(ban.getBanEnd()));
+    }
+
+    private void publishActiveBans() {
+        activeBans = applied.values().stream().filter(WeatherBulletin::isSailingBan)
+                .filter(ban -> !supersededIds.contains(ban.getBulletinId())).toList();
     }
 
     public synchronized void setWeatherKnown(boolean weatherKnown) {
@@ -203,7 +224,17 @@ public class WeatherDisruptionService {
         }
         String supersededId = bulletin.getSupersedes();
         WeatherBulletin superseded = supersededId == null ? null : applied.get(supersededId);
-        evaluateBulletin(bulletin, superseded, decisions);
+        if (bulletin.isSailingBan()) {
+            List<WeatherBulletin> pendingBans = new ArrayList<>(activeBans);
+            pendingBans.add(bulletin);
+            activeBans = List.copyOf(pendingBans);
+        }
+        try {
+            evaluateBulletin(bulletin, superseded, decisions);
+        } catch (RuntimeException failure) {
+            publishActiveBans();
+            throw failure;
+        }
         applied.put(id, bulletin);
         if (supersededId != null) {
             supersedesById.put(id, supersededId);
@@ -265,6 +296,7 @@ public class WeatherDisruptionService {
         supersedesById.clear();
         supersededIds.clear();
         failedRefunds.clear();
+        activeBans = List.of();
         weatherKnown = true;
         saveState.accept(null);
     }
@@ -294,6 +326,7 @@ public class WeatherDisruptionService {
     }
 
     private void persistState() {
+        publishActiveBans();
         List<BulletinSnapshot> snaps = new ArrayList<>(applied.size());
         for (WeatherBulletin b : applied.values()) {
             snaps.add(new BulletinSnapshot(b.getBulletinId(), b.getPortCode(), b.getIssuedAt(),
@@ -334,7 +367,8 @@ public class WeatherDisruptionService {
                 break;
             case DELAY:
                 boolean alreadyDelayed = trip.getStatus() == TripStatus.DELAYED;
-                trip.delay(decision.newDeparture());
+                trip.delay(decision.newDeparture(),
+                        java.time.Duration.ofHours(config.getWeatherCancelDelayHours()));
                 if (alreadyDelayed) {
                     trips.save(trip.getTripCode(), trip);
                     // Νέα ώρα χωρίς αλλαγή κατάστασης: ο Observer δεν ειδοποιεί, οπότε ειδοποιούμε εδώ.

@@ -14,6 +14,7 @@ public class SystemConfig {
     private int passengerSalesCloseMinutes = 30;
     private int vehicleSalesCloseMinutes = 60;
     private int freeCancelDelayMinutes = 90;
+    private int weatherCancelDelayHours = 3;
     private LocalDateTime currentSimulationTime;
 
     public SystemConfig(int reservationHoldMinutes, int checkInOpenHoursBefore, int checkInCloseMinutesBefore) {
@@ -101,5 +102,16 @@ public class SystemConfig {
             throw new IllegalArgumentException("freeCancelDelayMinutes must not be negative");
         }
         this.freeCancelDelayMinutes = freeCancelDelayMinutes;
+    }
+
+    public int getWeatherCancelDelayHours() {
+        return weatherCancelDelayHours;
+    }
+
+    public void setWeatherCancelDelayHours(int weatherCancelDelayHours) {
+        if (weatherCancelDelayHours <= 0) {
+            throw new IllegalArgumentException("weatherCancelDelayHours must be positive");
+        }
+        this.weatherCancelDelayHours = weatherCancelDelayHours;
     }
 }

@@ -220,12 +220,20 @@ public class Trip implements TripStatusSubject {
      * @throws IllegalArgumentException αν η καθυστέρηση από την αρχική ώρα δεν είναι θετική ή ξεπερνά τις 3 ώρες
      */
     public synchronized void delay(LocalDateTime newDeparture) {
+        delay(newDeparture, MAX_DELAY);
+    }
+
+    /**
+     * Ίδια μετάβαση με {@link #delay(LocalDateTime)}, με όριο συνολικής καθυστέρησης από τη ρύθμιση FR-55.
+     */
+    public synchronized void delay(LocalDateTime newDeparture, Duration maxDelay) {
         requireStatus("delay", TripStatus.SCHEDULED, TripStatus.CHECK_IN_OPEN, TripStatus.CHECK_IN_CLOSED,
                 TripStatus.DELAYED);
         Objects.requireNonNull(newDeparture, "newDeparture");
+        Objects.requireNonNull(maxDelay, "maxDelay");
         Duration totalDelay = Duration.between(originalDepartureDateTime, newDeparture);
-        if (totalDelay.isNegative() || totalDelay.isZero() || totalDelay.compareTo(MAX_DELAY) > 0) {
-            throw new IllegalArgumentException("total delay must be in (0, 3h] but is " + totalDelay);
+        if (totalDelay.isNegative() || totalDelay.isZero() || totalDelay.compareTo(maxDelay) > 0) {
+            throw new IllegalArgumentException("total delay must be in (0, " + maxDelay + "] but is " + totalDelay);
         }
         reschedule(newDeparture, newDeparture.plus(Duration.between(departureDateTime, arrivalDateTime)));
         if (status != TripStatus.DELAYED) {         // νέα καθυστέρηση σε ήδη DELAYED δεν αλλάζει κατάσταση
@@ -249,6 +257,23 @@ public class Trip implements TripStatusSubject {
         } else {
             changeStatus(TripStatus.CHECK_IN_CLOSED);
         }
+    }
+
+    public record OperationalState(LocalDateTime departure, LocalDateTime arrival, TripStatus status,
+            LocalDateTime actualDeparture, LocalDateTime actualArrival, String cancellation) { }
+
+    public synchronized OperationalState operationalState() {
+        return new OperationalState(departureDateTime, arrivalDateTime, status,
+                actualDepartureTime, actualArrivalTime, cancellationReason);
+    }
+
+    /** Επαναφορά του προγράμματος χωρίς δημιουργία νέου επιχειρησιακού γεγονότος. */
+    public synchronized void restoreOperationalState(OperationalState saved) {
+        reschedule(saved.departure(), saved.arrival());
+        status = saved.status();
+        actualDepartureTime = saved.actualDeparture();
+        actualArrivalTime = saved.actualArrival();
+        cancellationReason = saved.cancellation();
     }
 
     /** Πριν την αναχώρηση → CANCELLED (τελική κατάσταση, δεν αναιρείται). */

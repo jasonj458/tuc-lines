@@ -136,6 +136,47 @@ class Phase3HardeningRegressionTest {
     }
 
     @Test
+    void br010KeepsBothSalesCutoffsInclusive() throws BookingException {
+        var daos = ServiceFixtures.daos();
+        var config = new SystemConfig(5, 3, 30);
+        var inventory = new TripInventoryService(daos.getTripDAO(), config);
+        var passengers = new InventoryRequest(List.of(new SeatRequest(SeatCategory.DECK, 1)), List.of());
+        var withVehicle = new InventoryRequest(passengers.seats(),
+                List.of(new VehicleRequest(VehicleCategory.CAR, "XYZ-1", 0)));
+
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(60));
+        assertNotNull(inventory.hold("T1", withVehicle));
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(60).plusSeconds(1));
+        assertEquals(BookingException.Reason.SALES_CLOSED,
+                assertThrows(BookingException.class, () -> inventory.hold("T1", withVehicle)).reason());
+
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(30));
+        daos.getTripDAO().findById("T1").orElseThrow().refreshCheckIn(config);
+        assertNotNull(inventory.hold("T1", passengers));
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(30).plusSeconds(1));
+        assertEquals(BookingException.Reason.SALES_CLOSED,
+                assertThrows(BookingException.class, () -> inventory.hold("T1", passengers)).reason());
+    }
+
+    @Test
+    void adminHoldDurationAppliesToTheBookingInventoryAndPrice() throws BookingException {
+        SystemClock.getInstance().setTime(ServiceFixtures.NOW);
+        var daos = ServiceFixtures.daos();
+        daos.getUserDAO().save("maria", new Customer("maria", "pw", "Μαρία", null, null, null, null));
+        var config = new SystemConfig(12, 3, 30);
+        var pricing = new TariffPricingService(daos.getTripDAO(), Map.of(), config::getReservationHoldMinutes);
+        var lifecycle = new BookingLifecycleService(daos, new TripInventoryService(daos.getTripDAO(), config),
+                pricing, new ScriptedPaymentService(), new StandardRefundPolicy(config), config);
+        var pending = lifecycle.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria",
+                List.of(ServiceFixtures.adult("Μαρία", SeatCategory.DECK)), List.of(), null));
+        var stored = daos.getBookingDAO().findById(pending.bookingCode()).orElseThrow();
+        assertEquals(ServiceFixtures.NOW.plusMinutes(12), stored.getExpiresAt());
+        assertEquals(stored.getExpiresAt(), pending.hold().expiresAt());
+        assertEquals(stored.getExpiresAt(), pending.quote().validUntil());
+    }
+
+    @Test
     void downgradeAppliesRefundPolicyRateAndAdjacentSeatsAssigned() throws BookingException {
         SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusDays(2));
         InMemoryDAOFactory daos = new InMemoryDAOFactory();

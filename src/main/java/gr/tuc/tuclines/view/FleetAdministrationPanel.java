@@ -52,6 +52,7 @@ public final class FleetAdministrationPanel extends JPanel {
     private final JTextField passengerSalesField = field("configPassengerSalesClose");
     private final JTextField vehicleSalesField = field("configVehicleSalesClose");
     private final JTextField freeCancelDelayField = field("configFreeCancelDelay");
+    private final JTextField weatherCancelDelayField = field("configWeatherCancelDelay");
     private final JButton saveConfig = button("Αποθήκευση ρυθμίσεων", "adminSaveConfig");
     private final JLabel status = new JLabel(" ");
     private final JTabbedPane tabs = new JTabbedPane();
@@ -169,6 +170,7 @@ public final class FleetAdministrationPanel extends JPanel {
         addField(fields, "Κλείσιμο πωλήσεων επιβατών (λεπτά πριν)", passengerSalesField);
         addField(fields, "Κλείσιμο πωλήσεων οχημάτων (λεπτά πριν)", vehicleSalesField);
         addField(fields, "Όριο καθυστέρησης 100% επιστροφής (λεπτά)", freeCancelDelayField);
+        addField(fields, "Όριο καθυστέρησης καιρού πριν την αυτόματη ακύρωση (ώρες)", weatherCancelDelayField);
         return layout(fields, savePortFee, saveConfig);
     }
 
@@ -251,7 +253,8 @@ public final class FleetAdministrationPanel extends JPanel {
             try {
                 action.accept(new ConfigSpec(integer(holdMinutesField), integer(checkInOpenField),
                         integer(checkInCloseField), integer(passengerSalesField),
-                        integer(vehicleSalesField), integer(freeCancelDelayField)));
+                        integer(vehicleSalesField), integer(freeCancelDelayField),
+                        integer(weatherCancelDelayField)));
             } catch (NumberFormatException invalid) {
                 showStatus("Οι παράμετροι συστήματος πρέπει να είναι ακέραιοι αριθμοί.");
             }
@@ -300,6 +303,7 @@ public final class FleetAdministrationPanel extends JPanel {
             passengerSalesField.setText(Integer.toString(data.config().passengerSalesCloseMinutes()));
             vehicleSalesField.setText(Integer.toString(data.config().vehicleSalesCloseMinutes()));
             freeCancelDelayField.setText(Integer.toString(data.config().freeCancelDelayMinutes()));
+            weatherCancelDelayField.setText(Integer.toString(data.config().weatherCancelDelayHours()));
         }
         updateShipControls();
         updateAssignmentControls();
@@ -333,6 +337,7 @@ public final class FleetAdministrationPanel extends JPanel {
         passengerSalesField.setEnabled(!busy);
         vehicleSalesField.setEnabled(!busy);
         freeCancelDelayField.setEnabled(!busy);
+        weatherCancelDelayField.setEnabled(!busy);
         savePortFee.setEnabled(!busy && portCombo.getSelectedItem() != null);
         updateShipControls();
         updateAssignmentControls();

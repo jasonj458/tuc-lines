@@ -2,6 +2,7 @@ package gr.tuc.tuclines.service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -116,15 +117,48 @@ public class BookingLifecycleService implements BookingService {
     private java.util.function.BiConsumer<Booking, List<Ticket>> agencyNoShowHandler = (b, t) -> { };
 
     private record UnresolvedAttempt(UUID id, TransactionType type, BigDecimal amount,
-            PaymentReceipt capturedPayment, UUID reversalId) {
+            PaymentReceipt capturedPayment, UUID reversalId, String reason, String operation,
+            List<String> ticketNumbers, String detail, Map<String, PriceQuote.PassengerPrice> prices) {
+        UnresolvedAttempt {
+            ticketNumbers = ticketNumbers == null ? List.of() : List.copyOf(ticketNumbers);
+            prices = prices == null ? Map.of() : Map.copyOf(prices);
+        }
+
         UnresolvedAttempt(UUID id, TransactionType type, BigDecimal amount) {
-            this(id, type, amount, null, null);
+            this(id, type, amount, null, null, null, null, List.of(), null, Map.of());
+        }
+
+        UnresolvedAttempt(UUID id, TransactionType type, BigDecimal amount,
+                PaymentReceipt capturedPayment, UUID reversalId) {
+            this(id, type, amount, capturedPayment, reversalId, null, null, List.of(), null, Map.of());
         }
     }
+
+    private record PendingRefund(String reason, String operation, List<String> ticketNumbers, String detail,
+            Map<String, PriceQuote.PassengerPrice> prices) { }
+
+    private static Map<String, PriceQuote.PassengerPrice> priceSnapshot(
+            Map<PassengerTicket, PriceQuote.PassengerPrice> prices) {
+        Map<String, PriceQuote.PassengerPrice> snapshot = new LinkedHashMap<>();
+        prices.forEach((ticket, price) -> snapshot.put(ticket.getTicketNumber(), price));
+        return snapshot;
+    }
+
+    private static void applyRecoveredPrices(Booking booking, UnresolvedAttempt attempt) {
+        for (Ticket ticket : booking.getTickets()) {
+            var price = attempt.prices().get(ticket.getTicketNumber());
+            if (ticket instanceof PassengerTicket passenger && price != null) {
+                passenger.setPrice(price.fare(), price.discount(), price.portFee(), price.serviceFee());
+            }
+        }
+    }
+
+    private static final String NOSHOW_REFUND_REASON = "Επιστροφή λιμενικών τελών (μη εμφάνιση)";
 
     private final Map<String, Tracking> tracking = new HashMap<>();
     // Αβέβαιη συναλλαγή: η κράτηση κλειδώνει μέχρι να ελεγχθεί στον πάροχο (reconcilePayment).
     private final Map<String, UnresolvedAttempt> unresolved = new LinkedHashMap<>();
+    private PendingRefund pendingRefund;
     private int nextBookingNumber = 1;
 
     public BookingLifecycleService(DAOFactory daos, InventoryService inventory, PricingService pricing,
@@ -145,8 +179,12 @@ public class BookingLifecycleService implements BookingService {
         this.config = config == null ? new SystemConfig(5, 3, 30) : config;
         if (inventory instanceof TripInventoryService service) {
             for (Booking booking : bookings.findAll()) {
-                bookings.customerRecovery(booking.getBookingCode())
-                        .ifPresent(saved -> recover(service, booking, saved));
+                Optional<BookingDAO.CustomerRecovery> saved = bookings.customerRecovery(booking.getBookingCode());
+                if (saved.isPresent()) {
+                    recover(service, booking, saved.get());
+                } else {
+                    recoverLegacyCustomer(service, booking);
+                }
             }
         }
     }
@@ -169,9 +207,95 @@ public class BookingLifecycleService implements BookingService {
         tracking.put(code, info);
         if (saved.unresolvedAttempt() != null) {
             unresolved.put(code, new UnresolvedAttempt(saved.unresolvedAttempt(),
-                    saved.unresolvedType(), saved.unresolvedAmount(), saved.capturedPayment(), saved.reversalId()));
+                    saved.unresolvedType(), saved.unresolvedAmount(), saved.capturedPayment(), saved.reversalId(),
+                    saved.unresolvedReason(), saved.unresolvedOperation(), saved.unresolvedTickets(),
+                    saved.unresolvedDetail(), saved.unresolvedPrices()));
         }
         payments.restore(booking, info.method);
+    }
+
+    /**
+     * Παλιές επιβεβαιωμένες κρατήσεις χωρίς {@code customerRecovery}: ξαναδένουμε δέσμευση,
+     * αίτημα και τρόπο πληρωμής από τα ήδη αποθηκευμένα εισιτήρια και τις υπάρχουσες κινήσεις.
+     * Δεν δημιουργούνται νέες εγγραφές πληρωμής.
+     */
+    private void recoverLegacyCustomer(TripInventoryService service, Booking booking) {
+        if (booking.getCustomer() == null || booking.getAgency() != null) {
+            return;
+        }
+        if (booking.getStatus() != BookingStatus.PENDING && booking.getStatus() != BookingStatus.CONFIRMED) {
+            return;
+        }
+        Optional<InventoryRequest> occupying = inventoryOf(booking.getStatus() == BookingStatus.CONFIRMED
+                ? active(booking) : booking.getTickets());
+        if (occupying.isEmpty() && booking.getStatus() == BookingStatus.CONFIRMED) {
+            return;
+        }
+        String code = booking.getBookingCode();
+        Hold template = new Hold("legacy-" + code, booking.getTrip().getTripCode(),
+                booking.getCreatedAt(), booking.getExpiresAt());
+        InventoryRequest request = occupying.orElseGet(() -> inventoryOf(booking.getTickets()).orElseThrow());
+        Hold hold;
+        try {
+            hold = service.recover(code, template, request, booking.getStatus() == BookingStatus.CONFIRMED, false);
+        } catch (IllegalStateException alreadyHeld) {
+            return;
+        }
+        Tracking info = new Tracking(hold, booking.getExpiresAt(), reconstructRequest(booking));
+        info.method = inferPaymentMethod(booking);
+        tracking.put(code, info);
+        payments.restore(booking, info.method);
+    }
+
+    private BookingRequest reconstructRequest(Booking booking) {
+        List<PassengerRequest> passengers = new ArrayList<>();
+        List<VehicleRequest> vehicles = new ArrayList<>();
+        LocalDate departure = booking.getTrip().getOriginalDepartureDateTime().toLocalDate();
+        for (Ticket ticket : booking.getTickets()) {
+            if (ticket instanceof PassengerTicket passenger) {
+                passengers.add(new PassengerRequest(passenger.getFullName(),
+                        syntheticBirthDate(passenger.getPassengerCategory(), departure),
+                        passenger.getPassengerCategory(), passenger.getSeatCategory(),
+                        passenger.getDiscountDocumentNumber(), passenger.getSpecialNeeds(),
+                        passenger.getIdDocument()));
+            }
+        }
+        for (Ticket ticket : booking.getTickets()) {
+            if (ticket instanceof VehicleTicket vehicle) {
+                int driverIndex = 0;
+                for (int i = 0; i < passengers.size(); i++) {
+                    if (vehicle.getDriver().getTicketNumber().equals(booking.getTickets().get(i).getTicketNumber())) {
+                        driverIndex = i;
+                        break;
+                    }
+                }
+                vehicles.add(new VehicleRequest(vehicle.getVehicleCategory(), vehicle.getLicensePlate(), driverIndex));
+            }
+        }
+        String promo = booking.getPromoCode() == null ? null : booking.getPromoCode().getRuleId();
+        return new BookingRequest(booking.getTrip().getTripCode(), booking.getTrip().getRoute().getRouteCode(),
+                departure, booking.getCustomer().getUsername(), passengers, vehicles, promo);
+    }
+
+    private PaymentMethodType inferPaymentMethod(Booking booking) {
+        for (Payment payment : booking.getPayments()) {
+            if (payment.getTransactionType() != TransactionType.CHARGE
+                    || payment.getStatus() != TransactionStatus.SUCCEEDED) {
+                continue;
+            }
+            String gateway = payment.getGatewayName();
+            if (gateway != null && gateway.equals(payments.origin(PaymentMethodType.IRIS))) {
+                return PaymentMethodType.IRIS;
+            }
+            if (gateway != null && gateway.equals(payments.origin(PaymentMethodType.CARD))) {
+                return PaymentMethodType.CARD;
+            }
+            if ("ErmisGate".equals(gateway)) {
+                return PaymentMethodType.IRIS;
+            }
+            return PaymentMethodType.CARD;
+        }
+        return PaymentMethodType.CARD;
     }
 
     private void save(Booking booking) {
@@ -190,13 +314,25 @@ public class BookingLifecycleService implements BookingService {
                 attempt == null ? null : attempt.type(),
                 attempt == null ? null : attempt.amount(),
                 attempt == null ? null : attempt.capturedPayment(),
-                attempt == null ? null : attempt.reversalId());
+                attempt == null ? null : attempt.reversalId(),
+                attempt == null ? null : attempt.reason(),
+                attempt == null ? null : attempt.operation(),
+                attempt == null ? List.of() : attempt.ticketNumbers(),
+                attempt == null ? null : attempt.detail(), attempt == null ? Map.of() : attempt.prices());
+    }
+
+    private UnresolvedAttempt pendingAttempt(UUID attempt, TransactionType type, BigDecimal amount) {
+        if (type == TransactionType.REFUND && pendingRefund != null) {
+            return new UnresolvedAttempt(attempt, type, amount, null, null, pendingRefund.reason(),
+                    pendingRefund.operation(), pendingRefund.ticketNumbers(), pendingRefund.detail(), pendingRefund.prices());
+        }
+        return new UnresolvedAttempt(attempt, type, amount);
     }
 
     private void beforePayment(Booking booking, UUID attempt, TransactionType type, BigDecimal amount) {
         Tracking info = tracking.get(booking.getBookingCode());
         if (info != null) {
-            bookings.beforePayment(booking, recovery(info, new UnresolvedAttempt(attempt, type, amount)));
+            bookings.beforePayment(booking, recovery(info, pendingAttempt(attempt, type, amount)));
         }
     }
 
@@ -219,7 +355,7 @@ public class BookingLifecycleService implements BookingService {
                 .orElseThrow(() -> invalid("Άγνωστο δρομολόγιο " + request.tripCode() + "."));
         Customer customer = findCustomer(request.customerUsername());
 
-        // 1. Τιμή (κλειδώνει για 5 λεπτά, BR-22) και έλεγχος αντιστοιχίας πριν από κάθε δέσμευση.
+        // 1. Τιμή (κλειδώνει όσο διαρκεί η δέσμευση, BR-22) και έλεγχος αντιστοιχίας πριν από κάθε δέσμευση.
         PricingRequest pricingRequest = new PricingRequest(request.tripCode(), request.routeCode(),
                 request.departureDate(), request.passengers(), request.vehicles(), request.promoCode());
         PriceQuote quote = pricing.quote(pricingRequest);
@@ -239,7 +375,8 @@ public class BookingLifecycleService implements BookingService {
         Hold hold;
         try {
             // Ίδια προθεσμία για κράτηση και δέσμευση: λήγουν την ίδια στιγμή.
-            hold = inventory.hold(request.tripCode(), inventoryOf(request), booking.getExpiresAt());
+            hold = inventory.hold(request.tripCode(), inventoryOf(request),
+                    java.time.Duration.ofMinutes(config.getReservationHoldMinutes()), booking.getExpiresAt());
         } catch (BookingException | RuntimeException | Error noRoom) {
             customer.removeBooking(booking);
             throw noRoom;
@@ -447,7 +584,13 @@ public class BookingLifecycleService implements BookingService {
             BigDecimal refundAmount = amount;
             InventoryService.Settlement refundAll = () -> {
                 if (refundAmount.signum() > 0) {
-                    refund(booking, refundAmount, "Ακύρωση δρομολογίου");
+                    pendingRefund = new PendingRefund("Ακύρωση δρομολογίου", "TRIP_CANCEL",
+                            ticketNumbers(booking.getTickets()), null, Map.of());
+                    try {
+                        refund(booking, refundAmount, "Ακύρωση δρομολογίου");
+                    } finally {
+                        pendingRefund = null;
+                    }
                 }
             };
             Tracking tracked = tracking.get(code);
@@ -596,14 +739,20 @@ public class BookingLifecycleService implements BookingService {
         BigDecimal refundAmount = plan.refundAmount();
         BigDecimal extraCharge = plan.extraCharge();
         Tracking info = tracking.get(bookingCode);
-        inventory.settle(info.hold.holdId(), inventoryOf(plan.remaining()), () -> {
-            if (extraCharge.signum() > 0) {
-                booking.addPayment(charge(booking, new PaymentRequest(bookingCode, extraCharge, info.method), null));
-            }
-            if (refundAmount.signum() > 0) {
-                refund(booking, refundAmount, "Ακύρωση εισιτηρίων");
-            }
-        });
+        pendingRefund = new PendingRefund("Ακύρωση εισιτηρίων", "CANCEL", ticketNumbers(plan.toCancel()), null,
+                priceSnapshot(plan.repriced()));
+        try {
+            inventory.settle(info.hold.holdId(), inventoryOf(plan.remaining()), () -> {
+                if (extraCharge.signum() > 0) {
+                    booking.addPayment(charge(booking, new PaymentRequest(bookingCode, extraCharge, info.method), null));
+                }
+                if (refundAmount.signum() > 0) {
+                    refund(booking, refundAmount, "Ακύρωση εισιτηρίων");
+                }
+            });
+        } finally {
+            pendingRefund = null;
+        }
         plan.repriced().forEach((ticket, price) -> ticket.setPrice(price.fare(), price.discount(),
                 price.portFee(), price.serviceFee()));
         booking.cancelTickets(plan.toCancel());
@@ -689,13 +838,21 @@ public class BookingLifecycleService implements BookingService {
         var cabinTags = cabinAssignments(activeTickets, categories);
         InventoryRequest after = inventoryOf(activeTickets, categories, cabinTags::get).orElseThrow();
         Tracking info = tracking.get(code);
-        inventory.settle(info.hold.holdId(), Optional.of(after), () -> {
-            if (due.signum() > 0) {
-                booking.addPayment(charge(booking, new PaymentRequest(code, due, info.method), null));
-            } else if (due.signum() < 0) {
-                refund(booking, due.negate(), "Αλλαγή κατηγορίας θέσης");
-            }
-        });
+        pendingRefund = due.signum() < 0
+                ? new PendingRefund("Αλλαγή κατηγορίας θέσης", "CATEGORY_CHANGE",
+                        List.of(ticket.getTicketNumber()), newCategory.name(), priceSnapshot(prices))
+                : null;
+        try {
+            inventory.settle(info.hold.holdId(), Optional.of(after), () -> {
+                if (due.signum() > 0) {
+                    booking.addPayment(charge(booking, new PaymentRequest(code, due, info.method), null));
+                } else if (due.signum() < 0) {
+                    refund(booking, due.negate(), "Αλλαγή κατηγορίας θέσης");
+                }
+            });
+        } finally {
+            pendingRefund = null;
+        }
         // Νέες τιμές σε όλους τους ενεργούς επιβάτες (ένα κουπόνι μπορεί να μοιραστεί αλλιώς).
         ticket.setSeatCategory(newCategory);
         if (newCategory != SeatCategory.NUMBERED_SEAT && ticket.getSeatNumber() != null
@@ -758,13 +915,22 @@ public class BookingLifecycleService implements BookingService {
         var cabinTags = cabinAssignmentsForPassengerChange(activeTickets, ticket, newCategory);
         InventoryRequest after = inventoryOfForPassengerChange(activeTickets, ticket, newCategory, cabinTags::get);
         Tracking info = tracking.get(bookingCode);
-        inventory.settle(info.hold.holdId(), Optional.of(after), () -> {
-            if (due.signum() > 0) {
-                booking.addPayment(charge(booking, new PaymentRequest(bookingCode, due, info.method), null));
-            } else if (due.signum() < 0) {
-                refund(booking, due.negate(), "Αλλαγή κατηγορίας επιβάτη");
-            }
-        });
+        pendingRefund = due.signum() < 0
+                ? new PendingRefund("Αλλαγή κατηγορίας επιβάτη", "PASSENGER_CATEGORY",
+                        List.of(ticket.getTicketNumber()), newCategory.name()
+                                + "|" + (cleanedDoc == null ? "" : cleanedDoc), priceSnapshot(prices))
+                : null;
+        try {
+            inventory.settle(info.hold.holdId(), Optional.of(after), () -> {
+                if (due.signum() > 0) {
+                    booking.addPayment(charge(booking, new PaymentRequest(bookingCode, due, info.method), null));
+                } else if (due.signum() < 0) {
+                    refund(booking, due.negate(), "Αλλαγή κατηγορίας επιβάτη");
+                }
+            });
+        } finally {
+            pendingRefund = null;
+        }
         ticket.setPassengerCategory(newCategory);
         ticket.setDiscountDocumentNumber(cleanedDoc);
         if (newCategory == PassengerCategory.INFANT) {
@@ -927,26 +1093,97 @@ public class BookingLifecycleService implements BookingService {
                 refundNoShowPortFees(booking, noShows);
             }
         });
+        retryPendingNoShowRefunds(trip);
     }
 
     public synchronized void refundNoShowPortFees(Booking booking, List<Ticket> noShows) {
         if (booking == null || booking.getAgency() != null || noShows == null || noShows.isEmpty()) {
             return;
         }
-        BigDecimal portFees = BigDecimal.ZERO;
-        for (Ticket ticket : noShows) {
-            portFees = portFees.add(ticket.getPortFee());
-        }
+        BigDecimal portFees = outstandingNoShowPortFees(booking, noShows);
         if (portFees.signum() <= 0) {
+            markNoShowRefundSucceeded(booking.getBookingCode());
             return;
         }
-        try {
-            refund(booking, portFees, "Επιστροφή λιμενικών τελών (μη εμφάνιση)");
-        } catch (BookingException failure) {
-            String callId = "NOSHOW-REFUND-" + booking.getBookingCode();
-            pendingCalls.save(callId, new PendingServiceCall(callId, ExternalService.PAYMENT_GATEWAY,
-                    "NOSHOW_PORT_FEE_REFUND", booking.getBookingCode(), 0, now(), ServiceCallStatus.PENDING));
+        if (unresolved.containsKey(booking.getBookingCode())) {
+            try {
+                reconcileBookingPayment(booking.getBookingCode());
+            } catch (BookingException stillPending) {
+                saveNoShowPending(booking.getBookingCode());
+            }
+            return;
         }
+        pendingRefund = new PendingRefund(NOSHOW_REFUND_REASON, "NOSHOW", ticketNumbers(noShows), null, Map.of());
+        try {
+            refund(booking, portFees, NOSHOW_REFUND_REASON, noShowAttemptId(booking.getBookingCode()));
+            save(booking);
+            markNoShowRefundSucceeded(booking.getBookingCode());
+        } catch (BookingException failure) {
+            saveNoShowPending(booking.getBookingCode());
+        } finally {
+            pendingRefund = null;
+        }
+    }
+
+    public synchronized void retryPendingNoShowRefunds() {
+        retryPendingNoShowRefunds(null);
+    }
+
+    private void retryPendingNoShowRefunds(Trip trip) {
+        for (PendingServiceCall call : pendingCalls.findAll()) {
+            if (!"NOSHOW_PORT_FEE_REFUND".equals(call.getOperationType())
+                    || call.getStatus() == ServiceCallStatus.SUCCEEDED
+                    || call.getStatus() == ServiceCallStatus.ABANDONED
+                    || (trip == null && call.getLastAttemptAt() != null
+                            && now().isBefore(call.getLastAttemptAt().plusMinutes(1)))) {
+                continue;
+            }
+            Booking booking = bookings.findById(call.getPayload()).orElse(null);
+            if (booking == null || booking.getAgency() != null || (trip != null && !booking.getTrip().equals(trip))) {
+                continue;
+            }
+            List<Ticket> noShows = booking.getTickets().stream()
+                    .filter(ticket -> ticket.getStatus() == TicketStatus.NO_SHOW)
+                    .toList();
+            refundNoShowPortFees(booking, noShows);
+        }
+    }
+
+    private BigDecimal outstandingNoShowPortFees(Booking booking, List<Ticket> noShows) {
+        BigDecimal due = BigDecimal.ZERO;
+        for (Ticket ticket : noShows) {
+            due = due.add(ticket.getPortFee());
+        }
+        BigDecimal already = BigDecimal.ZERO;
+        for (Payment payment : booking.getPayments()) {
+            if (payment.getTransactionType() == TransactionType.REFUND
+                    && payment.getStatus() == TransactionStatus.SUCCEEDED
+                    && NOSHOW_REFUND_REASON.equals(payment.getReason())) {
+                already = already.add(payment.getAmount());
+            }
+        }
+        return due.subtract(already).max(BigDecimal.ZERO);
+    }
+
+    private void saveNoShowPending(String bookingCode) {
+        String callId = "NOSHOW-REFUND-" + bookingCode;
+        PendingServiceCall existing = pendingCalls.findById(callId).orElse(null);
+        int retries = existing == null ? 0 : existing.getRetryCount();
+        pendingCalls.save(callId, new PendingServiceCall(callId, ExternalService.PAYMENT_GATEWAY,
+                "NOSHOW_PORT_FEE_REFUND", bookingCode, retries, now(), ServiceCallStatus.PENDING));
+    }
+
+    private void markNoShowRefundSucceeded(String bookingCode) {
+        String callId = "NOSHOW-REFUND-" + bookingCode;
+        pendingCalls.findById(callId).ifPresent(call -> {
+            call.setStatus(ServiceCallStatus.SUCCEEDED);
+            call.setLastAttemptAt(now());
+            pendingCalls.save(callId, call);
+        });
+    }
+
+    private static UUID noShowAttemptId(String bookingCode) {
+        return UUID.nameUUIDFromBytes(("NOSHOW-REFUND-" + bookingCode).getBytes(StandardCharsets.UTF_8));
     }
 
     // ---------------- Αβέβαιες συναλλαγές ----------------
@@ -954,20 +1191,20 @@ public class BookingLifecycleService implements BookingService {
     public record ReconciledPayment(String bookingCode, Optional<BookingConfirmation> confirmation, boolean expired) { }
 
     public List<ReconciledPayment> reconcileOutstandingCharges() {
-        if (!payments.supportsChargeLookup()) {
-            return List.of();
-        }
         List<String> candidates;
         synchronized (this) {
             candidates = unresolved.entrySet().stream()
-                    .filter(entry -> entry.getValue().type() == TransactionType.CHARGE)
+                    .filter(entry -> entry.getValue().type() == TransactionType.REFUND
+                            || (payments.supportsChargeLookup()
+                                    && entry.getValue().type() == TransactionType.CHARGE))
                     .map(Map.Entry::getKey).limit(4).toList();
         }
         List<ReconciledPayment> resolved = new ArrayList<>();
         for (String code : candidates) {
             synchronized (this) {
                 UnresolvedAttempt attempt = unresolved.get(code);
-                if (attempt == null || attempt.type() != TransactionType.CHARGE) {
+                if (attempt == null || (attempt.type() != TransactionType.CHARGE
+                        && attempt.type() != TransactionType.REFUND)) {
                     continue;
                 }
                 try {
@@ -1020,14 +1257,194 @@ public class BookingLifecycleService implements BookingService {
                 return settleRecoveredCharge(booking, info, attempt, request, capture);
             }
         }
-        boolean noEffect = attempt.type() == TransactionType.REFUND
-                ? payments.hasNoRefundEffect(booking, attempt.id(), method, attempt.amount())
-                : payments.hasNoPaymentEffect(attempt.id(), attempt.type(), method, attempt.amount());
+        if (attempt.type() == TransactionType.REFUND) {
+            return recoverUnresolvedRefund(booking, info, attempt, method);
+        }
+        boolean noEffect = payments.hasNoPaymentEffect(attempt.id(), attempt.type(), method, attempt.amount());
         if (!noEffect) {
             throw unresolvedError();
         }
         finishReconciliation(booking, info, attempt, false);
         return Optional.empty();
+    }
+
+    /**
+     * Επανάληψη της ίδιας επιστροφής με το αρχικό ID. Αν ο πάροχος την έχει ήδη εκτελέσει,
+     * ολοκληρώνεται η τοπική ακύρωση χωρίς δεύτερη κίνηση χρημάτων.
+     */
+    private Optional<BookingConfirmation> recoverUnresolvedRefund(Booking booking, Tracking info,
+            UnresolvedAttempt attempt, PaymentMethodType method) throws BookingException {
+        if (attempt.operation() == null) {
+            if (!payments.hasNoRefundEffect(booking, attempt.id(), method, attempt.amount())) {
+                throw unresolvedError();
+            }
+            finishReconciliation(booking, info, attempt, false);
+            return Optional.empty();
+        }
+        String reason = attempt.reason();
+        RefundRequest request = new RefundRequest(booking.getBookingCode(), attempt.amount(), reason);
+        RefundReceipt receipt = null;
+        try {
+            receipt = payments.refund(request, attempt.id());
+        } catch (BookingException failure) {
+            if (failure.reason() == Reason.PAYMENT_FAILED) {
+                finishReconciliation(booking, info, attempt, false);
+                return Optional.empty();
+            }
+        } catch (RuntimeException ignored) {
+            // Η έκβαση μένει άγνωστη· ελέγχεται αν ο πάροχος επιβεβαιώνει ότι δεν κινήθηκαν χρήματα.
+        }
+        if (receipt != null && booking.getBookingCode().equals(receipt.bookingCode())
+                && attempt.amount().compareTo(receipt.amount()) == 0
+                && receipt.status() == TransactionStatus.SUCCEEDED
+                && receipt.transactionId() != null && !receipt.transactionId().isBlank()) {
+            recordRecoveredRefund(booking, receipt, method, reason);
+            completeRecoveredRefund(booking, info, attempt);
+            finishReconciliation(booking, info, attempt, false);
+            if ("NOSHOW".equals(attempt.operation())) {
+                markNoShowRefundSucceeded(booking.getBookingCode());
+            }
+            return Optional.empty();
+        }
+        boolean noEffect = payments.hasNoRefundEffect(booking, attempt.id(), method, attempt.amount());
+        if (!noEffect) {
+            throw unresolvedError();
+        }
+        finishReconciliation(booking, info, attempt, false);
+        return Optional.empty();
+    }
+
+    private void recordRecoveredRefund(Booking booking, RefundReceipt receipt, PaymentMethodType method,
+            String reason) {
+        boolean already = booking.getPayments().stream()
+                .anyMatch(payment -> payment.getTransactionType() == TransactionType.REFUND
+                        && payment.getStatus() == TransactionStatus.SUCCEEDED
+                        && receipt.transactionId().equals(payment.getTransactionId()));
+        if (already) {
+            return;
+        }
+        Payment payment = new Payment(receipt.transactionId(), TransactionType.REFUND, receipt.amount(),
+                receipt.refundedAt());
+        payment.setStatus(TransactionStatus.SUCCEEDED);
+        String origin = method == null ? null : payments.origin(method);
+        if (origin == null) {
+            origin = booking.getPayments().stream()
+                    .filter(p -> p.getTransactionType() == TransactionType.CHARGE
+                            && p.getStatus() == TransactionStatus.SUCCEEDED
+                            && p.getGatewayName() != null)
+                    .map(Payment::getGatewayName)
+                    .findFirst().orElse(null);
+        }
+        payment.setGatewayName(origin);
+        payment.setReason(reason);
+        booking.addPayment(payment);
+    }
+
+    private void completeRecoveredRefund(Booking booking, Tracking info, UnresolvedAttempt attempt)
+            throws BookingException {
+        String operation = attempt.operation() == null ? "CANCEL" : attempt.operation();
+        switch (operation) {
+            case "NOSHOW" -> {
+                // Τα εισιτήρια έχουν ήδη γίνει NO_SHOW πριν από την επιστροφή.
+            }
+            case "TRIP_CANCEL" -> {
+                if (booking.getStatus() == BookingStatus.CONFIRMED) {
+                    Tracking tracked = tracking.get(booking.getBookingCode());
+                    if (tracked != null) {
+                        inventory.settle(tracked.hold.holdId(), Optional.empty(), () -> { });
+                    }
+                    booking.tripCancelled();
+                }
+            }
+            case "CATEGORY_CHANGE" -> completeRecoveredCategoryChange(booking, info, attempt);
+            case "PASSENGER_CATEGORY" -> completeRecoveredPassengerCategory(booking, info, attempt);
+            default -> completeRecoveredCancellation(booking, info, attempt);
+        }
+    }
+
+    private void completeRecoveredCancellation(Booking booking, Tracking info, UnresolvedAttempt attempt)
+            throws BookingException {
+        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+            return;
+        }
+        List<Ticket> toCancel = new ArrayList<>();
+        if (attempt.ticketNumbers().isEmpty()) {
+            toCancel.addAll(active(booking));
+        } else {
+            for (String number : attempt.ticketNumbers()) {
+                booking.getTickets().stream()
+                        .filter(ticket -> ticket.getTicketNumber().equals(number)
+                                && ticket.getStatus() == TicketStatus.ACTIVE)
+                        .findFirst().ifPresent(toCancel::add);
+            }
+        }
+        if (toCancel.isEmpty()) {
+            return;
+        }
+        List<Ticket> remaining = active(booking);
+        remaining.removeAll(toCancel);
+        if (info != null) {
+            inventory.settle(info.hold.holdId(), inventoryOf(remaining), () -> { });
+        }
+        applyRecoveredPrices(booking, attempt);
+        booking.cancelTickets(toCancel);
+    }
+
+    private void completeRecoveredCategoryChange(Booking booking, Tracking info, UnresolvedAttempt attempt)
+            throws BookingException {
+        if (info == null || attempt.ticketNumbers().isEmpty() || attempt.detail() == null) {
+            return;
+        }
+        PassengerTicket ticket = passengerTicket(booking, attempt.ticketNumbers().get(0));
+        SeatCategory newCategory = SeatCategory.valueOf(attempt.detail());
+        if (newCategory == ticket.getSeatCategory()) {
+            return;
+        }
+
+        List<Ticket> activeTickets = active(booking);
+        Function<PassengerTicket, SeatCategory> categories =
+                passenger -> passenger == ticket ? newCategory : passenger.getSeatCategory();
+        var cabinTags = cabinAssignments(activeTickets, categories);
+        InventoryRequest after = inventoryOf(activeTickets, categories, cabinTags::get).orElseThrow();
+        inventory.settle(info.hold.holdId(), Optional.of(after), () -> { });
+        ticket.setSeatCategory(newCategory);
+        if (newCategory != SeatCategory.NUMBERED_SEAT && ticket.getSeatNumber() != null
+                && !ticket.getSeatNumber().startsWith("CABIN_")) {
+            ticket.setSeatNumber(null);
+        }
+        activeTickets.stream().filter(PassengerTicket.class::isInstance).map(PassengerTicket.class::cast)
+                .filter(p -> p == ticket || cabinTags.containsKey(p)
+                        || (p.getSeatNumber() != null && p.getSeatNumber().startsWith("CABIN_")))
+                .forEach(p -> p.setSeatNumber(cabinTags.get(p)));
+        applyRecoveredPrices(booking, attempt);
+        assignNumberedSeats(booking);
+        booking.recalculateTotal();
+    }
+
+    private void completeRecoveredPassengerCategory(Booking booking, Tracking info, UnresolvedAttempt attempt)
+            throws BookingException {
+        if (info == null || attempt.ticketNumbers().isEmpty() || attempt.detail() == null) {
+            return;
+        }
+        PassengerTicket ticket = passengerTicket(booking, attempt.ticketNumbers().get(0));
+        String[] parts = attempt.detail().split("\\|", 2);
+        PassengerCategory newCategory = PassengerCategory.valueOf(parts[0]);
+        String cleanedDoc = parts.length < 2 || parts[1].isBlank() ? null : parts[1];
+
+        List<Ticket> activeTickets = active(booking);
+        var cabinTags = cabinAssignmentsForPassengerChange(activeTickets, ticket, newCategory);
+        InventoryRequest after = inventoryOfForPassengerChange(activeTickets, ticket, newCategory, cabinTags::get);
+        inventory.settle(info.hold.holdId(), Optional.of(after), () -> { });
+        ticket.setPassengerCategory(newCategory);
+        ticket.setDiscountDocumentNumber(cleanedDoc);
+        if (newCategory == PassengerCategory.INFANT) {
+            ticket.setSeatNumber(null);
+        } else {
+            cabinTags.forEach(PassengerTicket::setSeatNumber);
+        }
+        applyRecoveredPrices(booking, attempt);
+        assignNumberedSeats(booking);
+        booking.recalculateTotal();
     }
 
     private Optional<BookingConfirmation> settleRecoveredCharge(Booking booking, Tracking info,
@@ -1189,7 +1606,10 @@ public class BookingLifecycleService implements BookingService {
 
     /** Επιστρέφει χρήματα και καταγράφει την επιστροφή στην κράτηση. */
     private void refund(Booking booking, BigDecimal amount, String reason) throws BookingException {
-        UUID attempt = UUID.randomUUID();
+        refund(booking, amount, reason, UUID.randomUUID());
+    }
+
+    private void refund(Booking booking, BigDecimal amount, String reason, UUID attempt) throws BookingException {
         Tracking info = tracking.get(booking.getBookingCode());
         String origin = info == null || info.method == null ? null : payments.origin(info.method);
         if (origin == null) {
@@ -1212,20 +1632,20 @@ public class BookingLifecycleService implements BookingService {
                 save(booking);
                 throw failure;          // οριστική άρνηση: τίποτα δεν άλλαξε, ο πελάτης ξαναδοκιμάζει
             }
-            throw markUnresolved(booking, attempt, TransactionType.REFUND, amount, failure);
+            throw markUnresolved(booking, pendingAttempt(attempt, TransactionType.REFUND, amount), failure);
         } catch (RuntimeException failure) {
-            throw markUnresolved(booking, attempt, TransactionType.REFUND, amount, failure);
+            throw markUnresolved(booking, pendingAttempt(attempt, TransactionType.REFUND, amount), failure);
         }
         if (receipt == null || !booking.getBookingCode().equals(receipt.bookingCode())
                 || amount.compareTo(receipt.amount()) != 0) {
-            throw markUnresolved(booking, attempt, TransactionType.REFUND, amount, null);
+            throw markUnresolved(booking, pendingAttempt(attempt, TransactionType.REFUND, amount), null);
         }
         if (receipt.status() == TransactionStatus.FAILED) {
             save(booking);
             throw new BookingException("Η επιστροφή απορρίφθηκε.", Reason.PAYMENT_FAILED);
         }
         if (receipt.status() != TransactionStatus.SUCCEEDED || receipt.transactionId().isBlank()) {
-            throw markUnresolved(booking, attempt, TransactionType.REFUND, amount, null);
+            throw markUnresolved(booking, pendingAttempt(attempt, TransactionType.REFUND, amount), null);
         }
         Payment payment = new Payment(receipt.transactionId(), TransactionType.REFUND, receipt.amount(),
                 receipt.refundedAt());
@@ -1248,7 +1668,11 @@ public class BookingLifecycleService implements BookingService {
 
     private BookingException markUnresolved(Booking booking, UUID attempt, TransactionType type,
             BigDecimal amount, Throwable cause) {
-        unresolved.put(booking.getBookingCode(), new UnresolvedAttempt(attempt, type, amount));
+        return markUnresolved(booking, new UnresolvedAttempt(attempt, type, amount), cause);
+    }
+
+    private BookingException markUnresolved(Booking booking, UnresolvedAttempt pending, Throwable cause) {
+        unresolved.put(booking.getBookingCode(), pending);
         Tracking info = tracking.get(booking.getBookingCode());
         if (booking.getStatus() == BookingStatus.PENDING && info != null
                 && inventory instanceof TripInventoryService service) {
@@ -1296,6 +1720,7 @@ public class BookingLifecycleService implements BookingService {
             throws BookingException {
         CustomerBookingBuilder builder = new CustomerBookingBuilder();
         builder.forCustomer(customer).withBookingCode(code).forTrip(trip);
+        builder.withSystemConfig(config);
         if (pricing instanceof TariffPricingService tariffs) {
             builder.withPromoCode(tariffs.findPromo(request.promoCode()));
         }

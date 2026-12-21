@@ -2,6 +2,7 @@ package gr.tuc.tuclines.controller;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import javax.swing.SwingWorker;
@@ -10,6 +11,7 @@ import gr.tuc.tuclines.model.operations.PendingServiceCall;
 import gr.tuc.tuclines.service.PendingCallService;
 import gr.tuc.tuclines.service.ReportingService;
 import gr.tuc.tuclines.service.ReportingService.ReportBundle;
+import gr.tuc.tuclines.service.ReportingService.Filter;
 import gr.tuc.tuclines.view.AdminOperationsPanel;
 
 /** Συνδέει την οθόνη αναφορών και εκκρεμών κλήσεων με τις υπηρεσίες διοίκησης. */
@@ -25,11 +27,26 @@ public final class AdminOperationsController {
 
     public AdminOperationsController(AdminOperationsPanel view, ReportingService reporting,
             PendingCallService pendingCalls) {
+        this(view, reporting, pendingCalls, null);
+    }
+
+    public AdminOperationsController(AdminOperationsPanel view, ReportingService reporting,
+            PendingCallService pendingCalls, Consumer<String> approveDeparture) {
         this.view = Objects.requireNonNull(view, "view");
         this.reporting = Objects.requireNonNull(reporting, "reporting");
         this.pendingCalls = Objects.requireNonNull(pendingCalls, "pendingCalls");
 
         view.onRefresh(this::open);
+        if (approveDeparture != null) {
+            view.onApproveDeparture(code -> run(() -> {
+                approveDeparture.accept(code);
+                return "Η αναχώρηση εγκρίθηκε.";
+            }));
+        }
+        view.onExport(export -> run(() -> {
+            reporting.export(export.path(), export.rows(), export.replace());
+            return "Η αναφορά εξήχθη.";
+        }));
         view.onRetryCall(id -> run(() -> pendingCalls.retryCall(id)));
         view.onResolveCall(id -> run(() -> {
             pendingCalls.markResolved(id);
@@ -60,13 +77,20 @@ public final class AdminOperationsController {
         if (activeWorker != null) {
             return;
         }
+        Filter filter;
+        try {
+            filter = view.filter();
+        } catch (IllegalArgumentException invalid) {
+            view.showStatus(invalid.getMessage());
+            return;
+        }
         long reqRev = revision;
         view.setBusy(true);
         SwingWorker<Data, Void> worker = new SwingWorker<>() {
             @Override
             protected Data doInBackground() throws Exception {
                 String msg = action.call();
-                return new Data(reporting.generate(), pendingCalls.listCalls(), msg);
+                return new Data(reporting.generate(filter), pendingCalls.listCalls(), msg);
             }
 
             @Override

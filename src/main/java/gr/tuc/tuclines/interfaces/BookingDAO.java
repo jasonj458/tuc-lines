@@ -20,7 +20,22 @@ public interface BookingDAO {
     record CustomerRecovery(BookingRequest request, Hold hold, LocalDateTime priceValidUntil,
             PaymentMethodType paymentMethod, UUID unresolvedAttempt,
             TransactionType unresolvedType, BigDecimal unresolvedAmount, PaymentReceipt capturedPayment,
-            UUID reversalId) {
+            UUID reversalId, String unresolvedReason, String unresolvedOperation,
+            List<String> unresolvedTickets, String unresolvedDetail,
+            Map<String, PriceQuote.PassengerPrice> unresolvedPrices) {
+        public CustomerRecovery {
+            unresolvedTickets = unresolvedTickets == null ? List.of() : List.copyOf(unresolvedTickets);
+            unresolvedPrices = unresolvedPrices == null ? Map.of() : Map.copyOf(unresolvedPrices);
+        }
+
+        public CustomerRecovery(BookingRequest request, Hold hold, LocalDateTime priceValidUntil,
+                PaymentMethodType paymentMethod, UUID unresolvedAttempt,
+                TransactionType unresolvedType, BigDecimal unresolvedAmount, PaymentReceipt capturedPayment,
+                UUID reversalId) {
+            this(request, hold, priceValidUntil, paymentMethod, unresolvedAttempt, unresolvedType,
+                    unresolvedAmount, capturedPayment, reversalId, null, null, List.of(), null, Map.of());
+        }
+
         public CustomerRecovery(BookingRequest request, Hold hold, LocalDateTime priceValidUntil,
                 PaymentMethodType paymentMethod, UUID unresolvedAttempt,
                 TransactionType unresolvedType, BigDecimal unresolvedAmount) {
