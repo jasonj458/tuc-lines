@@ -173,11 +173,30 @@ public final class MockPaymentGateway implements PaymentService {
 
     @Override
     public boolean hasNoPaymentEffect(UUID id) throws BookingException {
+        return hasNoPaymentEffect(id, null, null, null);
+    }
+
+    @Override
+    public boolean hasNoPaymentEffect(UUID id, TransactionType type, PaymentMethodType method, BigDecimal amount)
+            throws BookingException {
         Objects.requireNonNull(id, "id");
         String reference = id.toString();
+        if (type == TransactionType.REFUND) {
+            RefundAttempt refund = refunds.get(id);
+            if (refund != null && refund.receipt != null && refund.receipt.status() == TransactionStatus.FAILED) {
+                return true;
+            }
+            return false;
+        }
         ChargeAttempt attempt = charges.get(id);
         if (attempt == null) {
-            return hasNoPelagosChargeEffect(reference, null) || hasNoErmisChargeEffect(reference, null);
+            if (method == PaymentMethodType.CARD) {
+                return hasNoPelagosChargeEffect(reference, amount);
+            }
+            if (method == PaymentMethodType.IRIS) {
+                return hasNoErmisChargeEffect(reference, amount);
+            }
+            return hasNoPelagosChargeEffect(reference, amount) || hasNoErmisChargeEffect(reference, amount);
         }
         var ledger = ledgers.computeIfAbsent(attempt.request.bookingCode(), ignored -> new Ledger());
         synchronized (ledger) {

@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.interfaces;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.Map;
@@ -8,6 +9,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.TransactionType;
 import gr.tuc.tuclines.model.users.AgencyRequestDetails;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 
@@ -16,7 +18,13 @@ import gr.tuc.tuclines.model.users.PaymentMethodType;
  */
 public interface BookingDAO {
     record CustomerRecovery(BookingRequest request, Hold hold, LocalDateTime priceValidUntil,
-            PaymentMethodType paymentMethod, UUID unresolvedAttempt) { }
+            PaymentMethodType paymentMethod, UUID unresolvedAttempt,
+            TransactionType unresolvedType, BigDecimal unresolvedAmount) {
+        public CustomerRecovery(BookingRequest request, Hold hold, LocalDateTime priceValidUntil,
+                PaymentMethodType paymentMethod, UUID unresolvedAttempt) {
+            this(request, hold, priceValidUntil, paymentMethod, unresolvedAttempt, null, null);
+        }
+    }
 
     record AgencyRecovery(String agencyRef, Hold hold, Map<Integer, String> passengers, Map<Integer, String> vehicles,
             Map<String, String> cabins, Set<String> withoutSeat) { }

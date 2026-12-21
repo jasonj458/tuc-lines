@@ -26,6 +26,7 @@ public final class SimulationController {
     private boolean started;
     private String scenarioId;
     private long revision;
+    private SwingWorker<?, ?> activeWorker;
     private volatile boolean stopRequested;
 
     public SimulationController(SimulationPanel view, SimulationRunner runner, LocalDate firstDate, LocalDate lastDate,
@@ -44,8 +45,10 @@ public final class SimulationController {
         revision++;
         stopRequested = true;
         loading = false;
-        running = false;
-        view.setRunning(false);
+        if (activeWorker != null) {
+            activeWorker.cancel(true);
+        }
+        view.setRunning(running);
     }
 
     public void open() {
@@ -99,12 +102,12 @@ public final class SimulationController {
                     return;
                 }
                 running = false;
+                started = false;
+                scenarioId = null;
+                view.setFrom(firstDate + "T00:00");
                 view.setRunning(false);
                 try {
                     get();
-                    started = false;
-                    scenarioId = null;
-                    view.setFrom(firstDate + "T00:00");
                     view.append("Η προσομοίωση επαναφέρθηκε.");
                 } catch (ExecutionException failure) {
                     view.append("Αποτυχία επαναφοράς: " + errorMessage(failure.getCause()));
@@ -144,7 +147,7 @@ public final class SimulationController {
         stopRequested = false;
         running = true;
         view.setRunning(true);
-        new SwingWorker<Void, String>() {
+        SwingWorker<Void, String> worker = new SwingWorker<>() {
             private volatile boolean startSucceeded = resume;
 
             @Override
@@ -154,7 +157,7 @@ public final class SimulationController {
                     startSucceeded = true;
                     publish("Έναρξη: " + from);
                 }
-                while (!stopRequested && SystemClock.getInstance().now().isBefore(to)) {
+                while (!stopRequested && !isCancelled() && SystemClock.getInstance().now().isBefore(to)) {
                     var events = runner.step();
                     publish("Ώρα προσομοίωσης: " + SystemClock.getInstance().now());
                     publish(events.toArray(String[]::new));
@@ -171,26 +174,35 @@ public final class SimulationController {
 
             @Override
             protected void done() {
-                if (revision != requestRevision) {
-                    return;
+                if (activeWorker == this) {
+                    activeWorker = null;
                 }
                 running = false;
-                view.setRunning(false);
                 if (startSucceeded) {
                     started = true;
                     scenarioId = request.scenario().id();
+                }
+                if (revision != requestRevision) {
+                    return;
+                }
+                view.setRunning(false);
+                if (startSucceeded) {
                     view.setFrom(SystemClock.getInstance().now().withMinute(0).withSecond(0).withNano(0).toString());
                 }
                 try {
                     get();
                     view.append(stopRequested ? "Η προσομοίωση σταμάτησε." : "Η προσομοίωση ολοκληρώθηκε.");
+                } catch (java.util.concurrent.CancellationException cancelled) {
+                    view.append("Η προσομοίωση σταμάτησε.");
                 } catch (ExecutionException failure) {
                     view.append("Σφάλμα προσομοίωσης: " + errorMessage(failure.getCause()));
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }
             }
-        }.execute();
+        };
+        activeWorker = worker;
+        worker.execute();
     }
 
     private static String errorMessage(Throwable failure) {

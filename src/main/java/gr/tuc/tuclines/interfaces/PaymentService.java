@@ -1,7 +1,9 @@
 package gr.tuc.tuclines.interfaces;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.TransactionType;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 
 /**
@@ -58,4 +60,9 @@ public interface PaymentService {
      * @throws BookingException αν ο πάροχος δεν απαντήσει
      */
     boolean hasNoPaymentEffect(UUID attemptId) throws BookingException;
+
+    default boolean hasNoPaymentEffect(UUID attemptId, TransactionType type, PaymentMethodType method,
+            BigDecimal amount) throws BookingException {
+        return hasNoPaymentEffect(attemptId);
+    }
 }

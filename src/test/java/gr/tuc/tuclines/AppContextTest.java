@@ -219,4 +219,47 @@ class AppContextTest {
         assertEquals("HNMS", env.get("TUC_WEATHER_PROVIDER"));
         assertEquals("secret", env.get("TUC_ADMIN_PASSWORD"));
     }
+
+    @Test
+    void notificationsAndAgencyRequestsPersistAcrossRestartAndPreventDuplicateSettlement() throws Exception {
+        var app = AppContext.create(storage, LEGACY, null);
+        var customer = (gr.tuc.tuclines.model.users.Customer) app.daos.getUserDAO().findById("P00001").orElseThrow();
+        var nSent = new Notification("N-SENT", ChannelType.EMAIL, "Εστάλη", NotificationStatus.SENT);
+        nSent.setCustomer(customer);
+        var nFailed = new Notification("N-FAIL", ChannelType.EMAIL, "Απέτυχε", NotificationStatus.FAILED);
+        nFailed.setCustomer(customer);
+        app.daos.getNotificationDAO().save("N-SENT", nSent);
+        app.daos.getNotificationDAO().save("N-FAIL", nFailed);
+
+        var agency = app.daos.getAgencyDAO().findAll().get(0);
+        var settlement1 = new gr.tuc.tuclines.model.users.AgencyRequest("REQ-S1",
+                gr.tuc.tuclines.model.users.AgencyRequestType.SETTLEMENT, java.math.BigDecimal.ONE,
+                java.time.LocalDateTime.of(2027, 7, 1, 10, 0),
+                gr.tuc.tuclines.model.users.AgencyRequestStatus.RECEIVED);
+        settlement1.setDetails(new gr.tuc.tuclines.model.users.AgencyRequestDetails(
+                null, null, null, null, 0, null, null, null, null,
+                new java.math.BigDecimal("100.00"), "PAY-REF-1", null));
+        agency.addRequest(settlement1);
+        var res1 = app.agencyRequests.process(List.of(settlement1));
+        assertEquals(gr.tuc.tuclines.interfaces.AgencyRequestResult.Status.ACCEPTED, res1.get(0).status());
+
+        var reopened = AppContext.create(storage, LEGACY, null);
+        assertEquals(NotificationStatus.SENT,
+                reopened.daos.getNotificationDAO().findById("N-SENT").orElseThrow().getStatus());
+        assertEquals(NotificationStatus.SENT,
+                reopened.daos.getNotificationDAO().findById("N-FAIL").orElseThrow().getStatus());
+
+        assertTrue(reopened.agencyRequests.process(List.of(settlement1)).isEmpty());
+
+        var settlementDupRef = new gr.tuc.tuclines.model.users.AgencyRequest("REQ-S2",
+                gr.tuc.tuclines.model.users.AgencyRequestType.SETTLEMENT, java.math.BigDecimal.ONE,
+                java.time.LocalDateTime.of(2027, 7, 1, 11, 0),
+                gr.tuc.tuclines.model.users.AgencyRequestStatus.RECEIVED);
+        settlementDupRef.setDetails(new gr.tuc.tuclines.model.users.AgencyRequestDetails(
+                null, null, null, null, 0, null, null, null, null,
+                new java.math.BigDecimal("100.00"), "PAY-REF-1", null));
+        reopened.daos.getAgencyDAO().findById(agency.getAgencyCode()).orElseThrow().addRequest(settlementDupRef);
+        var res2 = reopened.agencyRequests.process(List.of(settlementDupRef));
+        assertEquals(gr.tuc.tuclines.interfaces.AgencyRequestResult.Status.REJECTED, res2.get(0).status());
+    }
 }

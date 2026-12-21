@@ -124,6 +124,7 @@ public class AgencyRequestService {
 
     private final Map<String, Reservation> reservations = new HashMap<>();   // "AEGH/AEGH-0001" → δέσμευση
     private final Set<String> processed = new HashSet<>();                  // requestId που εκτελέστηκαν
+    private final Set<String> settledReferences = new HashSet<>();          // "AEGH/PAY-1" → αποφυγή διπλής πίστωσης
     private int nextCode = 1;
 
     public AgencyRequestService(DAOFactory daos, InventoryService inventory, PricingService pricing,
@@ -133,6 +134,18 @@ public class AgencyRequestService {
         this.pricing = Objects.requireNonNull(pricing, "pricing");
         this.refunds = Objects.requireNonNull(refunds, "refunds");
         this.priority = Objects.requireNonNull(priority, "priority");
+        for (AgencyRequest stored : daos.getAgencyRequestDAO().findAll()) {
+            processed.add(stored.getRequestId());
+            if (stored.getRequestType() == AgencyRequestType.SETTLEMENT
+                    && stored.getStatus() == AgencyRequestStatus.ACCEPTED
+                    && stored.getAgency() != null
+                    && stored.getDetails() != null
+                    && stored.getDetails().paymentReference() != null
+                    && !stored.getDetails().paymentReference().isBlank()) {
+                settledReferences.add(stored.getAgency().getAgencyCode()
+                        + "/" + stored.getDetails().paymentReference().strip());
+            }
+        }
         if (inventory instanceof TripInventoryService service) {
             for (Booking booking : daos.getBookingDAO().findAll()) {
                 daos.getBookingDAO().agencyRecovery(booking.getBookingCode())
@@ -204,6 +217,7 @@ public class AgencyRequestService {
         }
         reservations.values().removeIf(reservation -> reservation.booking == null);
         processed.clear();
+        settledReferences.clear();
     }
 
     /**
@@ -213,8 +227,10 @@ public class AgencyRequestService {
      */
     public synchronized List<AgencyRequestResult> process(List<AgencyRequest> requests) {
         List<AgencyRequest> fresh = new ArrayList<>();
+        Set<String> seenInBatch = new HashSet<>();
         for (AgencyRequest request : requests) {
-            if (processed.add(request.getRequestId())) {
+            String id = request.getRequestId();
+            if (!processed.contains(id) && seenInBatch.add(id)) {
                 fresh.add(request);
             }
         }
@@ -238,6 +254,7 @@ public class AgencyRequestService {
             request.setStatus(result.status() == AgencyRequestResult.Status.ACCEPTED
                     ? AgencyRequestStatus.ACCEPTED : AgencyRequestStatus.REJECTED);
             daos.getAgencyRequestDAO().save(request.getRequestId(), request);
+            processed.add(request.getRequestId());
             results.add(result);
         }
         return results;
@@ -523,7 +540,15 @@ public class AgencyRequestService {
         if (details.amount() == null || details.amount().signum() <= 0) {
             return rejected(request, "Μη έγκυρο ποσό εξόφλησης");
         }
+        String ref = details.paymentReference() == null ? null : details.paymentReference().strip();
+        String refKey = ref == null || ref.isEmpty() ? null : agency.getAgencyCode() + "/" + ref;
+        if (refKey != null && settledReferences.contains(refKey)) {
+            return rejected(request, "Ο κωδικός εξόφλησης έχει ήδη καταχωριστεί");
+        }
         addDebt(agency, details.amount().negate());     // υπερπληρωμή: αρνητική οφειλή = προπληρωμή (κανόνας 18)
+        if (refKey != null) {
+            settledReferences.add(refKey);
+        }
         return AgencyRequestResult.accepted(request.getRequestId(), null, details.amount().negate(), debt(agency),
                 now());
     }

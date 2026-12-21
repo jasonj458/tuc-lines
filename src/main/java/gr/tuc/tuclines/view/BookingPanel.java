@@ -72,6 +72,7 @@ public final class BookingPanel extends JPanel {
     private final JButton back = UiTheme.secondaryButton("Αποτελέσματα αναζήτησης");
     private final JButton reserve = UiTheme.primaryButton("Δέσμευση θέσεων");
     private final JButton pay = UiTheme.primaryButton("Πληρωμή και έκδοση");
+    private final JButton reconcile = UiTheme.secondaryButton("Έλεγχος συναλλαγής");
     private final JButton newSearchAfterIssue = UiTheme.secondaryButton("Νέα αναζήτηση");
     private final JButton viewMyBookingsAfterIssue = UiTheme.primaryButton("Οι κρατήσεις μου");
     private final JComboBox<String> method = UiTheme.styleComboBox(new JComboBox<>(new String[] {"Κάρτα", "IRIS"}));
@@ -103,6 +104,8 @@ public final class BookingPanel extends JPanel {
         back.setName("returnToResults");
         reserve.setName("reserveBooking");
         pay.setName("confirmBooking");
+        reconcile.setName("reconcilePayment");
+        reconcile.setVisible(false);
         newSearchAfterIssue.setName("newSearchAfterIssue");
         viewMyBookingsAfterIssue.setName("viewMyBookingsAfterIssue");
         method.setName("paymentMethod");
@@ -178,7 +181,7 @@ public final class BookingPanel extends JPanel {
         payment.add(paymentScroll, BorderLayout.CENTER);
         var methodLabel = UiTheme.hintLabel("Δοκιμαστικός τρόπος πληρωμής");
         methodLabel.setLabelFor(method);
-        payment.add(actions(methodLabel, method, pay), BorderLayout.SOUTH);
+        payment.add(actions(methodLabel, method, pay, reconcile), BorderLayout.SOUTH);
         stages.add(payment, PAYMENT);
 
         var issuedCard = UiTheme.cardPanel();
@@ -230,12 +233,17 @@ public final class BookingPanel extends JPanel {
             }
             try {
                 for (int i = 0; i < vehicles.getRowCount(); i++) {
+                    String plate = cellText(vehicles, i, 1);
+                    if (plate.isBlank()) {
+                        showMessage("Συμπλήρωσε πινακίδα για κάθε όχημα.");
+                        return;
+                    }
                     int driver = Integer.parseInt(cellText(vehicles, i, 2));
                     if (driver < 1 || driver > people.size()) {
                         throw new IllegalArgumentException("Invalid driver row");
                     }
                     cars.add(new VehicleRequest((VehicleCategory) vehicles.getValueAt(i, 0),
-                            cellText(vehicles, i, 1), driver - 1));
+                            plate, driver - 1));
                 }
             } catch (IllegalArgumentException invalid) {
                 showMessage("Συμπλήρωσε πινακίδα και αριθμό επιβάτη-οδηγού για κάθε όχημα.");
@@ -253,6 +261,10 @@ public final class BookingPanel extends JPanel {
     public void onPay(Consumer<PaymentMethodType> action) {
         pay.addActionListener(event -> action.accept(method.getSelectedIndex() == 0
                 ? PaymentMethodType.CARD : PaymentMethodType.IRIS));
+    }
+
+    public void onReconcile(Runnable action) {
+        reconcile.addActionListener(event -> action.run());
     }
 
     public void onBack(Runnable action) {
@@ -310,6 +322,7 @@ public final class BookingPanel extends JPanel {
         paymentDetails.setText(details.toString());
         paymentDetails.setCaretPosition(0);
         paymentAvailable = true;
+        reconcile.setVisible(false);
         setActiveStep(PAYMENT);
         layout.show(stages, PAYMENT);
         showMessage(" ");
@@ -328,7 +341,14 @@ public final class BookingPanel extends JPanel {
 
     public void showPaymentUnresolved() {
         paymentAvailable = false;
-        showMessage("Η κατάσταση πληρωμής είναι άγνωστη. Μην επαναλάβεις τη χρέωση.");
+        reconcile.setVisible(true);
+        showMessage("Η κατάσταση πληρωμής είναι άγνωστη. Πάτησε «Έλεγχος συναλλαγής» πριν ξαναπροσπαθήσεις.");
+    }
+
+    public void showReconciledForRetry() {
+        paymentAvailable = true;
+        reconcile.setVisible(false);
+        showMessage("Δεν έγινε χρέωση. Μπορείς να δοκιμάσεις ξανά την πληρωμή.");
     }
 
     public void showAlreadyIssued() {
@@ -350,6 +370,7 @@ public final class BookingPanel extends JPanel {
         back.setEnabled(!busy);
         reserve.setEnabled(!busy);
         pay.setEnabled(!busy && paymentAvailable);
+        reconcile.setEnabled(!busy && reconcile.isVisible());
         method.setEnabled(!busy && paymentAvailable);
         promoCode.setEnabled(!busy);
         passengerTable.setEnabled(!busy);

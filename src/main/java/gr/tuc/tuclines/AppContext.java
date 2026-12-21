@@ -107,6 +107,7 @@ public final class AppContext {
                 ChannelType.EMAIL, new SimulatedChannel(),
                 ChannelType.SMS, new SimulatedChannel(),
                 ChannelType.IN_APP, new SimulatedChannel()));
+        notifier.retryUnsent();
         notifier.watch(daos.getTripDAO());      // Observer: κάθε δρομολόγιο ειδοποιεί για τις αλλαγές του
         weather = new WeatherDisruptionService(daos.getTripDAO(), new StandardWeatherPolicy(SMALL_SHIPS),
                 notifier, bookings, CONFIG);

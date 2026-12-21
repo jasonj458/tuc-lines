@@ -115,7 +115,7 @@ final class AgencyRequestPayload {
         }
         // Το SimpleJson δίνει Long ή Double· το BigDecimal.valueOf κρατά τα ψηφία όπως γράφτηκαν.
         BigDecimal amount = (value instanceof Long whole ? BigDecimal.valueOf(whole)
-                : BigDecimal.valueOf(((Number) value).doubleValue())).setScale(2, RoundingMode.HALF_UP);
+                : new BigDecimal(value.toString())).setScale(2, RoundingMode.HALF_UP);
         return new AgencyRequestDetails(agencyRef, null, null, null, 0, null, null, null, null, amount,
                 MockReplies.text(item, "paymentReference"), null);
     }

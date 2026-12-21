@@ -131,12 +131,18 @@ class DesktopControllersTest {
         var agencies = new AgencyRequestService(daos, inventory, pricing, new StandardRefundPolicy(),
                 new ArrivalOrderPolicy());
         var scenarios = new FakeScenarioService(List.of(new ScenarioInfo("S1", "Βασικό σενάριο")));
-        WeatherService failingWeather = (from, to) -> {
-            throw new IllegalStateException("Απώλεια σύνδεσης");
-        };
-        var emptyAgencies = new FakeAgencyGateway();
+        WeatherService failingWeather = (from, to) -> List.of();
+        var failingAgencies = (gr.tuc.tuclines.interfaces.AgencyGateway) java.lang.reflect.Proxy.newProxyInstance(
+                gr.tuc.tuclines.interfaces.AgencyGateway.class.getClassLoader(),
+                new Class<?>[] {gr.tuc.tuclines.interfaces.AgencyGateway.class},
+                (proxy, method, args) -> {
+                    if ("fetchRequests".equals(method.getName())) {
+                        throw new IllegalStateException("Απώλεια σύνδεσης");
+                    }
+                    return null;
+                });
         var runner = new SimulationRunner(scenarios, failingWeather, weatherService, bookings,
-                daos.getTripDAO(), new SystemConfig(5, 3, 30), emptyAgencies, agencies);
+                daos.getTripDAO(), new SystemConfig(5, 3, 30), failingAgencies, agencies);
         var panel = onEdt(() -> new SimulationPanel(LocalDate.of(2027, 7, 5), LocalDate.of(2027, 7, 9)));
         var controller = new SimulationController(panel, runner, LocalDate.of(2027, 7, 5),
                 LocalDate.of(2027, 7, 9), () -> true);
@@ -210,6 +216,41 @@ class DesktopControllersTest {
         }, failingResume);
         onEdt(myBookings::close);
         assertFalse(queried.get());
+
+        // Εμφάνιση και έλεγχος συναλλαγής (reconcile) μετά από PAYMENT_UNRESOLVED
+        var reconciled = new AtomicBoolean();
+        BookingService unresolvedService = (BookingService) java.lang.reflect.Proxy.newProxyInstance(
+                BookingService.class.getClassLoader(), new Class<?>[] {BookingService.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "createBooking" -> new gr.tuc.tuclines.interfaces.PendingBooking("BK9", "cust",
+                            new gr.tuc.tuclines.interfaces.Hold("H9", "T101", LocalDateTime.now(),
+                                    LocalDateTime.now().plusMinutes(5)),
+                            new gr.tuc.tuclines.interfaces.PriceQuote(BigDecimal.TEN, BigDecimal.TEN,
+                                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                                    List.of(), List.of(), LocalDateTime.now().plusMinutes(5)));
+                    case "confirmBooking" -> throw new BookingException("Άγνωστη", Reason.PAYMENT_UNRESOLVED);
+                    case "reconcilePayment" -> {
+                        reconciled.set(true);
+                        yield null;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        var reconcilePanel = onEdt(BookingPanel::new);
+        var reconcileController = BookingController.withCustomerSupplier(reconcilePanel, unresolvedService, null,
+                t -> "T101", () -> "cust");
+        reconcilePanel.onReconcile(reconcileController::reconcile);
+        onEdt(() -> reconcileController.open(new TripSearchPanel.Selection("T101", "CHQ", "PIR",
+                LocalDate.of(2027, 7, 6))));
+        onEdt(() -> reconcileController.reserve(List.of(new gr.tuc.tuclines.interfaces.PassengerRequest(
+                "Μαρία Παππά", LocalDate.of(1990, 1, 1),
+                gr.tuc.tuclines.model.booking.PassengerCategory.ADULT, SeatCategory.DECK, null, null, "ID1")),
+                List.of()));
+        waitUntil(() -> onEdt(() -> find(reconcilePanel, "confirmBooking", JButton.class).isEnabled()));
+        onEdt(() -> reconcileController.confirm(gr.tuc.tuclines.model.users.PaymentMethodType.CARD));
+        waitUntil(() -> onEdt(() -> find(reconcilePanel, "reconcilePayment", JButton.class).isVisible()));
+        onEdt(() -> find(reconcilePanel, "reconcilePayment", JButton.class).doClick());
+        waitUntil(() -> reconciled.get()
+                && onEdt(() -> find(reconcilePanel, "confirmBooking", JButton.class).isEnabled()));
     }
 
     private static <T> T onEdt(java.util.concurrent.Callable<T> action) throws Exception {

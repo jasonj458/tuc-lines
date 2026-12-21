@@ -80,7 +80,8 @@ public final class DatePickerField extends JPanel {
             UiTheme.styleTextField(field);
         }
 
-        visibleMonth = YearMonth.from(initialDate != null ? initialDate : LocalDate.now());
+        visibleMonth = YearMonth.from(initialDate != null ? initialDate
+                : gr.tuc.tuclines.simulation.SystemClock.getInstance().now().toLocalDate());
 
         trigger = compact ? UiTheme.compactSecondaryButton("…", 3, 8) : UiTheme.secondaryButton("Ημερολόγιο");
         trigger.setName("openDatePicker");
@@ -195,7 +196,8 @@ public final class DatePickerField extends JPanel {
 
         todayButton.setName("todayDateButton");
         todayButton.setFocusable(false);
-        todayButton.addActionListener(event -> selectDate(LocalDate.now()));
+        todayButton.addActionListener(event -> selectDate(
+                gr.tuc.tuclines.simulation.SystemClock.getInstance().now().toLocalDate()));
 
         legendLabel.setFont(legendLabel.getFont().deriveFont(Font.PLAIN, 11f));
         legendLabel.setVisible(false);

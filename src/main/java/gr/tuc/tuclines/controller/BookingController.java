@@ -35,6 +35,7 @@ public final class BookingController {
     private final Supplier<String> customerSupplier;
     private TripSearchPanel.Selection trip;
     private PendingBooking pending;
+    private String unresolvedBookingCode;
     private boolean busy;
     private Runnable pendingBack;
     private final List<String> pendingExpiredCodes = new java.util.ArrayList<>();
@@ -146,13 +147,35 @@ public final class BookingController {
         }
         var booking = pending;
         var payment = new PaymentRequest(booking.bookingCode(), booking.quote().totalAmount(), method);
-        run("Επιβεβαίωση πληρωμής…",
+        String progress = method == PaymentMethodType.IRIS
+                ? "Αναμονή έγκρισης πληρωμής IRIS στην τράπεζα…"
+                : "Επιβεβαίωση πληρωμής…";
+        run(progress,
                 () -> bookings.confirmBooking(booking.bookingCode(), payment),
                 confirmation -> {
                     pending = null;
+                    unresolvedBookingCode = null;
                     view.showIssued(confirmation);
                 },
                 this::handlePaymentFailure, this::markPaymentUnresolved);
+    }
+
+    public void reconcile() {
+        if (busy || unresolvedBookingCode == null) {
+            return;
+        }
+        String code = unresolvedBookingCode;
+        run("Έλεγχος συναλλαγής με τον πάροχο…",
+                () -> {
+                    bookings.reconcilePayment(code);
+                    return null;
+                },
+                ignored -> {
+                    unresolvedBookingCode = null;
+                    view.showReconciledForRetry();
+                },
+                this::showFailure,
+                this::showUnexpectedFailure);
     }
 
     public void back(Consumer<TripSearchPanel.Selection> returnToResults) {
@@ -229,7 +252,9 @@ public final class BookingController {
     }
 
     private void markPaymentUnresolved() {
-        pending = null;
+        if (pending != null) {
+            unresolvedBookingCode = pending.bookingCode();
+        }
         view.showPaymentUnresolved();
     }
 

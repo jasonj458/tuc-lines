@@ -85,7 +85,11 @@ public class SalesEventReporter {
                 // Μόνιμο λάθος: το δρομολόγιο δεν υπάρχει στον server, η επανάληψη δεν βοηθά.
                 log.add("Δηλώσεις για άγνωστο δρομολόγιο: " + report.unknownSailing());
             }
-            outbox.clear();
+            if (report.isComplete(outbox.stream().map(SalesEvent::eventId).toList())) {
+                outbox.clear();
+            } else {
+                log.add("Μερική αποδοχή δηλώσεων πωλήσεων (" + report.stored() + "/" + outbox.size() + ").");
+            }
         } catch (IntegrationException failure) {
             log.add("Αποτυχία δήλωσης πωλήσεων (" + outbox.size() + " σε αναμονή): " + failure.getMessage());
         }
@@ -131,13 +135,24 @@ public class SalesEventReporter {
         if (booking.getStatus() == BookingStatus.EXPIRED || booking.getStatus() == BookingStatus.CANCELLED) {
             return units;
         }
+        java.util.Set<String> countedCabins = new java.util.HashSet<>();
         for (Ticket ticket : booking.getTickets()) {
             if (ticket.getStatus() == TicketStatus.CANCELLED) {
                 continue;
             }
-            String category = ticket instanceof VehicleTicket vehicle
-                    ? vehicleName(vehicle) : seatName(((PassengerTicket) ticket).getSeatCategory());
-            units.merge(category, 1, Integer::sum);
+            if (ticket instanceof VehicleTicket vehicle) {
+                units.merge(vehicleName(vehicle), 1, Integer::sum);
+                continue;
+            }
+            PassengerTicket passenger = (PassengerTicket) ticket;
+            if (passenger.getPassengerCategory() == gr.tuc.tuclines.model.booking.PassengerCategory.INFANT) {
+                continue;
+            }
+            String cabinTag = passenger.getSeatNumber();
+            if (cabinTag != null && cabinTag.startsWith("CABIN_") && !countedCabins.add(cabinTag)) {
+                continue;
+            }
+            units.merge(seatName(passenger.getSeatCategory()), 1, Integer::sum);
         }
         return units;
     }

@@ -181,6 +181,13 @@ class MockPaymentGatewayTest {
                 new PaymentRequest("BK1", new BigDecimal("40.0"), PaymentMethodType.IRIS), irisUnknownId));
         assertEquals(BookingException.Reason.PAYMENT_FAILED, irisFailure.reason());
         org.junit.jupiter.api.Assertions.assertTrue(irisFailure.getMessage().contains("πελάτη"));
+
+        org.junit.jupiter.api.Assertions.assertFalse(freshAfterRestart.hasNoPaymentEffect(
+                cardFailedId, gr.tuc.tuclines.model.booking.TransactionType.CHARGE,
+                PaymentMethodType.IRIS, new BigDecimal("40.00")));
+        org.junit.jupiter.api.Assertions.assertFalse(freshAfterRestart.hasNoPaymentEffect(
+                cardFailedId, gr.tuc.tuclines.model.booking.TransactionType.REFUND,
+                PaymentMethodType.CARD, new BigDecimal("40.00")));
     }
 
     private static String irisResponse(UUID reference, String status) {

@@ -73,6 +73,10 @@ public class TariffPricingService implements PricingService {
 
     @Override
     public PriceQuote quote(PricingRequest request) throws BookingException {
+        return quote(request, false);
+    }
+
+    PriceQuote quote(PricingRequest request, boolean splitCabins) throws BookingException {
         if (request == null) {
             throw invalid("Λείπει το αίτημα τιμολόγησης.");
         }
@@ -89,16 +93,16 @@ public class TariffPricingService implements PricingService {
         BigDecimal portFee = money(route.getDeparturePort().getPortFee());
         DiscountRule promo = findPromo(request.promoCode());
 
-        // 1. Ναύλος και έκπτωση κάθε επιβάτη.
-        List<BigDecimal> fares = new ArrayList<>();
+        // 1. Ναύλος και έκπτωση κάθε επιβάτη (οι καμπίνες πελατών μοιράζονται ανά καμπίνα).
+        List<BigDecimal> fares = splitCabins
+                ? splitCabinFares(request.passengers(), route, tariffs, season, departureDate)
+                : baseFares(request.passengers(), route, tariffs, season, departureDate);
         List<BigDecimal> discounts = new ArrayList<>();
         boolean group = request.passengers().size() >= 10;
-        for (PassengerRequest passenger : request.passengers()) {
-            requireAgeFitsCategory(passenger, departureDate);
+        for (int i = 0; i < request.passengers().size(); i++) {
+            PassengerRequest passenger = request.passengers().get(i);
             RouteTariff tariff = tariff(route, tariffs, TariffCategoryType.SEAT, passenger.seatCategory().name(), season);
-            BigDecimal fare = money(tariff.getBasePrice());
-            fares.add(fare);
-            discounts.add(passengerDiscount(passenger, tariff, promo, fare, group));
+            discounts.add(passengerDiscount(passenger, tariff, promo, fares.get(i), group));
         }
 
         // 2. BR-19: σταθερό κουπόνι μία φορά ανά κράτηση, μοιρασμένο αναλογικά.
@@ -137,6 +141,59 @@ public class TariffPricingService implements PricingService {
         BigDecimal total = fareTotal.subtract(discountTotal).add(portFeeTotal).add(serviceFeeTotal);
         return new PriceQuote(total, fareTotal, discountTotal, portFeeTotal, serviceFeeTotal,
                 passengerLines, vehicleLines, SystemClock.getInstance().now().plusMinutes(PRICE_LOCK_MINUTES));
+    }
+
+    static int cabinBerths(SeatCategory category) {
+        return switch (category) {
+            case CABIN_2_BED -> 2;
+            case CABIN_4_BED -> 4;
+            default -> 1;
+        };
+    }
+
+    private static List<BigDecimal> baseFares(List<PassengerRequest> passengers, Route route,
+            List<RouteTariff> tariffs, Season season, LocalDate departureDate) throws BookingException {
+        List<BigDecimal> baseFares = new ArrayList<>(passengers.size());
+        for (PassengerRequest passenger : passengers) {
+            requireAgeFitsCategory(passenger, departureDate);
+            RouteTariff tariff = tariff(route, tariffs, TariffCategoryType.SEAT, passenger.seatCategory().name(), season);
+            baseFares.add(money(tariff.getBasePrice()));
+        }
+        return baseFares;
+    }
+
+    private static List<BigDecimal> splitCabinFares(List<PassengerRequest> passengers, Route route,
+            List<RouteTariff> tariffs, Season season, LocalDate departureDate) throws BookingException {
+        List<BigDecimal> baseFares = new ArrayList<>(passengers.size());
+        Map<SeatCategory, List<Integer>> cabinOccupants = new java.util.EnumMap<>(SeatCategory.class);
+        for (int i = 0; i < passengers.size(); i++) {
+            PassengerRequest passenger = passengers.get(i);
+            requireAgeFitsCategory(passenger, departureDate);
+            RouteTariff tariff = tariff(route, tariffs, TariffCategoryType.SEAT, passenger.seatCategory().name(), season);
+            baseFares.add(money(tariff.getBasePrice()));
+            if (passenger.category() != PassengerCategory.INFANT && cabinBerths(passenger.seatCategory()) > 1) {
+                cabinOccupants.computeIfAbsent(passenger.seatCategory(), ignored -> new ArrayList<>()).add(i);
+            }
+        }
+        for (Map.Entry<SeatCategory, List<Integer>> entry : cabinOccupants.entrySet()) {
+            int berths = cabinBerths(entry.getKey());
+            List<Integer> indices = entry.getValue();
+            for (int start = 0; start < indices.size(); start += berths) {
+                int end = Math.min(start + berths, indices.size());
+                int count = end - start;
+                if (count <= 1) {
+                    continue;
+                }
+                BigDecimal cabinFare = baseFares.get(indices.get(start));
+                BigDecimal share = cabinFare.divide(BigDecimal.valueOf(count), 2, RoundingMode.DOWN);
+                BigDecimal remainder = cabinFare.subtract(share.multiply(BigDecimal.valueOf(count)));
+                for (int j = start; j < end; j++) {
+                    BigDecimal owed = j == end - 1 ? share.add(remainder) : share;
+                    baseFares.set(indices.get(j), owed);
+                }
+            }
+        }
+        return baseFares;
     }
 
     /** BR-01: υψηλή περίοδος 1/6–30/9, με βάση την ημερομηνία αναχώρησης. */

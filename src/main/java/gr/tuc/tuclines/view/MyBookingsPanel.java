@@ -818,7 +818,11 @@ public final class MyBookingsPanel extends JPanel {
     }
 
     private PassengerTicket selectedActivePassengerTicket() {
-        int row = ticketsTable.getSelectedRow();
+        int viewRow = ticketsTable.getSelectedRow();
+        if (viewRow < 0) {
+            return null;
+        }
+        int row = ticketsTable.convertRowIndexToModel(viewRow);
         if (row < 0 || row >= currentTickets.size()) {
             return null;
         }

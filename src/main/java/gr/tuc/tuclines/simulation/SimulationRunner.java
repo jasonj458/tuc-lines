@@ -162,7 +162,7 @@ public class SimulationRunner {
                 }
             });
             return true;
-        } catch (IntegrationException failure) {
+        } catch (IntegrationException | RuntimeException failure) {
             events.add("Αποτυχία υπηρεσίας καιρού: " + failure.getMessage());
             return false;
         }
@@ -216,7 +216,11 @@ public class SimulationRunner {
         }
         try {
             ResultsReport report = agencyGateway.postResults(List.copyOf(outbox));
-            outbox.clear();             // ο server τα παρέλαβε· τυχόν λάθη ανά εγγραφή δεν διορθώνονται με επανάληψη
+            if (report.isComplete(outbox.size())) {
+                outbox.clear();
+            } else {
+                events.add("Μερική αποδοχή αποτελεσμάτων πρακτορείων (" + report.stored() + "/" + outbox.size() + ")");
+            }
             if (!report.unknownRequestIds().isEmpty() || !report.errors().isEmpty()) {
                 events.add("Αποτελέσματα πρακτορείων με προβλήματα: " + report.unknownRequestIds() + " " + report.errors());
             }

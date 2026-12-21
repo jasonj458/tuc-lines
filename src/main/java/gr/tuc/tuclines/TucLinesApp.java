@@ -119,6 +119,7 @@ public final class TucLinesApp {
                 (code, hold) -> context.bookings.abandonPendingBooking(code), liveRouteCode, context::getCurrentUser);
         bookingPanel.onReserve((people, vehicles) -> booking.reserve(people, vehicles, bookingPanel.promoCode()));
         bookingPanel.onPay(booking::confirm);
+        bookingPanel.onReconcile(booking::reconcile);
 
         var myBookingsPanel = new MyBookingsPanel();
         var myBookings = new MyBookingsController(myBookingsPanel, context.bookingQueries, context.bookings);

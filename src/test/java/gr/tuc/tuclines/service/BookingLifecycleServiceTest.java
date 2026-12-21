@@ -853,4 +853,31 @@ class BookingLifecycleServiceTest {
         // Το κλειδωμένο ναύλο παραμένει 40,00 € (χωρίς αναδρομική αύξηση στα 60,00 €).
         assertEquals(euros("54.00"), service.cancellationCharge(pending.bookingCode(), cancelled));
     }
+
+    @Test
+    void customerWholeCabinSplitsFareConsumesOneUnitAndCancelsTogetherWhileInfantTakesNoSeat() throws BookingException {
+        PendingBooking cabinBooking = book(
+                ServiceFixtures.adult("Ενήλικας Α", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.adult("Ενήλικας Β", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.passenger("Βρέφος", gr.tuc.tuclines.model.booking.PassengerCategory.INFANT,
+                        SeatCategory.DECK));
+        // 1 καμπίνα (120 € μοιρασμένα σε 60+60) + 0 € βρέφος + 3*(2+1.50)=10.50 -> 130.50 €
+        assertEquals(euros("130.50"), cabinBooking.quote().totalAmount());
+        assertEquals(0, daos.getTripDAO().findById("T1").orElseThrow()
+                .getShip().getSeatCapacities().stream()
+                .filter(c -> c.getSeatCategory() == SeatCategory.CABIN_2_BED)
+                .findFirst().orElseThrow().getTotalSeats() - 1);
+        assertEquals(3, freeDeck());
+
+        service.confirmBooking(cabinBooking.bookingCode(),
+                new PaymentRequest(cabinBooking.bookingCode(), cabinBooking.quote().totalAmount(),
+                        PaymentMethodType.CARD));
+        var booking = stored(cabinBooking.bookingCode());
+        String firstCabinTicket = booking.getTickets().get(0).getTicketNumber();
+        service.cancelBooking(cabinBooking.bookingCode(), List.of(firstCabinTicket));
+
+        assertEquals(TicketStatus.CANCELLED, booking.getTickets().get(0).getStatus());
+        assertEquals(TicketStatus.CANCELLED, booking.getTickets().get(1).getStatus());
+        assertEquals(TicketStatus.ACTIVE, booking.getTickets().get(2).getStatus());
+    }
 }

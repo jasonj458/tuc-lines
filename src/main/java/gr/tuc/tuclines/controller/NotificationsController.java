@@ -17,6 +17,7 @@ public final class NotificationsController {
 
     private SwingWorker<?, ?> activeWorker;
     private boolean closed;
+    private long revision;
 
     public NotificationsController(NotificationsPanel view, NotificationQueryService notifications) {
         this.view = Objects.requireNonNull(view, "view");
@@ -25,6 +26,7 @@ public final class NotificationsController {
 
     public void open() {
         closed = false;
+        revision++;
         view.clear();
         refresh();
     }
@@ -33,6 +35,7 @@ public final class NotificationsController {
         if (activeWorker != null) {
             return;
         }
+        long requestRevision = revision;
         view.setBusy(true);
         view.showLoading("Ανάκτηση ειδοποιήσεων…");
         SwingWorker<List<NotificationView>, Void> worker = new SwingWorker<>() {
@@ -46,7 +49,7 @@ public final class NotificationsController {
                 if (activeWorker == this) {
                     activeWorker = null;
                 }
-                if (closed || isCancelled()) {
+                if (closed || isCancelled() || revision != requestRevision) {
                     return;
                 }
                 view.setBusy(false);
@@ -69,6 +72,7 @@ public final class NotificationsController {
 
     public void close() {
         closed = true;
+        revision++;
         if (activeWorker != null) {
             activeWorker.cancel(true);
             activeWorker = null;

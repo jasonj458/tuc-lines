@@ -27,8 +27,9 @@ import gr.tuc.tuclines.interfaces.UserDAO;
  * προγράμματος και αλλάζει ο διαχειριστής: {@code ports.json}, {@code ships.json},
  * {@code routes.json}, {@code users.json}, {@code agencies.json}.</p>
  *
- * <p>Οι κρατήσεις και τα δρομολόγια διατηρούνται στο {@code bookings.json} και στο {@code trips.json}.
- * Τα εισερχόμενα αιτήματα, οι ειδοποιήσεις και οι εκκρεμείς κλήσεις μιας εκτέλεσης μένουν στη μνήμη.</p>
+ * <p>Οι κρατήσεις, τα δρομολόγια, τα αιτήματα πρακτορείων και οι ειδοποιήσεις διατηρούνται σε
+ * {@code bookings.json}, {@code trips.json}, {@code agency-requests.json} και {@code notifications.json}.
+ * Οι εκκρεμείς κλήσεις μιας εκτέλεσης μένουν στη μνήμη.</p>
  *
  * <p>Τα DAO δημιουργούνται με τη σειρά των σχέσεων: πρώτα λιμάνια και πλοία, μετά οι γραμμές
  * και οι χρήστες που δείχνουν σε αυτά.</p>
@@ -42,6 +43,8 @@ public final class JsonDAOFactory extends DAOFactory {
     private final AgencyDAO agencyDAO;
     private final TripDAO tripDAO;
     private final BookingDAO bookingDAO;
+    private final AgencyRequestDAO agencyRequestDAO;
+    private final NotificationDAO notificationDAO;
     private final JsonSnapshots<ClockSnapshot> clock;
     private final InMemoryDAOFactory runtime = new InMemoryDAOFactory();
 
@@ -62,6 +65,8 @@ public final class JsonDAOFactory extends DAOFactory {
         agencyDAO = new JsonAgencyDAO(folder.resolve("agencies.json"));
         tripDAO = new JsonTripDAO(folder.resolve("trips.json"), routeDAO, shipDAO);
         bookingDAO = new JsonBookingDAO(folder.resolve("bookings.json"), tripDAO, userDAO, agencyDAO);
+        agencyRequestDAO = new JsonAgencyRequestDAO(folder.resolve("agency-requests.json"), agencyDAO, bookingDAO);
+        notificationDAO = new JsonNotificationDAO(folder.resolve("notifications.json"), userDAO, agencyDAO, tripDAO);
         clock = new JsonSnapshots<>(folder.resolve("clock.json"), ClockSnapshot.class, ignored -> "simulation");
     }
 
@@ -116,12 +121,12 @@ public final class JsonDAOFactory extends DAOFactory {
 
     @Override
     public AgencyRequestDAO getAgencyRequestDAO() {
-        return runtime.getAgencyRequestDAO();
+        return agencyRequestDAO;
     }
 
     @Override
     public NotificationDAO getNotificationDAO() {
-        return runtime.getNotificationDAO();
+        return notificationDAO;
     }
 
     @Override

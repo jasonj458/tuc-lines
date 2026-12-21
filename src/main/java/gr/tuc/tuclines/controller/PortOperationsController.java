@@ -24,8 +24,13 @@ public final class PortOperationsController {
     public void open() {
         try {
             view.setAssignedPort(operations.assignedPortCode());
-        } catch (RuntimeException ignored) {
+            view.setBusy(false);
+        } catch (RuntimeException failure) {
             view.setAssignedPort(null);
+            view.setBusy(true);
+            String msg = failure.getMessage() == null || failure.getMessage().isBlank()
+                    ? "Αδυναμία φόρτωσης λιμανιού." : failure.getMessage();
+            view.showResult(msg);
         }
     }
 
