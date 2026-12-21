@@ -37,10 +37,14 @@ import javax.swing.table.JTableHeader;
 import gr.tuc.tuclines.interfaces.AccountService;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.TicketStatus;
+import gr.tuc.tuclines.model.booking.TransactionStatus;
+import gr.tuc.tuclines.model.booking.TransactionType;
 import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.network.VehicleCategory;
 import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.model.operations.ExternalService;
 import gr.tuc.tuclines.model.operations.NotificationStatus;
+import gr.tuc.tuclines.model.operations.ServiceCallStatus;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 
 /** Κοινά οπτικά στοιχεία, τυπογραφία και ελληνικές μορφοποιήσεις για τις οθόνες Swing. */
@@ -465,5 +469,95 @@ public final class UiTheme {
             case PORT_STAFF -> "Προσωπικό Λιμένα";
             case ADMIN -> "Διαχειριστής";
         };
+    }
+
+    public static String tripStatusLabel(String status) {
+        if (status == null) {
+            return "";
+        }
+        return switch (status) {
+            case "SCHEDULED" -> "Προγραμματισμένο";
+            case "CHECK_IN_OPEN" -> "Check-in ανοιχτό";
+            case "CHECK_IN_CLOSED" -> "Check-in κλειστό";
+            case "DELAYED" -> "Με καθυστέρηση";
+            case "DEPARTED" -> "Αναχώρησε";
+            case "COMPLETED" -> "Ολοκληρώθηκε";
+            case "CANCELLED" -> "Ακυρωμένο";
+            default -> status;
+        };
+    }
+
+    public static String transactionTypeLabel(TransactionType type) {
+        if (type == null) {
+            return "";
+        }
+        return switch (type) {
+            case CHARGE -> "Χρέωση";
+            case REFUND -> "Επιστροφή";
+            case REVERSAL -> "Αντιλογισμός";
+            case WALLET_DEBIT -> "Χρέωση wallet";
+            case WALLET_CREDIT -> "Πίστωση wallet";
+            case SETTLEMENT -> "Εξόφληση";
+        };
+    }
+
+    public static String transactionStatusLabel(TransactionStatus status) {
+        if (status == null) {
+            return "";
+        }
+        return switch (status) {
+            case PENDING -> "Σε εκκρεμότητα";
+            case SUCCEEDED -> "Επιτυχής";
+            case FAILED -> "Αποτυχία";
+        };
+    }
+
+    public static String externalServiceLabel(ExternalService service) {
+        if (service == null) {
+            return "";
+        }
+        return switch (service) {
+            case PAYMENT_GATEWAY -> "Πάροχος πληρωμών";
+            case WEATHER_SERVICE -> "Υπηρεσία καιρού";
+            case AGENCY_SERVICE -> "Υπηρεσία πρακτορείων";
+        };
+    }
+
+    public static String serviceCallStatusLabel(ServiceCallStatus status) {
+        if (status == null) {
+            return "";
+        }
+        return switch (status) {
+            case PENDING -> "Εκκρεμής";
+            case RETRYING -> "Επανάληψη";
+            case SUCCEEDED -> "Ολοκληρώθηκε";
+            case ABANDONED -> "Εγκαταλείφθηκε";
+        };
+    }
+
+    public static String salesCategoryLabel(String category) {
+        if (category == null || category.isBlank()) {
+            return "";
+        }
+        try {
+            return seatCategoryLabel(SeatCategory.valueOf(category));
+        } catch (IllegalArgumentException ignored) {
+            try {
+                return vehicleCategoryLabel(VehicleCategory.valueOf(category));
+            } catch (IllegalArgumentException ignoredVehicle) {
+                return category;
+            }
+        }
+    }
+
+    public static String formatDateTimeOrRaw(String value) {
+        if (value == null || value.isBlank()) {
+            return "—";
+        }
+        try {
+            return formatDateTime(LocalDateTime.parse(value));
+        } catch (RuntimeException ignored) {
+            return value;
+        }
     }
 }

@@ -88,6 +88,13 @@ public final class AuthPanel extends JPanel {
         authStatus.setForeground(UiTheme.TEXT_SECONDARY);
 
         loginSubmit.addActionListener(e -> submitLogin());
+        loginUsername.addActionListener(e -> {
+            if (loginPassword.getPassword().length == 0) {
+                loginPassword.requestFocusInWindow();
+            } else {
+                submitLogin();
+            }
+        });
         loginPassword.addActionListener(e -> submitLogin());
         switchToRegister.addActionListener(e -> showRegister());
 

@@ -984,7 +984,9 @@ public class BookingLifecycleService implements BookingService {
                     tickets.add(p);
                     PassengerCategory cat = p == target ? newCategory : p.getPassengerCategory();
                     String doc = p == target ? discountDoc : p.getDiscountDocumentNumber();
-                    LocalDate dob = p == target ? syntheticBirthDate(cat, depDate) : before.dateOfBirth();
+                    LocalDate realDob = p.getDateOfBirth() != null ? p.getDateOfBirth()
+                            : (before != null ? before.dateOfBirth() : null);
+                    LocalDate dob = realDob != null ? realDob : syntheticBirthDate(cat, depDate);
                     passengers.add(new PassengerRequest(p.getFullName(), dob, cat, p.getSeatCategory(), doc,
                             before.specialNeeds()));
                 }
@@ -1721,6 +1723,9 @@ public class BookingLifecycleService implements BookingService {
         CustomerBookingBuilder builder = new CustomerBookingBuilder();
         builder.forCustomer(customer).withBookingCode(code).forTrip(trip);
         builder.withSystemConfig(config);
+        LocalDateTime salesClose = trip.getDepartureDateTime().minusMinutes(
+                request.vehicles().isEmpty() ? config.getPassengerSalesCloseMinutes() : config.getVehicleSalesCloseMinutes());
+        builder.withMaxExpiresAt(salesClose);
         if (pricing instanceof TariffPricingService tariffs) {
             builder.withPromoCode(tariffs.findPromo(request.promoCode()));
         }
@@ -1739,6 +1744,12 @@ public class BookingLifecycleService implements BookingService {
         }
         try {
             Booking built = builder.build();
+            int paxIdx = 0;
+            for (Ticket t : built.getTickets()) {
+                if (t instanceof PassengerTicket pt && paxIdx < request.passengers().size()) {
+                    pt.setDateOfBirth(request.passengers().get(paxIdx++).dateOfBirth());
+                }
+            }
             assignCabinTags(built);
             assignNumberedSeats(built);
             return built;
@@ -1775,11 +1786,16 @@ public class BookingLifecycleService implements BookingService {
             return;
         }
         java.util.Set<String> occupied = new java.util.HashSet<>();
+        LocalDateTime now = SystemClock.getInstance().now();
         for (Booking existing : bookings.findAll()) {
             if (!existing.getTrip().equals(booking.getTrip())) {
                 continue;
             }
             if (existing.getStatus() != BookingStatus.PENDING && existing.getStatus() != BookingStatus.CONFIRMED) {
+                continue;
+            }
+            if (existing.getStatus() == BookingStatus.PENDING
+                    && existing.getExpiresAt() != null && now.isAfter(existing.getExpiresAt())) {
                 continue;
             }
             for (Ticket t : existing.getTickets()) {
@@ -1796,26 +1812,10 @@ public class BookingLifecycleService implements BookingService {
             allSeats.add((idx / cols.length + 1) + "" + cols[idx % cols.length]);
         }
         int needed = targets.size();
-        int runStart = -1;
-        int runLen = 0;
-        for (int i = 0; i < allSeats.size(); i++) {
-            if (!occupied.contains(allSeats.get(i))) {
-                if (runStart < 0) {
-                    runStart = i;
-                }
-                runLen++;
-                if (runLen == needed) {
-                    for (int k = 0; k < needed; k++) {
-                        String label = allSeats.get(runStart + k);
-                        targets.get(k).setSeatNumber(label);
-                        occupied.add(label);
-                    }
-                    return;
-                }
-            } else {
-                runStart = -1;
-                runLen = 0;
-            }
+        // Προτίμηση διαδοχικών θέσεων στην ίδια σειρά (FR-18) πριν τη γραμμική συνέχεια μεταξύ σειρών.
+        if (assignConsecutiveRun(allSeats, occupied, targets, needed, cols.length, true)
+                || assignConsecutiveRun(allSeats, occupied, targets, needed, cols.length, false)) {
+            return;
         }
         int assigned = 0;
         for (String label : allSeats) {
@@ -1827,6 +1827,34 @@ public class BookingLifecycleService implements BookingService {
                 }
             }
         }
+    }
+
+    private static boolean assignConsecutiveRun(List<String> allSeats, java.util.Set<String> occupied,
+            List<PassengerTicket> targets, int needed, int colsPerRow, boolean sameRowOnly) {
+        int runStart = -1;
+        int runLen = 0;
+        for (int i = 0; i < allSeats.size(); i++) {
+            if (!occupied.contains(allSeats.get(i))) {
+                if (runStart < 0 || (sameRowOnly && i / colsPerRow != (i - 1) / colsPerRow)) {
+                    runStart = i;
+                    runLen = 1;
+                } else {
+                    runLen++;
+                }
+                if (runLen == needed) {
+                    for (int k = 0; k < needed; k++) {
+                        String label = allSeats.get(runStart + k);
+                        targets.get(k).setSeatNumber(label);
+                        occupied.add(label);
+                    }
+                    return true;
+                }
+            } else {
+                runStart = -1;
+                runLen = 0;
+            }
+        }
+        return false;
     }
 
     private static Map<PassengerTicket, String> cabinAssignments(List<Ticket> tickets,

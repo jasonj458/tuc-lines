@@ -243,6 +243,14 @@ public class SimulationRunner {
         for (String recovered : weather.retryFailedRefunds()) {
             events.add("Επαναληπτική επιστροφή ακυρωμένου δρομολογίου " + recovered);
         }
+        if (agencyRequests != null) {
+            for (Trip trip : allTrips) {
+                if (trip.getStatus() == TripStatus.CANCELLED) {
+                    agencyRequests.tripCancelled(trip)
+                            .forEach(code -> events.add("Ακύρωση κράτησης πρακτορείου " + code + " λόγω καιρού"));
+                }
+            }
+        }
         bookings.reconcileOutstandingCharges();
         if (salesReporter != null) {
             events.addAll(salesReporter.report());         // μετά τις λήξεις, ώστε να δηλωθούν κι αυτές
@@ -257,7 +265,6 @@ public class SimulationRunner {
             FetchWindow window = FetchWindow.since(lastWeatherFetch, now);     // το πολύ 336 ώρες πίσω
             Map<String, WeatherDecision.Action> decisions =
                     weather.applyBulletins(weatherService.fetchBulletins(window.from(), window.to()));
-            lastWeatherFetch = now;     // μόνο μετά από επιτυχία: αλλιώς το επόμενο βήμα ξαναζητά τα ίδια δελτία
             weather.setWeatherKnown(true);
             decisions.forEach((tripCode, action) -> {
                 events.add("Καιρός: " + tripCode + " → " + action);
@@ -266,6 +273,7 @@ public class SimulationRunner {
                             .forEach(code -> events.add("Ακύρωση κράτησης πρακτορείου " + code + " λόγω καιρού")));
                 }
             });
+            lastWeatherFetch = now;     // μόνο μετά την ολοκλήρωση και της ακύρωσης πρακτορείων
             return true;
         } catch (IntegrationException | RuntimeException failure) {
             weather.setWeatherKnown(false);

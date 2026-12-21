@@ -1621,9 +1621,16 @@ public class AgencyRequestService {
             return null;
         }
         if ("CANCEL".equals(resume.kind()) && !cancelApplied(resume)
-                && resume.bookingCode() != null
-                && daos.getBookingDAO().findById(resume.bookingCode()).isPresent()) {
-            return null;
+                && resume.bookingCode() != null) {
+            if (daos.getBookingDAO().findById(resume.bookingCode()).isPresent()) {
+                return null;
+            }
+            reservations.values().stream()
+                    .filter(r -> resume.bookingCode().equals(r.bookingCode)
+                            || (resume.agencyRef() != null && resume.agencyRef().equals(r.agencyRef)))
+                    .toList()
+                    .forEach(this::releaseQuietly);
+            daos.getBookingDAO().deleteAgencyHold(resume.bookingCode());
         }
         repairWallet(agency, resume);
         if ("SETTLEMENT".equals(resume.kind())) {
@@ -1713,7 +1720,12 @@ public class AgencyRequestService {
         }
         Booking booking = daos.getBookingDAO().findById(intent.bookingCode()).orElse(null);
         if (booking == null) {
-            return true;
+            boolean stillHeld = reservations.values().stream().anyMatch(r ->
+                    intent.bookingCode().equals(r.bookingCode)
+                    || (intent.agencyRef() != null && intent.agencyRef().equals(r.agencyRef)))
+                    || daos.getBookingDAO().agencyHolds().stream().anyMatch(h ->
+                    intent.bookingCode().equals(h.bookingCode()));
+            return !stillHeld;
         }
         if (intent.ticketNumbers() == null || intent.ticketNumbers().isEmpty()) {
             return booking.getTickets().stream().noneMatch(ticket -> ticket.getStatus() == TicketStatus.ACTIVE);

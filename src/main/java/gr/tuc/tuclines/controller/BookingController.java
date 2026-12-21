@@ -280,10 +280,12 @@ public final class BookingController {
             pendingBack = () -> back(returnToResults);
             return;
         }
-        if (pending == null) {
+        if (pending == null || unresolvedBookingCode != null) {
             unresolvedBookingCode = null;
             resumedSelectionMapper = null;
             resumedFailureHandler = null;
+            pending = null;
+            view.showMessage(" ");
             returnToResults.accept(trip);
             return;
         }
@@ -307,7 +309,7 @@ public final class BookingController {
                 ignored -> leave.run(),
                 failure -> {
                     switch (failure.reason()) {
-                        case HOLD_EXPIRED, HOLD_NOT_FOUND, BOOKING_NOT_FOUND -> leave.run();
+                        case HOLD_EXPIRED, HOLD_NOT_FOUND, BOOKING_NOT_FOUND, PAYMENT_UNRESOLVED -> leave.run();
                         default -> showFailure(failure);
                     }
                 },

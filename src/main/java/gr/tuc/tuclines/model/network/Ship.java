@@ -18,7 +18,7 @@ public class Ship {
     public Ship(String shipId, String name, Duration gettingReadyTime) {
         this.shipId = Require.text(shipId, "shipId");
         this.name = Require.text(name, "name");
-        this.gettingReadyTime = Require.present(gettingReadyTime, "gettingReadyTime");
+        this.gettingReadyTime = requireNonNegative(gettingReadyTime);
     }
 
     public String getShipId() {
@@ -38,7 +38,15 @@ public class Ship {
     }
 
     public void setGettingReadyTime(Duration gettingReadyTime) {
-        this.gettingReadyTime = Require.present(gettingReadyTime, "gettingReadyTime");
+        this.gettingReadyTime = requireNonNegative(gettingReadyTime);
+    }
+
+    private static Duration requireNonNegative(Duration duration) {
+        Duration present = Require.present(duration, "gettingReadyTime");
+        if (present.isNegative()) {
+            throw new IllegalArgumentException("gettingReadyTime must not be negative");
+        }
+        return present;
     }
 
     public List<ShipSeatCapacity> getSeatCapacities() {

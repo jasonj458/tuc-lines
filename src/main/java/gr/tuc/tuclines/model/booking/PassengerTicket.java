@@ -2,6 +2,7 @@ package gr.tuc.tuclines.model.booking;
 
 import gr.tuc.tuclines.model.network.SeatCategory;
 
+import java.time.LocalDate;
 import java.util.Objects;
 
 /** Εισιτήριο επιβάτη (Σχ. 8.3). */
@@ -14,6 +15,7 @@ public class PassengerTicket extends Ticket {
     private String specialNeeds;                // [0..1]
     private SeatCategory seatCategory;          // αλλάζει με αλλαγή κατηγορίας (UC-17)
     private String seatNumber;                  // [0..1]
+    private LocalDate dateOfBirth;              // προαιρετική ημερομηνία γέννησης για έλεγχο ηλικίας (BR-14)
 
     // PassengerTicket 0..* -- 0..1 DiscountRule «applies»
     private DiscountRule discountRule;
@@ -43,6 +45,7 @@ public class PassengerTicket extends Ticket {
     public void setDiscountDocumentNumber(String number) { this.discountDocumentNumber = number; }
     public void setSpecialNeeds(String specialNeeds) { this.specialNeeds = specialNeeds; }
     public void setDiscountRule(DiscountRule discountRule) { this.discountRule = discountRule; }
+    public void setDateOfBirth(LocalDate dateOfBirth) { this.dateOfBirth = dateOfBirth; }
 
     public String getFullName() { return fullName; }
     public String getIdDocument() { return idDocument; }
@@ -52,4 +55,5 @@ public class PassengerTicket extends Ticket {
     public SeatCategory getSeatCategory() { return seatCategory; }
     public String getSeatNumber() { return seatNumber; }
     public DiscountRule getDiscountRule() { return discountRule; }
+    public LocalDate getDateOfBirth() { return dateOfBirth; }
 }

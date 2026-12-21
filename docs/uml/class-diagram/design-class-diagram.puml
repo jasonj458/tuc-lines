@@ -22,6 +22,8 @@ package "Desktop MVC" {
   class PortOperationsController
   class SimulationPanel
   class SimulationController
+  class AdminOperationsPanel
+  class AdminOperationsController
   class TucLinesApp
 }
 package "Δρομολόγια και κρατήσεις" {
@@ -49,6 +51,8 @@ package "Υπηρεσίες" {
   class FleetAdministrationService
   class AgencyRequestService
   class PortOperationsService
+  class ReportingService
+  class PendingCallService
   class VoyageBookings
   class SimulationRunner
   class SystemClock
@@ -92,6 +96,13 @@ PortOperationsController --> PortOperationsPanel
 PortOperationsController --> PortOperationsService
 SimulationController --> SimulationPanel
 SimulationController --> SimulationRunner
+AdminOperationsController --> AdminOperationsPanel
+AdminOperationsController --> ReportingService
+AdminOperationsController --> PendingCallService
+MainWindow ..> AdminOperationsPanel
+TucLinesApp ..> AdminOperationsController
+ReportingService --> BookingDAO
+PendingCallService --> BookingDAO
 BookingService <|.. BookingLifecycleService
 InventoryService <|.. TripInventoryService
 PricingService <|.. TariffPricingService

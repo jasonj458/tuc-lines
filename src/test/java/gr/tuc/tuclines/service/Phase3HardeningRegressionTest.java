@@ -712,6 +712,76 @@ class Phase3HardeningRegressionTest {
                 reloaded.getPendingServiceCallDAO().findById("C1").orElseThrow().getStatus());
     }
 
+    @Test
+    void businessRulesAndCrashRecoveryRegressionChecks(@TempDir Path dir) throws Exception {
+        // 1. Ship rejects negative gettingReadyTime
+        assertThrows(IllegalArgumentException.class,
+                () -> new Ship("NEG", "Test", Duration.ofMinutes(-1)));
+
+        // 2. BR-14 real DOB enforced on passenger category change, BR-010 hold capped at sales close,
+        // and FR-18 numbered seats ignore expired PENDING holds and prefer same-row consecutive seats
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(32));
+        JsonDAOFactory daos = new JsonDAOFactory(dir);
+        Route route = ServiceFixtures.route();
+        route.getDefaultShip().getSeatCapacities().stream()
+                .filter(c -> c.getSeatCategory() == SeatCategory.NUMBERED_SEAT)
+                .forEach(c -> c.setTotalSeats(8));
+        Trip trip = route.scheduleTrip("T1", ServiceFixtures.DEPARTURE,
+                ServiceFixtures.DEPARTURE.plusHours(9), route.getDefaultShip());
+        daos.getPortDAO().save("CHQ", route.getDeparturePort());
+        daos.getPortDAO().save("PIR", route.getArrivalPort());
+        daos.getShipDAO().save(route.getDefaultShip().getShipId(), route.getDefaultShip());
+        daos.getRouteDAO().save("R1", route);
+        daos.getTripDAO().save("T1", trip);
+        Customer customer = new Customer("cust", "pw", "Γιάννης", null, null, null, null);
+        daos.getUserDAO().save("cust", customer);
+        SystemConfig cfg = new SystemConfig(5, 3, 30);
+        BookingLifecycleService svc = new BookingLifecycleService(daos,
+                new TripInventoryService(daos.getTripDAO(), cfg),
+                new TariffPricingService(daos.getTripDAO()),
+                new gr.tuc.tuclines.service.stub.StubPaymentService(SystemClock.getInstance().asClock()),
+                new StandardRefundPolicy(cfg), cfg);
+
+        PendingBooking capped = svc.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "cust",
+                List.of(ServiceFixtures.adult("Γιάννης", SeatCategory.NUMBERED_SEAT)), List.of(), null));
+        // 32 minutes before departure, 5-min hold is capped at passenger sales close (T-30 = 20:30)
+        assertEquals(ServiceFixtures.DEPARTURE.minusMinutes(30), capped.hold().expiresAt());
+        Booking cappedEntity = daos.getBookingDAO().findById(capped.bookingCode()).orElseThrow();
+        assertEquals("1A", ((PassengerTicket) cappedEntity.getTickets().get(0)).getSeatNumber());
+
+        // After T-29, capped hold expired; a new booking earlier at T-40 (new trip T2) should ignore expired holds
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(40));
+        PendingBooking p1 = svc.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "cust",
+                List.of(ServiceFixtures.adult("Α1", SeatCategory.NUMBERED_SEAT)), List.of(), null));
+        PendingBooking p2 = svc.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "cust",
+                List.of(ServiceFixtures.adult("Α2", SeatCategory.NUMBERED_SEAT),
+                        ServiceFixtures.adult("Α3", SeatCategory.NUMBERED_SEAT),
+                        ServiceFixtures.adult("Α4", SeatCategory.NUMBERED_SEAT)), List.of(), null));
+        Booking b2 = daos.getBookingDAO().findById(p2.bookingCode()).orElseThrow();
+        // Should take 1C, 1D (or 2A..2C same-row!) rather than wrapping 1D -> 2A
+        List<String> seats = b2.getTickets().stream()
+                .map(t -> ((PassengerTicket) t).getSeatNumber()).toList();
+        assertEquals(List.of("2A", "2B", "2C"), seats);
+
+        BookingConfirmation conf = svc.confirmBooking(p1.bookingCode(),
+                new PaymentRequest(p1.bookingCode(), p1.quote().totalAmount(), PaymentMethodType.CARD));
+        // Adult DOB (1990-01-01) cannot be converted to CHILD
+        assertThrows(BookingException.class, () -> svc.quotePassengerCategoryChange(
+                conf.bookingCode(), conf.ticketNumbers().get(0), PassengerCategory.CHILD, null));
+
+        // 3. WeatherDisruptionService.reconcileCancelledTrips heals unrefunded bookings on CANCELLED trip
+        trip.cancel("Καιρός");
+        daos.getTripDAO().save("T1", trip);
+        TripNotifier notifier = new TripNotifier(daos.getBookingDAO(), daos.getNotificationDAO(), Map.of());
+        WeatherDisruptionService weather = new WeatherDisruptionService(daos.getTripDAO(),
+                new StandardWeatherPolicy(Set.of()), notifier, svc, cfg);
+        weather.reconcileCancelledTrips();
+        assertEquals(BookingStatus.CANCELLED, daos.getBookingDAO().findById(conf.bookingCode()).orElseThrow().getStatus());
+    }
+
     private static <T extends java.awt.Component> T find(java.awt.Container root, String name, Class<T> type) {
         T found = findOrNull(root, name, type);
         if (found == null) {

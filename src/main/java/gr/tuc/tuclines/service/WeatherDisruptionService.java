@@ -306,9 +306,10 @@ public class WeatherDisruptionService {
         return List.copyOf(failedRefunds);
     }
 
-    /** Ξαναδοκιμάζει αποτυχημένες επιστροφές ακυρωμένων δρομολογίων (BR-20). */
+    /** Επαναλαμβάνει επιστροφές που δεν ολοκληρώθηκαν (αποτυχημένες ή διακοπείσες από σφάλμα) σε ακυρωμένα δρομολόγια (BR-20). */
     public synchronized List<String> retryFailedRefunds() {
-        if (failedRefunds.isEmpty()) {
+        List<String> newlyFailed = reconcileCancelledTrips();
+        if (failedRefunds.isEmpty() && newlyFailed.isEmpty()) {
             return List.of();
         }
         List<String> recovered = new ArrayList<>();
@@ -319,10 +320,29 @@ public class WeatherDisruptionService {
                 markPendingRefundResolved(bookingCode);
             }
         }
-        if (!recovered.isEmpty()) {
+        if (!recovered.isEmpty() || !newlyFailed.isEmpty()) {
             persistState();
         }
         return recovered;
+    }
+
+    /**
+     * Σαρώνοντας ήδη ακυρωμένα δρομολόγια, διασφαλίζει ότι καμία επιβεβαιωμένη κράτηση
+     * δεν έμεινε χωρίς επιστροφή μετά από διακοπή ανάμεσα στην ακύρωση και την καταγραφή.
+     */
+    public synchronized List<String> reconcileCancelledTrips() {
+        List<String> recorded = new ArrayList<>();
+        for (Trip trip : trips.findAll()) {
+            if (trip.getStatus() == TripStatus.CANCELLED) {
+                for (String code : bookings.refundCancelledTrip(trip)) {
+                    if (!failedRefunds.contains(code)) {
+                        recorded.add(code);
+                    }
+                    recordFailedRefund(code);
+                }
+            }
+        }
+        return recorded;
     }
 
     private void persistState() {

@@ -153,7 +153,9 @@ public final class AppContext {
     /** Τα δεδομένα: JSON του φακέλου (ή εισαγωγή των .DAT την πρώτη φορά) και τα δρομολόγια του demo. */
     private static JsonDAOFactory load(Path storage, Path legacy) {
         JsonDAOFactory daos = new JsonDAOFactory(Objects.requireNonNull(storage, "storage"));
-        if (daos.getPortDAO().findAll().isEmpty()) {
+        if (daos.getPortDAO().findAll().isEmpty()
+                || daos.getShipDAO().findAll().isEmpty()
+                || daos.getRouteDAO().findAll().isEmpty()) {
             ImportReport report = new LegacyImporter(daos).importFolder(Objects.requireNonNull(legacy, "legacy"));
             if (!report.succeeded()) {
                 throw new IllegalStateException(report.summary());

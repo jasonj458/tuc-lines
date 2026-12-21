@@ -83,6 +83,11 @@ public final class PortOperationsPanel extends JPanel {
     }
 
     public void setBusy(boolean busy) {
+        booking.setEnabled(!busy);
+        ticket.setEnabled(!busy);
+        document.setEnabled(!busy);
+        proof.setEnabled(!busy);
+        trip.setEnabled(!busy);
         checkIn.setEnabled(!busy);
         depart.setEnabled(!busy);
         arrive.setEnabled(!busy);

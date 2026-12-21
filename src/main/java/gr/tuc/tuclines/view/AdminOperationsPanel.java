@@ -167,7 +167,7 @@ public final class AdminOperationsPanel extends JPanel {
         fromLabel.setLabelFor(from);
         filters.add(fromLabel);
         filters.add(from);
-        var toLabel = new JLabel("Έως");
+        var toLabel = new JLabel("Έως (ΗΗ/ΜΜ/ΕΕΕΕ)");
         toLabel.setLabelFor(to);
         filters.add(toLabel);
         filters.add(to);
@@ -287,7 +287,8 @@ public final class AdminOperationsPanel extends JPanel {
     public void showData(ReportBundle reports, List<PendingServiceCall> calls) {
         tripsModel.setRowCount(0);
         for (TripReportRow r : reports.trips()) {
-            tripsModel.addRow(new Object[] {r.tripCode(), r.routeCode(), r.departure(), r.status(),
+            tripsModel.addRow(new Object[] {r.tripCode(), r.routeCode(),
+                    UiTheme.formatDateTimeOrRaw(r.departure()), UiTheme.tripStatusLabel(r.status()),
                     r.issuedTickets(), r.capacity(), r.occupancyPct(), UiTheme.formatCurrency(r.revenue())});
         }
         paymentsModel.setRowCount(0);
@@ -302,23 +303,34 @@ public final class AdminOperationsPanel extends JPanel {
                     UiTheme.formatCurrency(r.availableCredit()), r.activeBookings()});
         }
         clear(ledgerTable, refundsTable, promosTable, salesTable, walletTable);
-        reports.ledger().forEach(row -> add(ledgerTable, row.id(), row.time(), row.trip(), row.booking(), row.provider(),
-                row.type(), row.amount(), row.status(), row.reason()));
-        reports.refunds().forEach(row -> add(refundsTable, row.reason(), row.count(), row.amount()));
+        reports.ledger().forEach(row -> add(ledgerTable, row.id(),
+                row.time() == null ? "—" : UiTheme.formatDateTime(row.time()),
+                row.trip(), row.booking(), row.provider(),
+                UiTheme.transactionTypeLabel(row.type()), UiTheme.formatCurrency(row.amount()),
+                UiTheme.transactionStatusLabel(row.status()), row.reason()));
+        reports.refunds().forEach(row -> add(refundsTable, row.reason(), row.count(),
+                UiTheme.formatCurrency(row.amount())));
         reports.promos().forEach(row -> add(promosTable, row.code(), row.bookings()));
-        reports.sales().forEach(row -> add(salesTable, row.channel(), row.category(), row.tickets(), row.amount()));
-        reports.wallet().forEach(row -> add(walletTable, row.agency(), row.time(), row.booking(), row.reference(),
-                row.operation(), row.amount(), row.debtAfter()));
+        reports.sales().forEach(row -> add(salesTable, row.channel(),
+                UiTheme.salesCategoryLabel(row.category()), row.tickets(), UiTheme.formatCurrency(row.amount())));
+        reports.wallet().forEach(row -> add(walletTable, row.agency(),
+                row.time() == null ? "—" : UiTheme.formatDateTime(row.time()),
+                row.booking(), row.reference(), row.operation(),
+                UiTheme.formatCurrency(row.amount()), UiTheme.formatCurrency(row.debtAfter())));
         reportsLoaded = true;
         callsModel.setRowCount(0);
         for (PendingServiceCall call : calls) {
-            callsModel.addRow(new Object[] {call.getCallId(), call.getTargetService().name(),
+            callsModel.addRow(new Object[] {call.getCallId(), UiTheme.externalServiceLabel(call.getTargetService()),
                     call.getOperationType(), call.getPayload(), call.getRetryCount(),
                     call.getLastAttemptAt() == null ? "—" : UiTheme.formatDateTime(call.getLastAttemptAt()),
-                    call.getStatus().name()});
+                    UiTheme.serviceCallStatusLabel(call.getStatus())});
         }
         if (callsModel.getRowCount() > 0 && callsTable.getSelectedRow() < 0) {
             callsTable.setRowSelectionInterval(0, 0);
+        }
+        if (reports.trips().isEmpty() && reports.ledger().isEmpty()
+                && reports.sales().isEmpty() && reports.wallet().isEmpty() && calls.isEmpty()) {
+            showStatus("Δεν βρέθηκαν εγγραφές για τα επιλεγμένα φίλτρα.");
         }
         updateButtons();
     }

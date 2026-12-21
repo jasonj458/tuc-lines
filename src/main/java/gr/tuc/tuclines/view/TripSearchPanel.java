@@ -77,6 +77,7 @@ public final class TripSearchPanel extends JPanel {
     private LocalDate displayedDate;
     private String displayedOrigin;
     private String displayedDestination;
+    private boolean stale;
     private BiFunction<String, String, Set<LocalDate>> routeDatesResolver;
     private Function<String, TripDetails> tripDetailsResolver;
 
@@ -199,7 +200,7 @@ public final class TripSearchPanel extends JPanel {
         table.getSelectionModel().addListSelectionListener(event -> {
             int row = table.getSelectedRow();
             Result selected = row < 0 ? null : displayedTrips.get(table.convertRowIndexToModel(row));
-            book.setEnabled(selected != null && selected.availability().salesOpen());
+            book.setEnabled(!stale && selected != null && selected.availability().salesOpen());
             fares.setText(selected == null || selected.details() == null || selected.details().fares().isBlank()
                     ? " " : selected.details().fares());
         });
@@ -318,8 +319,11 @@ public final class TripSearchPanel extends JPanel {
     public void onBooking(Consumer<Selection> action) {
         book.addActionListener(event -> {
             int row = table.getSelectedRow();
-            if (row >= 0) {
+            if (row >= 0 && !stale) {
                 Result trip = displayedTrips.get(table.convertRowIndexToModel(row));
+                if (!trip.availability().salesOpen()) {
+                    return;
+                }
                 String from = displayedOrigin != null ? displayedOrigin : (String) origin.getSelectedItem();
                 String to = displayedDestination != null ? displayedDestination : (String) destination.getSelectedItem();
                 action.accept(new Selection(trip.availability().tripCode(), from, to, trip.departureDate()));
@@ -328,6 +332,7 @@ public final class TripSearchPanel extends JPanel {
     }
 
     private void clearSearch() {
+        stale = false;
         table.clearSelection();
         searchResults = List.of();
         displayedTrips = List.of();
@@ -364,6 +369,7 @@ public final class TripSearchPanel extends JPanel {
     }
 
     public void showSearchResults(List<Result> trips, LocalDate date) {
+        stale = false;
         searchResults = List.copyOf(trips);
         displayedDate = date;
         renderResults();
@@ -448,6 +454,8 @@ public final class TripSearchPanel extends JPanel {
     }
 
     public void showTripUpdate() {
+        stale = true;
+        book.setEnabled(false);
         tripUpdate.setText("Η κατάσταση δρομολογίου άλλαξε. Κάνε νέα αναζήτηση για ενημέρωση.");
     }
 

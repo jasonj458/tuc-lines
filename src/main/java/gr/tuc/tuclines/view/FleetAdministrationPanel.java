@@ -214,6 +214,8 @@ public final class FleetAdministrationPanel extends JPanel {
                     action.accept(new TariffSpec(route, (TariffCategoryType) type.getSelectedItem(), code,
                             (Season) season.getSelectedItem(), decimal(fare), decimal(discount)),
                             tariffs.getSelectedItem() == null);
+                } else {
+                    showStatus("Επίλεξε γραμμή και κατηγορία πριν την αποθήκευση.");
                 }
             } catch (NumberFormatException invalid) {
                 showStatus("Συμπλήρωσε έγκυρο ναύλο και προαιρετικό ποσοστό έκπτωσης.");

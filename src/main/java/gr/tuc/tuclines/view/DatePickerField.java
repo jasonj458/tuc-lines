@@ -145,14 +145,18 @@ public final class DatePickerField extends JPanel {
         previousMonth.setName("prevMonth");
         previousMonth.setFocusable(false);
         previousMonth.addActionListener(event -> {
-            visibleMonth = visibleMonth.minusMonths(1);
+            YearMonth prev = visibleMonth.minusMonths(1);
+            YearMonth minMonth = YearMonth.of(minYear, 1);
+            visibleMonth = prev.isBefore(minMonth) ? minMonth : prev;
             renderMonth();
         });
 
         nextMonth.setName("nextMonth");
         nextMonth.setFocusable(false);
         nextMonth.addActionListener(event -> {
-            visibleMonth = visibleMonth.plusMonths(1);
+            YearMonth next = visibleMonth.plusMonths(1);
+            YearMonth maxMonth = YearMonth.of(maxYear, 12);
+            visibleMonth = next.isAfter(maxMonth) ? maxMonth : next;
             renderMonth();
         });
 
@@ -361,6 +365,8 @@ public final class DatePickerField extends JPanel {
         }
 
         legendLabel.setVisible(!highlightedDates.isEmpty());
+        previousMonth.setEnabled(visibleMonth.isAfter(YearMonth.of(minYear, 1)));
+        nextMonth.setEnabled(visibleMonth.isBefore(YearMonth.of(maxYear, 12)));
         daysGrid.removeAll();
 
         for (String dayHeader : WEEKDAY_HEADERS) {
