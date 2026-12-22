@@ -16,6 +16,7 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
@@ -37,6 +38,12 @@ public final class ProfilePanel extends JPanel {
         void save(PaymentMethodType type, String details, boolean makeDefault);
     }
 
+    /** Αλλαγή κωδικού από τη φόρμα του προφίλ. */
+    @FunctionalInterface
+    public interface PasswordAction {
+        void change(String current, String next, String confirmation);
+    }
+
     private final JLabel profileUsername = UiTheme.hintLabel(" ");
     private final JLabel profileStatus = new JLabel(" ");
     private final JButton refreshButton = UiTheme.secondaryButton("Ανανέωση");
@@ -49,6 +56,11 @@ public final class ProfilePanel extends JPanel {
     private final JComboBox<ChannelType> channelCombo =
             UiTheme.styleChannelComboBox(new JComboBox<>(ChannelType.values()));
     private final JButton saveProfileButton = UiTheme.primaryButton("Αποθήκευση προφίλ");
+
+    private final JPasswordField currentPassword = UiTheme.stylePasswordField(new JPasswordField(22));
+    private final JPasswordField newPassword = UiTheme.stylePasswordField(new JPasswordField(22));
+    private final JPasswordField confirmPassword = UiTheme.stylePasswordField(new JPasswordField(22));
+    private final JButton changePasswordButton = UiTheme.secondaryButton("Αλλαγή κωδικού");
 
     private final DefaultTableModel methodsModel = new DefaultTableModel(
             new String[] {"Τύπος", "Στοιχεία", "Προεπιλογή"}, 0) {
@@ -73,6 +85,7 @@ public final class ProfilePanel extends JPanel {
     private Consumer<ProfileUpdate> saveProfileAction = update -> { };
     private PaymentMethodAction savePaymentMethodAction = (type, details, def) -> { };
     private Consumer<PaymentMethodType> removePaymentMethodAction = type -> { };
+    private PasswordAction changePasswordAction = (current, next, confirmation) -> { };
 
     public ProfilePanel() {
         super(new BorderLayout(0, 12));
@@ -92,6 +105,17 @@ public final class ProfilePanel extends JPanel {
         billingField.setName("profileBillingDetails");
         channelCombo.setName("profileChannel");
         saveProfileButton.setName("saveProfileButton");
+
+        currentPassword.setName("profileCurrentPassword");
+        newPassword.setName("profileNewPassword");
+        confirmPassword.setName("profileConfirmPassword");
+        changePasswordButton.setName("changePasswordButton");
+        changePasswordButton.addActionListener(e -> {
+            if (!busy) {
+                changePasswordAction.change(new String(currentPassword.getPassword()),
+                        new String(newPassword.getPassword()), new String(confirmPassword.getPassword()));
+            }
+        });
 
         methodsTable.setName("paymentMethodsTable");
         methodsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -182,6 +206,8 @@ public final class ProfilePanel extends JPanel {
 
         column.add(buildDetailsCard());
         column.add(Box.createVerticalStrut(14));
+        column.add(buildPasswordCard());
+        column.add(Box.createVerticalStrut(14));
         column.add(buildPaymentMethodsCard());
 
         var scroll = new JScrollPane(column);
@@ -212,6 +238,25 @@ public final class ProfilePanel extends JPanel {
         return card;
     }
 
+    private JPanel buildPasswordCard() {
+        var card = UiTheme.cardPanel();
+        card.setLayout(new BorderLayout(0, 12));
+        card.add(UiTheme.sectionLabel("Κωδικός πρόσβασης"), BorderLayout.NORTH);
+
+        var form = new JPanel(new GridBagLayout());
+        form.setOpaque(false);
+        addRow(form, 0, "Τρέχων κωδικός", currentPassword);
+        addRow(form, 1, "Νέος κωδικός", newPassword);
+        addRow(form, 2, "Επιβεβαίωση νέου", confirmPassword);
+        card.add(form, BorderLayout.CENTER);
+
+        var footer = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        footer.setOpaque(false);
+        footer.add(changePasswordButton);
+        card.add(footer, BorderLayout.SOUTH);
+        return card;
+    }
+
     private JPanel buildPaymentMethodsCard() {
         var card = UiTheme.cardPanel();
         card.setLayout(new BorderLayout(0, 12));
@@ -225,6 +270,7 @@ public final class ProfilePanel extends JPanel {
         editor.setOpaque(false);
         addRow(editor, 0, "Τύπος", methodTypeCombo);
         addRow(editor, 1, "Στοιχεία", methodDetailsField);
+        methodDetailsField.setToolTipText("Από την κάρτα αποθηκεύονται μόνο τα 4 τελευταία ψηφία.");
 
         var gbc = new GridBagConstraints();
         gbc.gridx = 1;
@@ -306,6 +352,16 @@ public final class ProfilePanel extends JPanel {
         this.removePaymentMethodAction = action == null ? t -> { } : action;
     }
 
+    public void onChangePassword(PasswordAction action) {
+        this.changePasswordAction = action == null ? (c, n, r) -> { } : action;
+    }
+
+    public void clearPasswords() {
+        currentPassword.setText("");
+        newPassword.setText("");
+        confirmPassword.setText("");
+    }
+
     public void showLoading(String message) {
         profileStatus.setForeground(UiTheme.TEXT_SECONDARY);
         profileStatus.setText(message == null ? "Φόρτωση…" : message);
@@ -341,6 +397,7 @@ public final class ProfilePanel extends JPanel {
     }
 
     public void clear() {
+        clearPasswords();
         profileUsername.setText(" ");
         fullNameField.setText("");
         emailField.setText("");
@@ -376,6 +433,10 @@ public final class ProfilePanel extends JPanel {
         billingField.setEnabled(!busy);
         channelCombo.setEnabled(!busy);
         saveProfileButton.setEnabled(!busy);
+        currentPassword.setEnabled(!busy);
+        newPassword.setEnabled(!busy);
+        confirmPassword.setEnabled(!busy);
+        changePasswordButton.setEnabled(!busy);
         methodTypeCombo.setEnabled(!busy);
         methodDetailsField.setEnabled(!busy);
         methodDefaultCheck.setEnabled(!busy);

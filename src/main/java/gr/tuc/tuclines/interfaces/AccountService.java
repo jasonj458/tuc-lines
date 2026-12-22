@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.interfaces;
 
+import java.time.LocalDate;
 import java.util.List;
 
 import gr.tuc.tuclines.model.operations.ChannelType;
@@ -21,7 +22,7 @@ public interface AccountService {
 
     /** Τα στοιχεία της εγγραφής πελάτη (UC-05). */
     record RegistrationRequest(String username, String password, String fullName, String email, String phone,
-            ChannelType notificationChannel) { }
+            ChannelType notificationChannel, LocalDate dateOfBirth) { }
 
     /** Τα στοιχεία του προφίλ που αλλάζει ο πελάτης (UC-02). Ο κωδικός και το όνομα χρήστη δεν αλλάζουν εδώ. */
     record ProfileUpdate(String fullName, String email, String phone, String billingDetails,
@@ -46,7 +47,13 @@ public interface AccountService {
     /** Αντικαθιστά τα στοιχεία επικοινωνίας και την προτίμηση ειδοποιήσεων. */
     Profile updateProfile(ProfileUpdate update) throws AccountException;
 
-    /** Προσθέτει ή αλλάζει τη μέθοδο πληρωμής του τύπου· αν {@code makeDefault}, γίνεται η προεπιλεγμένη. */
+    /** Αλλάζει τον κωδικό του συνδεδεμένου πελάτη· ζητά και τον τρέχοντα (FR-03). */
+    Profile changePassword(String currentPassword, String newPassword) throws AccountException;
+
+    /**
+     * Προσθέτει ή αλλάζει τη μέθοδο πληρωμής του τύπου· αν {@code makeDefault}, γίνεται η προεπιλεγμένη.
+     * Από μια κάρτα αποθηκεύονται μόνο τα 4 τελευταία ψηφία (NFR-011).
+     */
     Profile savePaymentMethod(PaymentMethodType type, String details, boolean makeDefault)
             throws AccountException;
 

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -55,7 +56,64 @@ public final class PortOperationsService {
         this.onNoShow = Objects.requireNonNull(onNoShow, "onNoShow");
     }
 
-    public synchronized void checkIn(String bookingCode, String ticketNumber, String document, String proof) {
+    /**
+     * Check-in ενός εισιτηρίου (UC-12).
+     *
+     * @return οι ειδικές ανάγκες του επιβάτη, για να τις δει ο υπάλληλος, ή κενό κείμενο
+     */
+    public synchronized String checkIn(String bookingCode, String ticketNumber, String document, String proof) {
+        Ticket checked = onOpenTicket(bookingCode, ticketNumber, ticket -> {
+            if (ticket.isCheckedIn()) {
+                throw new IllegalStateException("Το εισιτήριο δεν είναι διαθέσιμο για νέο check-in.");
+            }
+            String doc = document == null ? "" : document.strip();
+            String cleanProof = proof == null ? "" : proof.strip();
+            if (ticket instanceof PassengerTicket passenger
+                    && (!passenger.getIdDocument().equalsIgnoreCase(doc)
+                            || (passenger.getDiscountDocumentNumber() != null
+                                    && !passenger.getDiscountDocumentNumber().isBlank()
+                                    && !passenger.getDiscountDocumentNumber().equalsIgnoreCase(cleanProof)))) {
+                throw new IllegalArgumentException("Τα στοιχεία ταυτότητας ή έκπτωσης δεν συμφωνούν.");
+            }
+            if (ticket instanceof VehicleTicket vehicle
+                    && (!vehicle.getLicensePlate().equalsIgnoreCase(doc)
+                            || !vehicle.getDriver().isCheckedIn())) {
+                throw new IllegalArgumentException("Έλεγξε την πινακίδα και το check-in του οδηγού.");
+            }
+            ticket.checkIn();
+        });
+        return checked instanceof PassengerTicket passenger && passenger.getSpecialNeeds() != null
+                ? passenger.getSpecialNeeds() : "";
+    }
+
+    /** FR-49: ο επιβάτης βγαίνει προσωρινά. Το check-in του μένει έγκυρο. */
+    public synchronized void temporaryExit(String bookingCode, String ticketNumber) {
+        onOpenTicket(bookingCode, ticketNumber, ticket -> {
+            if (!(ticket instanceof PassengerTicket passenger) || !passenger.isPresent()) {
+                throw new IllegalStateException("Έξοδος γίνεται μόνο για επιβάτη που έχει κάνει check-in και είναι μέσα.");
+            }
+            passenger.leaveTemporarily();
+        });
+    }
+
+    /** FR-49: ο επιβάτης ξαναμπαίνει. Ελέγχεται ξανά η ταυτότητα, χωρίς δεύτερο check-in (BR-011). */
+    public synchronized void reenter(String bookingCode, String ticketNumber, String document) {
+        onOpenTicket(bookingCode, ticketNumber, ticket -> {
+            if (!(ticket instanceof PassengerTicket passenger) || !passenger.isTemporarilyOut()) {
+                throw new IllegalStateException("Ο επιβάτης δεν έχει δηλωθεί σε προσωρινή έξοδο.");
+            }
+            if (document == null || !passenger.getIdDocument().equalsIgnoreCase(document.strip())) {
+                throw new IllegalArgumentException("Τα στοιχεία ταυτότητας δεν συμφωνούν.");
+            }
+            passenger.reenter();
+        });
+    }
+
+    /**
+     * Κοινοί έλεγχοι για κάθε ενέργεια σε εισιτήριο: σωστό λιμάνι, ανοικτό check-in, κράτηση που δεν
+     * αλλάζει αυτή τη στιγμή και ενεργό εισιτήριο. Μετά εκτελεί την ενέργεια και αποθηκεύει την κράτηση.
+     */
+    private Ticket onOpenTicket(String bookingCode, String ticketNumber, Consumer<Ticket> action) {
         PortStaff staff = staff();
         var booking = daos.getBookingDAO().findById(bookingCode)
                 .orElseThrow(() -> new IllegalArgumentException("Η κράτηση δεν βρέθηκε."));
@@ -77,25 +135,12 @@ public final class PortOperationsService {
                 }
                 var ticket = booking.getTickets().stream().filter(t -> t.getTicketNumber().equals(ticketNumber))
                         .findFirst().orElseThrow(() -> new IllegalArgumentException("Το εισιτήριο δεν βρέθηκε."));
-                if (ticket.getStatus() != TicketStatus.ACTIVE || ticket.isCheckedIn()) {
-                    throw new IllegalStateException("Το εισιτήριο δεν είναι διαθέσιμο για νέο check-in.");
+                if (ticket.getStatus() != TicketStatus.ACTIVE) {
+                    throw new IllegalStateException("Το εισιτήριο δεν είναι ενεργό.");
                 }
-                String doc = document == null ? "" : document.strip();
-                String cleanProof = proof == null ? "" : proof.strip();
-                if (ticket instanceof PassengerTicket passenger
-                        && (!passenger.getIdDocument().equalsIgnoreCase(doc)
-                                || (passenger.getDiscountDocumentNumber() != null
-                                        && !passenger.getDiscountDocumentNumber().isBlank()
-                                        && !passenger.getDiscountDocumentNumber().equalsIgnoreCase(cleanProof)))) {
-                    throw new IllegalArgumentException("Τα στοιχεία ταυτότητας ή έκπτωσης δεν συμφωνούν.");
-                }
-                if (ticket instanceof VehicleTicket vehicle
-                        && (!vehicle.getLicensePlate().equalsIgnoreCase(doc)
-                                || !vehicle.getDriver().isCheckedIn())) {
-                    throw new IllegalArgumentException("Έλεγξε την πινακίδα και το check-in του οδηγού.");
-                }
-                ticket.checkIn();
+                action.accept(ticket);
                 daos.getBookingDAO().save(bookingCode, booking);
+                return ticket;
             }
         }
     }

@@ -1520,7 +1520,7 @@ public class AgencyRequestService {
             for (Ticket ticket : booking.getTickets()) {
                 if (ticket.getStatus() == TicketStatus.ACTIVE
                         && (intent.ticketNumbers().isEmpty() || intent.ticketNumbers().contains(ticket.getTicketNumber()))
-                        && !ticket.isCheckedIn()) {
+                        && !ticket.isPresent()) {
                     ticket.restoreStatus(TicketStatus.NO_SHOW);
                     changed = true;
                 }

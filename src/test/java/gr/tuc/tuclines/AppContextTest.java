@@ -106,7 +106,8 @@ class AppContextTest {
     void aCustomerRegisteredThroughTheAppContextCanSignInAfterRestart() throws Exception {
         var app = AppContext.create(storage, LEGACY, null);
         app.accounts.register(new AccountService.RegistrationRequest("new-customer", "test123",
-                "Test Customer", "customer@example.test", "6900000000", ChannelType.EMAIL));
+                "Test Customer", "customer@example.test", "6900000000", ChannelType.EMAIL,
+                        LocalDate.of(1990, 1, 1)));
 
         var reopened = AppContext.create(storage, LEGACY, null);
         assertEquals(AccountService.Role.CUSTOMER, reopened.accounts.login("new-customer", "test123").role());

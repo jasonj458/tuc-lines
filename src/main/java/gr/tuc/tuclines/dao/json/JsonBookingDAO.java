@@ -38,6 +38,9 @@ final class JsonBookingDAO implements BookingDAO {
                 Ticket ticket = stored.restore(drivers);
                 booking.restoreTicket(ticket, stored.status(), stored.checkedIn());
                 if (ticket instanceof PassengerTicket passenger) {
+                    if (stored.passenger().temporarilyOut()) {
+                        passenger.leaveTemporarily();       // μετά το check-in που μόλις αποκαταστάθηκε
+                    }
                     drivers.put(ticket.getTicketNumber(), passenger);
                 }
             }
@@ -154,7 +157,7 @@ final class JsonBookingDAO implements BookingDAO {
                     ticket instanceof PassengerTicket p ? new PassengerRecord(p.getFullName(), p.getIdDocument(),
                             p.getPassengerCategory(), p.getSeatCategory(), p.getSeatNumber(),
                             p.getDiscountDocumentNumber(), p.getSpecialNeeds(), p.getDiscountRule(),
-                            p.getDateOfBirth()) : null,
+                            p.getDateOfBirth(), p.isTemporarilyOut()) : null,
                     ticket instanceof VehicleTicket v ? new VehicleRecord(v.getLicensePlate(), v.getVehicleCategory(),
                             v.getDriver().getTicketNumber()) : null);
         }
@@ -180,7 +183,7 @@ final class JsonBookingDAO implements BookingDAO {
 
     private record PassengerRecord(String name, String document, PassengerCategory category, SeatCategory seat,
             String seatNumber, String discountDocument, String specialNeeds, DiscountRule discountRule,
-            LocalDate dateOfBirth) { }
+            LocalDate dateOfBirth, boolean temporarilyOut) { }
 
     private record VehicleRecord(String plate, VehicleCategory category, String driver) { }
 

@@ -10,6 +10,7 @@ import javax.swing.SwingWorker;
 import gr.tuc.tuclines.model.operations.PendingServiceCall;
 import gr.tuc.tuclines.service.PendingCallService;
 import gr.tuc.tuclines.service.ReportingService;
+import gr.tuc.tuclines.service.TripCancellationService;
 import gr.tuc.tuclines.service.ReportingService.ReportBundle;
 import gr.tuc.tuclines.service.ReportingService.Filter;
 import gr.tuc.tuclines.view.AdminOperationsPanel;
@@ -27,11 +28,12 @@ public final class AdminOperationsController {
 
     public AdminOperationsController(AdminOperationsPanel view, ReportingService reporting,
             PendingCallService pendingCalls) {
-        this(view, reporting, pendingCalls, null);
+        this(view, reporting, pendingCalls, null, null);
     }
 
     public AdminOperationsController(AdminOperationsPanel view, ReportingService reporting,
-            PendingCallService pendingCalls, Consumer<String> approveDeparture) {
+            PendingCallService pendingCalls, Consumer<String> approveDeparture,
+            TripCancellationService cancellations) {
         this.view = Objects.requireNonNull(view, "view");
         this.reporting = Objects.requireNonNull(reporting, "reporting");
         this.pendingCalls = Objects.requireNonNull(pendingCalls, "pendingCalls");
@@ -42,6 +44,9 @@ public final class AdminOperationsController {
                 approveDeparture.accept(code);
                 return "Η αναχώρηση εγκρίθηκε.";
             }));
+        }
+        if (cancellations != null) {
+            view.onCancelTrip((code, reason) -> run(() -> cancellations.cancel(code, reason)));
         }
         view.onExport(export -> run(() -> {
             reporting.export(export.path(), export.rows(), export.replace());

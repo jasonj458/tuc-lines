@@ -53,6 +53,8 @@ package "Υπηρεσίες" {
   class PortOperationsService
   class ReportingService
   class PendingCallService
+  class TripCancellationService
+  class WeatherDisruptionService
   class VoyageBookings
   class SimulationRunner
   class SystemClock
@@ -99,6 +101,11 @@ SimulationController --> SimulationRunner
 AdminOperationsController --> AdminOperationsPanel
 AdminOperationsController --> ReportingService
 AdminOperationsController --> PendingCallService
+AdminOperationsController --> TripCancellationService
+TripCancellationService --> WeatherDisruptionService
+TripCancellationService --> AgencyRequestService
+WeatherDisruptionService --> BookingLifecycleService
+WeatherDisruptionService --> TripNotifier
 MainWindow ..> AdminOperationsPanel
 TucLinesApp ..> AdminOperationsController
 ReportingService --> BookingDAO

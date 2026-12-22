@@ -61,6 +61,11 @@ public abstract class Ticket {
         checkedIn = true;
     }
 
+    /** Μετράει στη λίστα επιβίβασης: έκανε check-in και δεν λείπει τώρα. Οι υποκλάσεις προσθέτουν τον δικό τους όρο. */
+    public boolean isPresent() {
+        return checkedIn;
+    }
+
     // Package-private: την κατάσταση την αλλάζει μόνο η Booking (ακύρωση, no-show).
     void setStatus(TicketStatus status) {
         this.status = Objects.requireNonNull(status, "status is required");

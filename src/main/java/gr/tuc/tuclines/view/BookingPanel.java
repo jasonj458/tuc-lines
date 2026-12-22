@@ -79,7 +79,7 @@ public final class BookingPanel extends JPanel {
     private final JTextField promoCode = UiTheme.styleCompactTextField(new JTextField(12));
     private final DefaultTableModel passengers = new DefaultTableModel(
             new String[] {"Ονοματεπώνυμο", "Γέννηση (ΗΗ/ΜΜ/ΕΕΕΕ)", "Κατηγορία", "Θέση",
-                    "Ταυτότητα / διαβατήριο", "Αρ. δικαιολογητικού"}, 0);
+                    "Ταυτότητα / διαβατήριο", "Αρ. δικαιολογητικού", "Ειδικές ανάγκες"}, 0);
     private final DefaultTableModel vehicles = new DefaultTableModel(
             new String[] {"Κατηγορία", "Πινακίδα", "Αριθμός επιβάτη-οδηγού"}, 0);
     private final JTable passengerTable = new JTable(passengers);
@@ -122,6 +122,8 @@ public final class BookingPanel extends JPanel {
         choices(passengerTable, 3, SeatCategory.values());
         passengerTable.getColumnModel().getColumn(4).setCellEditor(textCellEditor());
         passengerTable.getColumnModel().getColumn(5).setCellEditor(textCellEditor());
+        passengerTable.getColumnModel().getColumn(6).setCellEditor(textCellEditor());
+        passengerTable.getColumnModel().getColumn(6).setPreferredWidth(200);
         passengerTable.getColumnModel().getColumn(0).setPreferredWidth(220);
         passengerTable.getColumnModel().getColumn(1).setPreferredWidth(180);
         passengerTable.getColumnModel().getColumn(2).setPreferredWidth(150);
@@ -164,7 +166,7 @@ public final class BookingPanel extends JPanel {
         var lists = new JPanel(new GridLayout(2, 1, 0, 10));
         lists.setOpaque(false);
         lists.add(rows("Επιβάτες", passengerTable, passengers,
-                () -> new Object[] {"", "", PassengerCategory.ADULT, defaultSeatCategory, "", ""}, 1, "Passenger"));
+                () -> new Object[] {"", "", PassengerCategory.ADULT, defaultSeatCategory, "", "", ""}, 1, "Passenger"));
         lists.add(rows("Οχήματα (προαιρετικά)", vehicleTable, vehicles,
                 () -> new Object[] {VehicleCategory.CAR, "", 1}, 0, "Vehicle"));
         form.add(lists, BorderLayout.CENTER);
@@ -223,8 +225,10 @@ public final class BookingPanel extends JPanel {
                         showMessage("Συμπλήρωσε αριθμό δικαιολογητικού για τους επιβάτες με έκπτωση.");
                         return;
                     }
+                    String needs = cellText(passengers, i, 6);
                     people.add(new PassengerRequest(name, birth, category,
-                            (SeatCategory) passengers.getValueAt(i, 3), proof, null, id));
+                            (SeatCategory) passengers.getValueAt(i, 3), proof,
+                            needs.isBlank() ? null : needs, id));
                 }
             } catch (IllegalArgumentException | DateTimeParseException invalid) {
                 showMessage("Συμπλήρωσε όνομα και έγκυρη ημερομηνία γέννησης (ΗΗ/ΜΜ/ΕΕΕΕ) για κάθε επιβάτη.");
@@ -288,7 +292,7 @@ public final class BookingPanel extends JPanel {
         finishEditing(passengerTable);
         finishEditing(vehicleTable);
         passengers.setRowCount(0);
-        passengers.addRow(new Object[] {"", "", PassengerCategory.ADULT, defaultSeatCategory, "", ""});
+        passengers.addRow(new Object[] {"", "", PassengerCategory.ADULT, defaultSeatCategory, "", "", ""});
         promoCode.setText("");
         vehicles.setRowCount(0);
         method.setSelectedIndex(0);

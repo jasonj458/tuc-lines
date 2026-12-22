@@ -9,6 +9,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -40,6 +41,8 @@ public final class AdminOperationsPanel extends JPanel {
     private final JTextField tripCode = new JTextField(12);
     private final JButton approveDepartureButton = UiTheme.secondaryButton("Έγκριση αναχώρησης");
     private Consumer<String> approveDepartureAction;
+    private final JButton cancelTripButton = UiTheme.dangerButton("Ακύρωση δρομολογίου");
+    private BiConsumer<String, String> cancelTripAction;
     private final JButton exportButton = UiTheme.secondaryButton("Εξαγωγή CSV");
     private Consumer<ReportExport> exportAction = export -> { };
     private boolean reportsLoaded;
@@ -101,6 +104,8 @@ public final class AdminOperationsPanel extends JPanel {
         exportButton.setName("exportReportCsv");
         approveDepartureButton.setName("approveDeparture");
         approveDepartureButton.setVisible(false);
+        cancelTripButton.setName("cancelTrip");
+        cancelTripButton.setVisible(false);
         refreshReportsButton.setName("refreshAdminOps");
         refreshCallsButton.setName("refreshPendingCalls");
         retryCallButton.setName("retryPendingCall");
@@ -124,6 +129,18 @@ public final class AdminOperationsPanel extends JPanel {
                 if (JOptionPane.showConfirmDialog(this, "Να εγκριθεί η αναχώρηση του " + code + ";",
                         "Έγκριση αναχώρησης", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
                     approveDepartureAction.accept(code);
+                }
+            }
+        });
+        cancelTripButton.addActionListener(e -> {
+            int row = tripsTable.getSelectedRow();
+            if (row >= 0 && cancelTripAction != null) {
+                String code = tripsModel.getValueAt(tripsTable.convertRowIndexToModel(row), 0).toString();
+                String reason = JOptionPane.showInputDialog(this, "Αιτιολογία ακύρωσης του " + code
+                        + ".\nΗ ακύρωση δεν αναιρείται και όλοι παίρνουν πλήρη επιστροφή.",
+                        "Ακύρωση δρομολογίου", JOptionPane.WARNING_MESSAGE);
+                if (reason != null) {           // null: ο διαχειριστής πάτησε Άκυρο
+                    cancelTripAction.accept(code, reason);
                 }
             }
         });
@@ -178,6 +195,7 @@ public final class AdminOperationsPanel extends JPanel {
 
         var footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         footer.setOpaque(false);
+        footer.add(cancelTripButton);
         footer.add(approveDepartureButton);
         footer.add(exportButton);
         footer.add(refreshReportsButton);
@@ -231,6 +249,11 @@ public final class AdminOperationsPanel extends JPanel {
 
     public void onApproveDeparture(Consumer<String> action) {
         approveDepartureAction = Objects.requireNonNull(action);
+        updateButtons();
+    }
+
+    public void onCancelTrip(BiConsumer<String, String> action) {
+        cancelTripAction = Objects.requireNonNull(action);
         updateButtons();
     }
 
@@ -366,6 +389,8 @@ public final class AdminOperationsPanel extends JPanel {
         exportButton.setEnabled(!busy && reportsLoaded);
         approveDepartureButton.setVisible(approveDepartureAction != null && reportTables.getSelectedIndex() == 0);
         approveDepartureButton.setEnabled(!busy && tripsTable.getSelectedRow() >= 0);
+        cancelTripButton.setVisible(cancelTripAction != null && reportTables.getSelectedIndex() == 0);
+        cancelTripButton.setEnabled(!busy && tripsTable.getSelectedRow() >= 0);
         from.setEnabled(!busy);
         to.setEnabled(!busy);
         tripCode.setEnabled(!busy);

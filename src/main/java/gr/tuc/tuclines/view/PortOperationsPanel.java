@@ -18,6 +18,8 @@ public final class PortOperationsPanel extends JPanel {
     private final JTextField proof = new JTextField();
     private final JTextField trip = new JTextField();
     private final JButton checkIn = UiTheme.primaryButton("Καταχώριση check-in");
+    private final JButton exit = UiTheme.secondaryButton("Προσωρινή έξοδος");
+    private final JButton reenter = UiTheme.secondaryButton("Επανείσοδος");
     private final JButton depart = UiTheme.secondaryButton("Αναχώρηση");
     private final JButton arrive = UiTheme.secondaryButton("Άφιξη");
     private final JLabel portBanner = new JLabel(" ");
@@ -39,6 +41,10 @@ public final class PortOperationsPanel extends JPanel {
         checkIn.setName("portCheckIn");
         checkInFields.add(new JLabel());
         checkInFields.add(checkIn);
+        exit.setName("portExit");
+        reenter.setName("portReenter");
+        checkInFields.add(exit);
+        checkInFields.add(reenter);
 
         var tripFields = new JPanel(new GridLayout(0, 2, 8, 6));
         tripFields.setBorder(BorderFactory.createTitledBorder("Αναχώρηση / Άφιξη δρομολογίου"));
@@ -70,8 +76,20 @@ public final class PortOperationsPanel extends JPanel {
     }
 
     public void onCheckIn(Consumer<CheckIn> action) {
-        checkIn.addActionListener(event -> action.accept(new CheckIn(booking.getText().strip(),
-                ticket.getText().strip(), document.getText().strip(), proof.getText().strip())));
+        checkIn.addActionListener(event -> action.accept(input()));
+    }
+
+    public void onExit(Consumer<CheckIn> action) {
+        exit.addActionListener(event -> action.accept(input()));
+    }
+
+    public void onReenter(Consumer<CheckIn> action) {
+        reenter.addActionListener(event -> action.accept(input()));
+    }
+
+    private CheckIn input() {
+        return new CheckIn(booking.getText().strip(), ticket.getText().strip(),
+                document.getText().strip(), proof.getText().strip());
     }
 
     public void onDepart(Consumer<String> action) {
@@ -89,6 +107,8 @@ public final class PortOperationsPanel extends JPanel {
         proof.setEnabled(!busy);
         trip.setEnabled(!busy);
         checkIn.setEnabled(!busy);
+        exit.setEnabled(!busy);
+        reenter.setEnabled(!busy);
         depart.setEnabled(!busy);
         arrive.setEnabled(!busy);
     }

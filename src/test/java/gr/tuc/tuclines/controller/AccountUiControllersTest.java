@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -49,6 +50,7 @@ import gr.tuc.tuclines.model.users.PortStaff;
 import gr.tuc.tuclines.service.AccountServiceImpl;
 import gr.tuc.tuclines.service.NotificationQueryServiceImpl;
 import gr.tuc.tuclines.view.AuthPanel;
+import gr.tuc.tuclines.view.DatePickerField;
 import gr.tuc.tuclines.view.BookingPanel;
 import gr.tuc.tuclines.view.NotificationsPanel;
 import gr.tuc.tuclines.view.ProfilePanel;
@@ -145,6 +147,7 @@ class AccountUiControllersTest {
             ((JTextField) named(authPanel, "regFullName")).setText("Νίκος");
             ((JTextField) named(authPanel, "regEmail")).setText("nikos@example.com");
             ((JTextField) named(authPanel, "regPhone")).setText("6911111111");
+            ((DatePickerField) named(authPanel, "regBirth")).setText("10/05/1990");
             ((JButton) named(authPanel, "registerSubmit")).doClick(0);
             return null;
         });
@@ -262,6 +265,11 @@ class AccountUiControllersTest {
             public Profile savePaymentMethod(PaymentMethodType type, String details, boolean makeDefault)
                     throws AccountException {
                 return accounts.savePaymentMethod(type, details, makeDefault);
+            }
+
+            @Override
+            public Profile changePassword(String current, String next) throws AccountException {
+                return accounts.changePassword(current, next);
             }
 
             @Override

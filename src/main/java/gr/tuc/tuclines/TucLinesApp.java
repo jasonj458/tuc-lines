@@ -43,6 +43,7 @@ import gr.tuc.tuclines.service.BookingLifecycleService;
 import gr.tuc.tuclines.service.PendingCallService;
 import gr.tuc.tuclines.service.PortOperationsService;
 import gr.tuc.tuclines.service.FleetAdministrationService;
+import gr.tuc.tuclines.service.TripCancellationService;
 import gr.tuc.tuclines.service.ReportingService;
 import gr.tuc.tuclines.view.AdminOperationsPanel;
 import gr.tuc.tuclines.view.AuthPanel;
@@ -187,6 +188,7 @@ public final class TucLinesApp {
         var profile = new ProfileController(profilePanel, context.accounts);
         profilePanel.onRefresh(profile::refresh);
         profilePanel.onSaveProfile(profile::updateProfile);
+        profilePanel.onChangePassword(profile::changePassword);
         profilePanel.onSavePaymentMethod(profile::savePaymentMethod);
         profilePanel.onRemovePaymentMethod(profile::removePaymentMethod);
 
@@ -336,7 +338,9 @@ public final class TucLinesApp {
                 new ReportingService(context.daos, context::getCurrentUser),
                 new PendingCallService(context.daos, context::getCurrentUser, context.bookings,
                         context.weather, context.notifier, context.simulation),
-                portOperations::approveDeparture);
+                portOperations::approveDeparture,
+                new TripCancellationService(context.daos, context::getCurrentUser, context.weather,
+                        context.agencyRequests));
         var adminOpsDialog = roleDialog(window, "Αναφορές & Εκκρεμότητες", adminOpsPanel);
         adminOpsDialog.addWindowListener(new WindowAdapter() {
             @Override

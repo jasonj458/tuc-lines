@@ -306,8 +306,8 @@ public class Booking {
     }
 
     /**
-     * boardingListFinalized(): μένει CONFIRMED· τα ενεργά εισιτήρια χωρίς check-in
-     * γίνονται NO_SHOW (UC-12 · BR-017). Επιτρέπεται μόνο όταν το check-in του
+     * boardingListFinalized(): μένει CONFIRMED· τα ενεργά εισιτήρια χωρίς check-in,
+     * ή με επιβάτη που βγήκε προσωρινά και δεν γύρισε, γίνονται NO_SHOW (UC-12 · BR-017). Επιτρέπεται μόνο όταν το check-in του
      * δρομολογίου έχει κλείσει.
      *
      * @return τα εισιτήρια που έγιναν NO_SHOW, για την επιστροφή λιμενικών τελών
@@ -319,7 +319,7 @@ public class Booking {
         }
         List<Ticket> noShows = new ArrayList<>();
         for (Ticket ticket : activeTickets()) {
-            if (!ticket.isCheckedIn()) {
+            if (!ticket.isPresent()) {
                 ticket.setStatus(TicketStatus.NO_SHOW);
                 noShows.add(ticket);
             }

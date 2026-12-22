@@ -17,6 +17,8 @@ public class PassengerTicket extends Ticket {
     private String seatNumber;                  // [0..1]
     private LocalDate dateOfBirth;              // προαιρετική ημερομηνία γέννησης για έλεγχο ηλικίας (BR-14)
 
+    private boolean temporarilyOut;             // βγήκε προσωρινά μετά το check-in (FR-49)
+
     // PassengerTicket 0..* -- 0..1 DiscountRule «applies»
     private DiscountRule discountRule;
 
@@ -27,6 +29,28 @@ public class PassengerTicket extends Ticket {
         this.idDocument = Objects.requireNonNull(idDocument, "idDocument is required");
         this.passengerCategory = Objects.requireNonNull(passengerCategory, "passengerCategory is required");
         this.seatCategory = Objects.requireNonNull(seatCategory, "seatCategory is required");
+    }
+
+    /** Προσωρινή έξοδος μετά το check-in. Το check-in μένει έγκυρο, δεν γίνεται δεύτερο (BR-011). */
+    public void leaveTemporarily() {
+        if (!isPresent()) {
+            throw new IllegalStateException("only a passenger who is present can leave temporarily");
+        }
+        temporarilyOut = true;
+    }
+
+    /** Επανείσοδος επιβάτη που είχε βγει προσωρινά. */
+    public void reenter() {
+        if (!temporarilyOut) {
+            throw new IllegalStateException("the passenger is not temporarily out");
+        }
+        temporarilyOut = false;
+    }
+
+    /** Όποιος είναι έξω στο κλείσιμο του check-in δεν μπαίνει στη λίστα επιβίβασης. */
+    @Override
+    public boolean isPresent() {
+        return super.isPresent() && !temporarilyOut;
     }
 
     public void setFullName(String fullName) {
@@ -55,5 +79,6 @@ public class PassengerTicket extends Ticket {
     public SeatCategory getSeatCategory() { return seatCategory; }
     public String getSeatNumber() { return seatNumber; }
     public DiscountRule getDiscountRule() { return discountRule; }
+    public boolean isTemporarilyOut() { return temporarilyOut; }
     public LocalDate getDateOfBirth() { return dateOfBirth; }
 }

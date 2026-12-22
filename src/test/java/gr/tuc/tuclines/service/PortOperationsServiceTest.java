@@ -185,4 +185,72 @@ class PortOperationsServiceTest {
         ops.arrive(trip.getTripCode());
         assertEquals(BookingStatus.COMPLETED, daos.getBookingDAO().findById(p1.bookingCode()).orElseThrow().getStatus());
     }
+
+    // ---------------- FR-49: προσωρινή έξοδος και επανείσοδος ----------------
+
+    @Test
+    void passengerLeavesAndComesBackWithoutASecondCheckIn() throws BookingException {
+        String[] codes = bookedPassengerWithCar();
+        ops.checkIn(codes[0], codes[1], "ID100", "");
+
+        ops.temporaryExit(codes[0], codes[1]);
+        assertThrows(IllegalStateException.class, () -> ops.temporaryExit(codes[0], codes[1]));
+        assertThrows(IllegalStateException.class, () -> ops.checkIn(codes[0], codes[1], "ID100", ""));
+        assertThrows(IllegalArgumentException.class, () -> ops.reenter(codes[0], codes[1], "ΑΛΛΟ"));
+        // Η έξοδος αποθηκεύεται και επιβιώνει από επανεκκίνηση.
+        var reloaded = (gr.tuc.tuclines.model.booking.PassengerTicket) new JsonDAOFactory(storage).getBookingDAO()
+                .findById(codes[0]).orElseThrow().getTickets().get(0);
+        assertEquals(true, reloaded.isTemporarilyOut());
+
+        ops.reenter(codes[0], codes[1], "id100");
+        assertThrows(IllegalStateException.class, () -> ops.reenter(codes[0], codes[1], "ID100"));
+
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime());
+        ops.depart(trip.getTripCode());
+        assertEquals(TicketStatus.ACTIVE, ticketStatus(codes[0], 0));
+    }
+
+    @Test
+    void driverWhoNeverComesBackIsNoShowTogetherWithTheCar() throws BookingException {
+        String[] codes = bookedPassengerWithCar();
+        assertThrows(IllegalStateException.class, () -> ops.temporaryExit(codes[0], codes[1]));  // χωρίς check-in
+        ops.checkIn(codes[0], codes[1], "ID100", "");
+        ops.checkIn(codes[0], codes[2], "XNA1234", "");
+        assertThrows(IllegalStateException.class, () -> ops.temporaryExit(codes[0], codes[2]));  // όχημα
+        ops.temporaryExit(codes[0], codes[1]);
+
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime());
+        assertThrows(IllegalStateException.class, () -> ops.reenter(codes[0], codes[1], "ID100"));   // έκλεισε
+        ops.depart(trip.getTripCode());
+
+        assertEquals(TicketStatus.NO_SHOW, ticketStatus(codes[0], 0));
+        assertEquals(TicketStatus.NO_SHOW, ticketStatus(codes[0], 1));
+    }
+
+    @Test
+    void checkInShowsTheSpecialNeedsOfThePassenger() throws BookingException {
+        String[] codes = bookedPassengerWithCar();
+        assertEquals("Αναπηρικό αμαξίδιο", ops.checkIn(codes[0], codes[1], "ID100", ""));
+        assertEquals("", ops.checkIn(codes[0], codes[2], "XNA1234", ""));
+    }
+
+    private TicketStatus ticketStatus(String booking, int index) {
+        return daos.getBookingDAO().findById(booking).orElseThrow().getTickets().get(index).getStatus();
+    }
+
+    /** Επιβεβαιωμένη κράτηση με ανοικτό check-in: {κράτηση, εισιτήριο επιβάτη-οδηγού, εισιτήριο οχήματος}. */
+    private String[] bookedPassengerWithCar() throws BookingException {
+        trip.getRoute().putRouteTariff(new RouteTariff(TariffCategoryType.VEHICLE, "CAR", Season.HIGH,
+                BigDecimal.valueOf(60), null));
+        var pending = bookings.createBooking(new BookingRequest("T101-20270706", "T101",
+                trip.getDepartureDateTime().toLocalDate(), "cust",
+                List.of(new PassengerRequest("Μαρία Παππά", LocalDate.of(1990, 1, 1), PassengerCategory.ADULT,
+                        SeatCategory.DECK, null, "Αναπηρικό αμαξίδιο", "ID100")),
+                List.of(new gr.tuc.tuclines.interfaces.VehicleRequest(VehicleCategory.CAR, "XNA1234", 0)), null));
+        var confirmed = bookings.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+        currentUser = "staff-chq";
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime().minusHours(1));
+        return new String[] {pending.bookingCode(), confirmed.ticketNumbers().get(0), confirmed.ticketNumbers().get(1)};
+    }
 }

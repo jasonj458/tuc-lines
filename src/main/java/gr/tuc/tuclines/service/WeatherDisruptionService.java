@@ -380,6 +380,26 @@ public class WeatherDisruptionService {
         }
     }
 
+    /**
+     * Ακύρωση με απόφαση του διαχειριστή (FR-54). Ίδια βήματα με την ακύρωση λόγω καιρού, ώστε οι
+     * ειδοποιήσεις και οι αποτυχημένες επιστροφές να ακολουθούν τον ίδιο δρόμο.
+     *
+     * @return οι κρατήσεις που η επιστροφή τους έμεινε σε εκκρεμότητα
+     */
+    public synchronized List<String> cancelTrip(Trip trip, String reason) {
+        trip.attach(notifier);
+        List<String> pending = cancelAndRefund(trip, reason);
+        persistState();
+        return pending;
+    }
+
+    private List<String> cancelAndRefund(Trip trip, String reason) {
+        trip.cancel(reason);
+        List<String> pending = bookings.refundCancelledTrip(trip);
+        pending.forEach(this::recordFailedRefund);
+        return pending;
+    }
+
     private void apply(Trip trip, WeatherDecision decision) {
         switch (decision.action()) {
             case WARN:
@@ -399,10 +419,7 @@ public class WeatherDisruptionService {
                 trip.restoreSchedule(config);
                 break;
             case CANCEL:
-                trip.cancel(decision.reason());
-                for (String code : bookings.refundCancelledTrip(trip)) {
-                    recordFailedRefund(code);
-                }
+                cancelAndRefund(trip, decision.reason());
                 break;
             default:
                 break;

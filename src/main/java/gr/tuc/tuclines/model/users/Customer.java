@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.model.users;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -16,6 +17,7 @@ public class Customer extends User {
     private String phone;
     private String billingDetails;
     private ChannelType notificationChannel;
+    private LocalDate dateOfBirth;              // [0..1]: λείπει από τους πελάτες του παλιού συστήματος
     private final List<PaymentMethod> paymentMethods = new ArrayList<>();
     private final List<Booking> bookings = new ArrayList<>();
     private final List<Notification> notifications = new ArrayList<>();
@@ -68,6 +70,14 @@ public class Customer extends User {
 
     public void setNotificationChannel(ChannelType notificationChannel) {
         this.notificationChannel = notificationChannel;
+    }
+
+    public LocalDate getDateOfBirth() {
+        return dateOfBirth;
+    }
+
+    public void setDateOfBirth(LocalDate dateOfBirth) {
+        this.dateOfBirth = dateOfBirth;
     }
 
     public List<PaymentMethod> getPaymentMethods() {

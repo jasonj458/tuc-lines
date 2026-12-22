@@ -92,6 +92,19 @@ public final class ProfileController {
                 "Το προφίλ ενημερώθηκε.", "Αποτυχία αποθήκευσης προφίλ.");
     }
 
+    public void changePassword(String current, String next, String confirmation) {
+        if (activeWorker != null) {
+            return;
+        }
+        if (!Objects.equals(next, confirmation)) {
+            view.showError("Ο νέος κωδικός και η επιβεβαίωσή του δεν ταιριάζουν.");
+            return;
+        }
+        view.clearPasswords();
+        runTask(true, "Αλλαγή κωδικού…", () -> accounts.changePassword(current, next),
+                "Ο κωδικός άλλαξε.", "Αποτυχία αλλαγής κωδικού.");
+    }
+
     public void savePaymentMethod(PaymentMethodType type, String details, boolean makeDefault) {
         if (activeWorker != null) {
             return;

@@ -1,6 +1,7 @@
 package gr.tuc.tuclines.dao.json;
 
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,6 +59,8 @@ final class JsonUserDAO extends JsonDAO<User> implements UserDAO {
             json.put("billingDetails", customer.getBillingDetails());
             ChannelType channel = customer.getNotificationChannel();
             json.put("notificationChannel", channel == null ? null : channel.name());
+            LocalDate born = customer.getDateOfBirth();
+            json.put("dateOfBirth", born == null ? null : born.toString());
             List<Object> methods = new ArrayList<>();
             for (PaymentMethod method : customer.getPaymentMethods()) {
                 Map<String, Object> item = new LinkedHashMap<>();
@@ -91,6 +94,8 @@ final class JsonUserDAO extends JsonDAO<User> implements UserDAO {
                 Customer customer = new Customer(username, password, text(json, "fullName"),
                         text(json, "email"), text(json, "phone"), text(json, "billingDetails"),
                         channel == null ? null : ChannelType.valueOf(channel));
+                String born = text(json, "dateOfBirth");        // λείπει από παλαιότερα αρχεία
+                customer.setDateOfBirth(born == null ? null : LocalDate.parse(born));
                 for (Object item : list(json, "paymentMethods")) {
                     Map<String, Object> method = object(item, "paymentMethods");
                     customer.addPaymentMethod(new PaymentMethod(PaymentMethodType.valueOf(text(method, "type")),
