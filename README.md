@@ -9,7 +9,7 @@
 | [src/main/java](src/main/java) | Κώδικας της εφαρμογής, στο πακέτο `gr.tuc.tuclines` (MVC: `model`, `view`, `controller`, και `dao`, `service`, `simulation`, `integration`, `interfaces`, `importer`, `notification`, `policy`, `validation`, `util`). |
 | [lib](lib) | [tucmock-client.jar](lib/tucmock-client.jar): το αμετάβλητο API του mock server, δηλωμένο στο `pom.xml`. |
 | [data/demo](data/demo) | Δεδομένα TUCRES (`legacy/`), αρχεία JSON (`seed/`) και το σενάριο επίδειξης (`scenarios/demo-scenario.md`). |
-| [docs](docs) | Ανάλυση απαιτήσεων, Αναφορά Φάσης ΙΙ, UML και [χάρτης μοτίβων](docs/design-patterns.md). |
+| [docs](docs) | Ανάλυση απαιτήσεων, αναφορές Φάσεων Ι–ΙΙΙ ([Φάση ΙΙΙ](docs/report/TUC-Lines-Phase-III.docx)), UML και [χάρτης μοτίβων](docs/design-patterns.md). |
 | [course-code](course-code) | Κώδικας και παραδείγματα εργαστηρίων. Τα παραδείγματα ανοίγουν χωριστά από το Maven project. |
 
 Για την πρόβα της Φάσης ΙΙΙ, χρησιμοποίησε το [σενάριο επίδειξης](data/demo/scenarios/demo-scenario.md). Τα επεξεργάσιμα [διαγράμματα δραστηριοτήτων](docs/uml/activity-diagrams/TUC-Lines-Activities.drawio) και το [διάγραμμα κλάσεων σχεδίασης](docs/uml/class-diagram/design-class-diagram.puml) συνοδεύουν την υλοποίηση.
