@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 import gr.tuc.tuclines.interfaces.DAOFactory;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
+import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
 import gr.tuc.tuclines.model.booking.Payment;
 import gr.tuc.tuclines.model.booking.Ticket;
@@ -136,7 +137,7 @@ public final class ReportingService {
                 continue;
             }
             int capacity = trip.getShip().getSeatCapacities().stream()
-                    .mapToInt(ShipSeatCapacity::getTotalSeats)
+                    .mapToInt(c -> c.getTotalSeats() * TariffPricingService.cabinBerths(c.getSeatCategory()))
                     .sum();
             int issued = 0;
             BigDecimal revenue = BigDecimal.ZERO;
@@ -147,7 +148,7 @@ public final class ReportingService {
                 for (Ticket t : b.getTickets()) {
                     if (t.getStatus() != TicketStatus.CANCELLED) {
                         revenue = revenue.add(t.getFinalPrice());
-                        if (t instanceof PassengerTicket) {
+                        if (t instanceof PassengerTicket p && p.getPassengerCategory() != PassengerCategory.INFANT) {
                             issued++;
                         }
                     }

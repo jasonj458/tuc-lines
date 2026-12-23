@@ -6,7 +6,7 @@
 
 | Διαδρομή | Περιεχόμενο |
 | --- | --- |
-| [src/main/java](src/main/java) | Κώδικας της εφαρμογής, στο πακέτο `gr.tuc.tuclines` (MVC: `model`, `view`, `controller`, και `dao`, `service`, `simulation`, `integration`, `interfaces`). |
+| [src/main/java](src/main/java) | Κώδικας της εφαρμογής, στο πακέτο `gr.tuc.tuclines` (MVC: `model`, `view`, `controller`, και `dao`, `service`, `simulation`, `integration`, `interfaces`, `importer`, `notification`, `policy`, `validation`, `util`). |
 | [lib](lib) | [tucmock-client.jar](lib/tucmock-client.jar): το αμετάβλητο API του mock server, δηλωμένο στο `pom.xml`. |
 | [data/demo](data/demo) | Δεδομένα TUCRES (`legacy/`), αρχεία JSON (`seed/`) και το σενάριο επίδειξης (`scenarios/demo-scenario.md`). |
 | [docs](docs) | Ανάλυση απαιτήσεων, Αναφορά Φάσης ΙΙ, UML και [χάρτης μοτίβων](docs/design-patterns.md). |
@@ -26,7 +26,7 @@
 
 Το [Build](.github/workflows/build.yml) εκτελεί την ίδια εντολή με Temurin 17 σε κάθε pull request προς `main`, `dev`, `core/**` ή `test`, καθώς και σε κάθε push στο `test`. Μπορείς επίσης να το ξεκινήσεις χειροκίνητα από το GitHub Actions. Αν αποτύχουν δοκιμές, οι αναφορές τους διατηρούνται για 7 ημέρες στο `surefire-reports` της εκτέλεσης.
 
-Για τις ρυθμίσεις του mock server, χρησιμοποίησε το [.env.example](.env.example) ως πρότυπο για το τοπικό `.env`.
+Για τις ρυθμίσεις του mock server (`TUC_MOCK_URL`, `TUC_MOCK_API_KEY`, `TUC_WEATHER_PROVIDER`), χρησιμοποίησε το [.env.example](.env.example) ως πρότυπο για το τοπικό `.env`.
 
 Η εντολή `mvn compile exec:java` ανοίγει την εφαρμογή με τα δεδομένα TUCRES της επίδειξης.
 Οι λογαριασμοί, οι κρατήσεις, τα εισιτήρια, οι πληρωμές και το πρόγραμμα δρομολογίων αποθηκεύονται
@@ -37,7 +37,7 @@
 Στις εκκρεμείς κλήσεις φαίνεται η τελευταία προσπάθεια και η κατάσταση κάθε κλήσης.
 Μπορείς να κάνεις εγγραφή ή να συνδεθείς με τον λογαριασμό επίδειξης `P00001` και κωδικό `P00001`.
 Ο κωδικός προσφοράς `DEMO10` δίνει έκπτωση επίδειξης 10%.
-Για να δημιουργηθούν οι τοπικοί λογαριασμοί `admin` και `port-staff`, όρισε
+Για να δημιουργηθούν οι τοπικοί λογαριασμοί `admin`, `port-staff` και `port-staff-<portcode>` (π.χ. `port-staff-chq`), όρισε
 `TUC_ADMIN_PASSWORD` και `TUC_PORT_STAFF_PASSWORD` πριν την εκκίνηση.
 Η προσομοίωση ανοίγει από την αρχική του διαχειριστή εφόσον έχει οριστεί το `TUC_MOCK_API_KEY`. Ο διαχειριστής επιλέγει σενάριο, χρονικό διάστημα και σειρά επεξεργασίας των αιτημάτων πρακτορείων.
 Με την ίδια ρύθμιση, οι δοκιμαστικές πληρωμές κάρτας και IRIS γίνονται μέσω PelagosPay και ErmisGate

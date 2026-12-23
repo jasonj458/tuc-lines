@@ -63,6 +63,9 @@ public final class PortOperationsService {
      */
     public synchronized String checkIn(String bookingCode, String ticketNumber, String document, String proof) {
         Ticket checked = onOpenTicket(bookingCode, ticketNumber, ticket -> {
+            if (ticket.getBooking().isPaymentUnresolved()) {
+                throw new IllegalStateException("Εκκρεμεί έλεγχος πληρωμής για την κράτηση· δοκιμάστε ξανά.");
+            }
             if (ticket.isCheckedIn()) {
                 throw new IllegalStateException("Το εισιτήριο δεν είναι διαθέσιμο για νέο check-in.");
             }
@@ -77,7 +80,7 @@ public final class PortOperationsService {
             }
             if (ticket instanceof VehicleTicket vehicle
                     && (!vehicle.getLicensePlate().equalsIgnoreCase(doc)
-                            || !vehicle.getDriver().isCheckedIn())) {
+                            || !vehicle.getDriver().isPresent())) {
                 throw new IllegalArgumentException("Έλεγξε την πινακίδα και το check-in του οδηγού.");
             }
             ticket.checkIn();

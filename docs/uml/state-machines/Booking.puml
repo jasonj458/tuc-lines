@@ -20,19 +20,20 @@ PENDING : entry / reserveSeats();\n   expiresAt := min(createdAt + reservationHo
 PENDING : paymentFailed()   (UC-10 · παραμένει, ο πελάτης ξαναδοκιμάζει)
 
 state "CONFIRMED\n(Επιβεβαιωμένη)" as CONFIRMED
-CONFIRMED : entry / issueTickets(); notifyOwner()
-CONFIRMED : changeCategory(ticket, cat) [διαθέσιμη θέση ∧ πριν το κλείσιμο check-in]\n   / settleDifference()   (UC-17, UC-28 · BR-019)
+CONFIRMED : entry / issueTickets()
+CONFIRMED : changeCategory(ticket, cat) / changePassengerCategory(ticket, cat)\n   [διαθέσιμη θέση ∧ πριν το κλείσιμο check-in] / settleDifference()   (UC-17, UC-28 · BR-019)
 CONFIRMED : correctName(ticket, name) [διόρθωση ≤ 2 χαρακτήρων]   (UC-18)
 CONFIRMED : cancelTickets(tickets) [κανόνες BR-018 ∧ μένουν ενεργά εισιτήρια]\n   / refundByPolicy(tickets); releaseSeats(tickets)   (UC-08, UC-32)
-CONFIRMED : tripDelayed() / notifyOwner()   (UC-33)
-CONFIRMED : boardingListFinalized()\n   / μη checked-in εισιτήρια := NO_SHOW; refundPortFees(noShow)   (UC-12 · BR-017)
+CONFIRMED : completeApprovedCancellation(tickets)\n   [ανάκτηση επιβεβαιωμένης επιστροφής μετά το κλείσιμο check-in]
+CONFIRMED : tripDelayed()   (UC-33)
+CONFIRMED : boardingListFinalized()\n   / μη παρόντα εισιτήρια (!isPresent) := NO_SHOW; refundPortFees(noShow)   (UC-12 · BR-017)
 
 state "EXPIRED\n(Ληγμένη)" as EXPIRED
-EXPIRED : entry / releaseSeats(); restorePromoUse()
+EXPIRED : entry / releaseSeats()
 EXPIRED : paymentSucceeded(p) / reversePayment(p)   (UC-32 · BR-021)
 
 state "CANCELLED\n(Ακυρωμένη)" as CANCELLED
-CANCELLED : entry / releaseSeats(); tickets := CANCELLED; notifyOwner()
+CANCELLED : entry / releaseSeats(); tickets := CANCELLED
 
 state "COMPLETED\n(Ολοκληρωμένη)" as COMPLETED
 
@@ -41,6 +42,8 @@ state "COMPLETED\n(Ολοκληρωμένη)" as COMPLETED
 PENDING --> CONFIRMED : paymentSucceeded(p)\n[now ≤ expiresAt]   (UC-10)
 PENDING --> CONFIRMED : issueRequest()\n[now ≤ expiresAt ∧ currentDebt + ποσό ≤ creditLimit]\n/ walletDebit()   (UC-31)
 PENDING --> EXPIRED : when(now > expiresAt)   (UC-27)
+PENDING --> EXPIRED : tripCancelled() / releaseSeats()   (FR-54)
+PENDING --> EXPIRED : expireAfterPaymentReversal() / releaseSeats()   (BR-021)
 
 CONFIRMED --> CANCELLED : cancelBooking()\n[πριν το κλείσιμο check-in]\n/ refundByPolicy(όλα)   (UC-08, UC-32)
 CONFIRMED --> CANCELLED : cancelTickets(tickets)\n[κανόνες BR-018 ∧ δεν μένουν ενεργά εισιτήρια]\n/ refundByPolicy(tickets)

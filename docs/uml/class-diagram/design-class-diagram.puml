@@ -72,7 +72,7 @@ package "Αποθήκευση και διασυνδέσεις" {
   class JsonDAOFactory
   class JsonBookingDAO
   class JsonTripDAO
-  class MockServices
+  class MockServices <<record>>
   interface WeatherService
   class MeteoSubWeatherAdapter
   class HnmsWeatherAdapter
@@ -82,8 +82,15 @@ package "Αποθήκευση και διασυνδέσεις" {
 MainWindow ..> TripSearchPanel
 MainWindow ..> BookingPanel
 MainWindow ..> MyBookingsPanel
+MainWindow ..> AuthPanel
+MainWindow ..> ProfilePanel
+MainWindow ..> NotificationsPanel
 TucLinesApp ..> MainWindow
 TucLinesApp ..> TripSearchController
+TucLinesApp ..> AdminOperationsPanel
+TucLinesApp ..> FleetAdministrationPanel
+TucLinesApp ..> PortOperationsPanel
+TucLinesApp ..> SimulationPanel
 TripSearchController --> TripSearchPanel
 BookingController --> BookingPanel
 BookingController --> BookingService
@@ -106,10 +113,9 @@ TripCancellationService --> WeatherDisruptionService
 TripCancellationService --> AgencyRequestService
 WeatherDisruptionService --> BookingLifecycleService
 WeatherDisruptionService --> TripNotifier
-MainWindow ..> AdminOperationsPanel
 TucLinesApp ..> AdminOperationsController
-ReportingService --> BookingDAO
-PendingCallService --> BookingDAO
+ReportingService --> DAOFactory
+PendingCallService --> DAOFactory
 BookingService <|.. BookingLifecycleService
 InventoryService <|.. TripInventoryService
 PricingService <|.. TariffPricingService

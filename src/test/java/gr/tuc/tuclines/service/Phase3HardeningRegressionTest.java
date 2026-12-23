@@ -33,6 +33,10 @@ import gr.tuc.tuclines.controller.BookingController;
 import gr.tuc.tuclines.dao.json.JsonDAOFactory;
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
 import gr.tuc.tuclines.interfaces.AgencyGateway;
+import gr.tuc.tuclines.interfaces.CancellationQuote;
+import gr.tuc.tuclines.model.booking.DiscountRule;
+import gr.tuc.tuclines.model.booking.DiscountType;
+import gr.tuc.tuclines.model.users.PaymentMethod;
 import gr.tuc.tuclines.interfaces.AgencyRequestResult;
 import gr.tuc.tuclines.interfaces.Availability;
 import gr.tuc.tuclines.interfaces.BookingConfirmation;
@@ -827,6 +831,271 @@ class Phase3HardeningRegressionTest {
                 new StandardWeatherPolicy(Set.of()), notifier, svc, cfg);
         weather.reconcileCancelledTrips();
         assertEquals(BookingStatus.CANCELLED, daos.getBookingDAO().findById(conf.bookingCode()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void crossReviewRegressionFixesWorkEndToEnd(@TempDir Path dir) throws Exception {
+        SystemClock.getInstance().setTime(ServiceFixtures.NOW);
+        JsonDAOFactory daos = new JsonDAOFactory(dir);
+        Route route = ServiceFixtures.route();
+        route.getDefaultShip().getSeatCapacities().stream()
+                .filter(c -> c.getSeatCategory() == SeatCategory.DECK)
+                .forEach(c -> c.setTotalSeats(15));
+        Trip trip = route.scheduleTrip("T1", ServiceFixtures.DEPARTURE,
+                ServiceFixtures.DEPARTURE.plusHours(9), route.getDefaultShip());
+        daos.getPortDAO().save("CHQ", route.getDeparturePort());
+        daos.getPortDAO().save("PIR", route.getArrivalPort());
+        daos.getShipDAO().save(route.getDefaultShip().getShipId(), route.getDefaultShip());
+        daos.getRouteDAO().save("R1", route);
+        daos.getTripDAO().save("T1", trip);
+        daos.getUserDAO().save("admin", new Admin("admin", "pw", "A1"));
+        Customer maria = new Customer("maria", "pw", "Μαρία", null, null, null, null);
+        maria.addPaymentMethod(new PaymentMethod(PaymentMethodType.CARD, "4111-1111-1111-4242", true));
+        daos.getUserDAO().save("maria", maria);
+
+        // NFR-011: legacy unmasked card in JSON is masked on reload
+        Customer reloadedMaria = (Customer) new JsonDAOFactory(dir).getUserDAO().findById("maria").orElseThrow();
+        assertEquals("•••• 4242", reloadedMaria.getPaymentMethods().get(0).getDetails());
+
+        SystemConfig cfg = new SystemConfig(5, 3, 30);
+        TripInventoryService inventory = new TripInventoryService(daos.getTripDAO(), cfg);
+        TariffPricingService pricing = new TariffPricingService(daos.getTripDAO(), Map.of("FIX20",
+                new DiscountRule("FIX20", DiscountType.PROMO_FIXED_AMOUNT, BigDecimal.ZERO, new BigDecimal("20.00"))));
+        BookingLifecycleService svc = new BookingLifecycleService(daos, inventory, pricing,
+                new gr.tuc.tuclines.service.stub.StubPaymentService(SystemClock.getInstance().asClock()),
+                new StandardRefundPolicy(cfg), cfg);
+
+        // 10 -> 9 with fixed coupon €20 retains €18 (9 * €2), not €20
+        List<PassengerRequest> ten = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            ten.add(ServiceFixtures.adult("Επιβάτης " + i, SeatCategory.DECK));
+        }
+        PendingBooking group = svc.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", ten, List.of(), "FIX20"));
+        BookingConfirmation groupConf = svc.confirmBooking(group.bookingCode(),
+                new PaymentRequest(group.bookingCode(), group.quote().totalAmount(), PaymentMethodType.CARD));
+        var q9 = svc.previewCancellation(groupConf.bookingCode(),
+                List.of(groupConf.ticketNumbers().get(0)));
+        assertEquals(new BigDecimal("55.00"), q9.extraCharge());
+
+        // FR-41: 2 passengers in 1 2-bed cabin gives 100.0% occupancy (not 200.0%)
+        PendingBooking cabinPending = svc.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria",
+                List.of(ServiceFixtures.adult("Κ1", SeatCategory.CABIN_2_BED),
+                        ServiceFixtures.adult("Κ2", SeatCategory.CABIN_2_BED)), List.of(), null));
+        svc.confirmBooking(cabinPending.bookingCode(),
+                new PaymentRequest(cabinPending.bookingCode(), cabinPending.quote().totalAmount(), PaymentMethodType.CARD));
+        ReportingService reporting = new ReportingService(daos, () -> "admin");
+        var reportRow = reporting.generate().trips().get(0);
+        // S1 capacity: 15 DECK + 2 NUMBERED + 1*2 CABIN_2_BED = 19 berths
+        assertEquals(19, reportRow.capacity());
+
+        // Unpaid PENDING booking on the same trip (created before sales close)
+        PendingBooking unpaid = svc.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria",
+                List.of(ServiceFixtures.adult("Εκκρεμής", SeatCategory.DECK)), List.of(), null));
+
+        // Agency NO_SHOW on tripCancelled credits remaining fare & marks booking CANCELLED
+        Agency ag = new Agency("AG1", "Πρακτορείο", null, "AG1", new BigDecimal("8.00"), true,
+                new AgencyWallet(null, new BigDecimal("500.00")));
+        daos.getAgencyDAO().save("AG1", ag);
+        AgencyRequestService agencies = new AgencyRequestService(daos, inventory, pricing,
+                new StandardRefundPolicy(cfg), new ArrivalOrderPolicy());
+        AgencyRequest bookReq = req("AG-B1", ag, AgencyRequestType.BOOK, new AgencyRequestDetails(
+                "REF-NS-1", "T1", List.of(new AgencyRequestDetails.Accommodation(SeatCategory.DECK, 2, 1)),
+                null, 0, null, null, null, null, null, null, null));
+        var bookRes = agencies.process(List.of(bookReq)).get(0);
+        assertEquals(gr.tuc.tuclines.interfaces.AgencyRequestResult.Status.ACCEPTED, bookRes.status(),
+                () -> "Book reason: " + bookRes.reason());
+        AgencyRequest issueReq = req("AG-I1", ag, AgencyRequestType.ISSUE, new AgencyRequestDetails(
+                "REF-NS-1", null, null, null, 0, List.of(
+                        new AgencyRequestDetails.Passenger(1, "Π1", LocalDate.of(1990, 1, 1),
+                                "ID1", PassengerCategory.ADULT, null, 0, null),
+                        new AgencyRequestDetails.Passenger(2, "Π2", LocalDate.of(1990, 1, 1),
+                                "ID2", PassengerCategory.ADULT, null, 0, null)),
+                null, null, null, null, null, null));
+        var issueRes = agencies.process(List.of(issueReq)).get(0);
+        assertEquals(gr.tuc.tuclines.interfaces.AgencyRequestResult.Status.ACCEPTED, issueRes.status(),
+                () -> "Reason: " + issueRes.reason());
+        Booking agBooking = daos.getBookingDAO().findById(issueRes.bookingCode()).orElseThrow();
+        // Close check-in -> both become NO_SHOW & port fees credited
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(10));
+        trip.refreshCheckIn(cfg);
+        agBooking.boardingListFinalized();
+        agencies.creditNoShowPortFees(agBooking, agBooking.getTickets());
+
+        // Cancel trip -> agency booking becomes CANCELLED, wallet debt returns to 0.00, unpaid PENDING becomes EXPIRED
+        TripNotifier notifier = new TripNotifier(daos.getBookingDAO(), daos.getNotificationDAO(), Map.of());
+        WeatherDisruptionService weather = new WeatherDisruptionService(daos.getTripDAO(),
+                new StandardWeatherPolicy(Set.of()), notifier, svc, cfg);
+        TripCancellationService cancelSvc = new TripCancellationService(daos, () -> "admin", weather, agencies);
+        cancelSvc.cancel("T1", "Τεχνικό πρόβλημα");
+
+        assertEquals(BookingStatus.CANCELLED, daos.getBookingDAO().findById(agBooking.getBookingCode()).orElseThrow().getStatus());
+        assertEquals(0, daos.getAgencyDAO().findById("AG1").orElseThrow().getWallet().getCurrentDebt().compareTo(BigDecimal.ZERO));
+        assertEquals(BookingStatus.EXPIRED, daos.getBookingDAO().findById(unpaid.bookingCode()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void refundCancelledTripHandlesUntrackedPendingAndAdminPanelClearsEmptyStatus(@TempDir Path dir) throws Exception {
+        SystemClock.getInstance().setTime(ServiceFixtures.NOW);
+        JsonDAOFactory daos = new JsonDAOFactory(dir);
+        Route route = ServiceFixtures.route();
+        Trip trip = route.scheduleTrip("T1", ServiceFixtures.DEPARTURE,
+                ServiceFixtures.DEPARTURE.plusHours(9), route.getDefaultShip());
+        daos.getPortDAO().save("CHQ", route.getDeparturePort());
+        daos.getPortDAO().save("PIR", route.getArrivalPort());
+        daos.getShipDAO().save(route.getDefaultShip().getShipId(), route.getDefaultShip());
+        daos.getRouteDAO().save("R1", route);
+        daos.getTripDAO().save("T1", trip);
+        Customer maria = new Customer("maria", "pw", "Μαρία", null, null, null, null);
+        daos.getUserDAO().save("maria", maria);
+
+        SystemConfig cfg = new SystemConfig(5, 3, 30);
+        TripInventoryService inventory = new TripInventoryService(daos.getTripDAO(), cfg);
+        TariffPricingService pricing = new TariffPricingService(daos.getTripDAO());
+        BookingLifecycleService svc = new BookingLifecycleService(daos, inventory, pricing,
+                new gr.tuc.tuclines.service.stub.StubPaymentService(SystemClock.getInstance().asClock()),
+                new StandardRefundPolicy(cfg), cfg);
+
+        PendingBooking confP = svc.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria",
+                List.of(ServiceFixtures.adult("Κ1", SeatCategory.DECK)), List.of(), null));
+        svc.confirmBooking(confP.bookingCode(),
+                new PaymentRequest(confP.bookingCode(), confP.quote().totalAmount(), PaymentMethodType.CARD));
+
+        // Untracked PENDING booking saved directly in DAO (not in svc.tracking)
+        Booking untrackedPending = new Booking("BK-UNTRACKED", trip, ServiceFixtures.NOW,
+                ServiceFixtures.NOW.plusMinutes(5));
+        maria.addBooking(untrackedPending);
+        daos.getBookingDAO().save("BK-UNTRACKED", untrackedPending);
+
+        trip.cancel("Τεχνική βλάβη");
+        daos.getTripDAO().save("T1", trip);
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> svc.refundCancelledTrip(trip));
+        assertEquals(BookingStatus.EXPIRED, daos.getBookingDAO().findById("BK-UNTRACKED").orElseThrow().getStatus());
+        assertEquals(BookingStatus.CANCELLED, daos.getBookingDAO().findById(confP.bookingCode()).orElseThrow().getStatus());
+
+        // AdminOperationsPanel clears empty status on subsequent non-empty data
+        daos.getUserDAO().save("admin", new Admin("admin", "pw", "A1"));
+        JsonDAOFactory emptyDaos = new JsonDAOFactory(dir.resolve("empty-rep"));
+        emptyDaos.getUserDAO().save("admin", new Admin("admin", "pw", "A1"));
+        var emptyReport = new ReportingService(emptyDaos, () -> "admin").generate();
+        var nonEmptyReport = new ReportingService(daos, () -> "admin").generate();
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            var panel = new gr.tuc.tuclines.view.AdminOperationsPanel();
+            panel.showData(emptyReport, List.of());
+            assertTrue(find(panel, "adminOpsStatus", javax.swing.JLabel.class).getText().contains("Δεν βρέθηκαν"));
+            panel.showData(nonEmptyReport, List.of());
+            assertTrue(find(panel, "adminOpsStatus", javax.swing.JLabel.class).getText().isBlank());
+        });
+    }
+
+    @Test
+    void recoveredCancellationFinalizesAfterCheckInCloseAndRestart(@TempDir Path dir) throws Exception {
+        SystemClock.getInstance().setTime(ServiceFixtures.NOW);
+        JsonDAOFactory daos = new JsonDAOFactory(dir);
+        Route route = ServiceFixtures.route();
+        Trip trip = route.scheduleTrip("T1", ServiceFixtures.DEPARTURE,
+                ServiceFixtures.DEPARTURE.plusHours(9), route.getDefaultShip());
+        daos.getPortDAO().save("CHQ", route.getDeparturePort());
+        daos.getPortDAO().save("PIR", route.getArrivalPort());
+        daos.getShipDAO().save(route.getDefaultShip().getShipId(), route.getDefaultShip());
+        daos.getRouteDAO().save("R1", route);
+        daos.getTripDAO().save("T1", trip);
+        daos.getUserDAO().save("maria", new Customer("maria", "pw", "Μαρία", null, null, null, null));
+
+        SystemConfig cfg = new SystemConfig(5, 3, 30);
+        var failThenSucceed = new gr.tuc.tuclines.interfaces.PaymentService() {
+            boolean failRefund = true;
+            final gr.tuc.tuclines.service.stub.StubPaymentService delegate =
+                    new gr.tuc.tuclines.service.stub.StubPaymentService(SystemClock.getInstance().asClock());
+            @Override public String origin(PaymentMethodType m) { return delegate.origin(m); }
+            @Override public gr.tuc.tuclines.interfaces.PaymentReceipt charge(PaymentRequest r, UUID id) throws BookingException {
+                return delegate.charge(r, id);
+            }
+            @Override public gr.tuc.tuclines.interfaces.RefundReceipt refund(gr.tuc.tuclines.interfaces.RefundRequest r, UUID id) throws BookingException {
+                if (failRefund) throw new BookingException("Timeout", BookingException.Reason.PAYMENT_UNRESOLVED);
+                return delegate.refund(r, id);
+            }
+            @Override public boolean hasNoPaymentEffect(UUID id) { return false; }
+        };
+
+        TripInventoryService inv1 = new TripInventoryService(daos.getTripDAO(), cfg);
+        BookingLifecycleService svc1 = new BookingLifecycleService(daos, inv1,
+                new TariffPricingService(daos.getTripDAO()), failThenSucceed, new StandardRefundPolicy(cfg), cfg);
+        PendingBooking p = svc1.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria",
+                List.of(ServiceFixtures.adult("Μαρία", SeatCategory.DECK)), List.of(), null));
+        BookingConfirmation c = svc1.confirmBooking(p.bookingCode(),
+                new PaymentRequest(p.bookingCode(), p.quote().totalAmount(), PaymentMethodType.CARD));
+        assertThrows(BookingException.class, () -> svc1.cancelBooking(c.bookingCode(), List.of()));
+
+        // Check-in closes -> ticket becomes NO_SHOW before reconciliation
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(10));
+        trip.refreshCheckIn(cfg);
+        Booking stored = daos.getBookingDAO().findById(c.bookingCode()).orElseThrow();
+        stored.boardingListFinalized();
+        daos.getBookingDAO().save(c.bookingCode(), stored);
+
+        // Restart with fresh DAOs/service and provider confirming refund
+        failThenSucceed.failRefund = false;
+        JsonDAOFactory daos2 = new JsonDAOFactory(dir);
+        TripInventoryService inv2 = new TripInventoryService(daos2.getTripDAO(), cfg);
+        BookingLifecycleService svc2 = new BookingLifecycleService(daos2, inv2,
+                new TariffPricingService(daos2.getTripDAO()), failThenSucceed, new StandardRefundPolicy(cfg), cfg);
+        svc2.reconcileBookingPayment(c.bookingCode());
+
+        Booking reconciled = daos2.getBookingDAO().findById(c.bookingCode()).orElseThrow();
+        assertEquals(BookingStatus.CANCELLED, reconciled.getStatus());
+        assertFalse(reconciled.isPaymentUnresolved());
+        assertEquals(TicketStatus.CANCELLED, reconciled.getTickets().get(0).getStatus());
+    }
+
+    @Test
+    void agencyGroupCancellationClawbackRespectsCreditLimit(@TempDir Path dir) throws Exception {
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusHours(12));
+        JsonDAOFactory daos = new JsonDAOFactory(dir);
+        Route route = ServiceFixtures.route();
+        route.getDefaultShip().getSeatCapacities().stream()
+                .filter(c -> c.getSeatCategory() == SeatCategory.DECK)
+                .forEach(c -> c.setTotalSeats(15));
+        Trip trip = route.scheduleTrip("T1", ServiceFixtures.DEPARTURE,
+                ServiceFixtures.DEPARTURE.plusHours(9), route.getDefaultShip());
+        daos.getPortDAO().save("CHQ", route.getDeparturePort());
+        daos.getPortDAO().save("PIR", route.getArrivalPort());
+        daos.getShipDAO().save(route.getDefaultShip().getShipId(), route.getDefaultShip());
+        daos.getRouteDAO().save("R1", route);
+        daos.getTripDAO().save("T1", trip);
+
+        // 10 adults with 20% group discount + 8% commission -> net = 10*(32*0.92 + 2) = 314.40
+        // Set creditLimit = 320.00 so remaining headroom is only 5.60.
+        Agency ag = new Agency("AG1", "Πρακτορείο", null, "AG1", new BigDecimal("8.00"), true,
+                new AgencyWallet(BigDecimal.ZERO, new BigDecimal("320.00")));
+        daos.getAgencyDAO().save("AG1", ag);
+        SystemConfig cfg = new SystemConfig(5, 3, 30);
+        TripInventoryService inv = new TripInventoryService(daos.getTripDAO(), cfg);
+        AgencyRequestService agencies = new AgencyRequestService(daos, inv,
+                new TariffPricingService(daos.getTripDAO()), new StandardRefundPolicy(cfg), new ArrivalOrderPolicy());
+
+        agencies.process(List.of(req("B1", ag, AgencyRequestType.BOOK, new AgencyRequestDetails(
+                "REF-CL", "T1", List.of(new AgencyRequestDetails.Accommodation(SeatCategory.DECK, 10, 1)),
+                null, 0, null, null, null, null, null, null, null))));
+        List<AgencyRequestDetails.Passenger> pax = new java.util.ArrayList<>();
+        for (int i = 1; i <= 10; i++) {
+            pax.add(new AgencyRequestDetails.Passenger(i, "Π" + i, LocalDate.of(1990, 1, 1),
+                    "ID" + i, PassengerCategory.ADULT, null, 0, null));
+        }
+        var iss = agencies.process(List.of(req("I1", ag, AgencyRequestType.ISSUE, new AgencyRequestDetails(
+                "REF-CL", null, null, null, 0, pax, null, null, null, null, null, null)))).get(0);
+        assertEquals(gr.tuc.tuclines.interfaces.AgencyRequestResult.Status.ACCEPTED, iss.status());
+        BigDecimal debtBeforeCancel = ag.getWallet().getCurrentDebt();
+
+        // Cancelling 1 ticket <24h before departure refunds 2€ port fee but claws back 9*8*0.92 = 66.24€ -> netCredit < 0
+        var cancelRes = agencies.process(List.of(req("C1", ag, AgencyRequestType.CANCEL, new AgencyRequestDetails(
+                "REF-CL", null, null, null, 0, null, null, List.of(1), null, null, null, null)))).get(0);
+        assertEquals(gr.tuc.tuclines.interfaces.AgencyRequestResult.Status.REJECTED, cancelRes.status());
+        assertEquals(0, debtBeforeCancel.compareTo(ag.getWallet().getCurrentDebt()));
     }
 
     private static <T extends java.awt.Component> T find(java.awt.Container root, String name, Class<T> type) {

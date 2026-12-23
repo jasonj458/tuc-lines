@@ -43,6 +43,7 @@ public class Booking {
     private final List<Payment> payments = new ArrayList<>(); // Booking 0..1 -- 0..* Payment «settled by»
     private DiscountRule promoCode;                           // Booking 0..* -- 0..1 DiscountRule «uses promo code»
     private boolean changeInProgress;                         // ακύρωση/αλλαγή σε εξέλιξη: το check-in περιμένει
+    private volatile boolean paymentUnresolved;
 
     public Booking(String bookingCode, Trip trip, LocalDateTime createdAt, LocalDateTime expiresAt) {
         this.bookingCode = Objects.requireNonNull(bookingCode, "bookingCode is required");
@@ -227,6 +228,12 @@ public class Booking {
         return false;
     }
 
+    /** Αποδέσμευση απλήρωτης κράτησης όταν ακυρώνεται το δρομολόγιο (FR-54 / FR-38). */
+    public synchronized void expireOnTripCancellation() {
+        requireStatus(BookingStatus.PENDING, "expireOnTripCancellation");
+        status = BookingStatus.EXPIRED;
+    }
+
     /** Κλείνει την προσωρινή κράτηση μετά τον αντιλογισμό μιας χρέωσης που δεν οδήγησε σε έκδοση. */
     public synchronized void expireAfterPaymentReversal() {
         requireStatus(BookingStatus.PENDING, "expireAfterPaymentReversal");
@@ -269,6 +276,52 @@ public class Booking {
         if (activeTickets().isEmpty()) {
             cancelAllTickets();     // και τα NO_SHOW που τυχόν έμειναν γίνονται CANCELLED
         }
+    }
+
+    /**
+     * Οριστικοποιεί ακύρωση που ξεκίνησε έγκαιρα και η επιστροφή της επιβεβαιώθηκε κατά την ανάκτηση,
+     * ακόμη κι αν στο μεταξύ έκλεισε το check-in ή ολοκληρώθηκε το δρομολόγιο.
+     */
+    public synchronized void completeApprovedCancellation(List<Ticket> toCancel) {
+        if (status != BookingStatus.CONFIRMED && status != BookingStatus.COMPLETED) {
+            throw new IllegalStateException(
+                    "completeApprovedCancellation needs CONFIRMED or COMPLETED but booking " + bookingCode + " is " + status);
+        }
+        if (toCancel.isEmpty()) {
+            throw new IllegalArgumentException("no tickets to cancel");
+        }
+        for (Ticket ticket : toCancel) {
+            if (ticket.getBooking() != this) {
+                throw new IllegalArgumentException("ticket " + ticket.getTicketNumber() + " is not in this booking");
+            }
+            if (ticket.getStatus() == TicketStatus.CANCELLED) {
+                throw new IllegalStateException("ticket " + ticket.getTicketNumber() + " is already CANCELLED");
+            }
+            if (ticket.isCheckedIn()) {
+                throw new IllegalStateException("ticket " + ticket.getTicketNumber() + " is already checked in");
+            }
+        }
+        for (Ticket ticket : toCancel) {
+            ticket.setStatus(TicketStatus.CANCELLED);
+        }
+        boolean allCancelled = true;
+        for (Ticket ticket : tickets) {
+            if (ticket.getStatus() != TicketStatus.CANCELLED) {
+                allCancelled = false;
+                break;
+            }
+        }
+        if (allCancelled) {
+            status = BookingStatus.CANCELLED;
+        }
+    }
+
+    public boolean isPaymentUnresolved() {
+        return paymentUnresolved;
+    }
+
+    public void setPaymentUnresolved(boolean paymentUnresolved) {
+        this.paymentUnresolved = paymentUnresolved;
     }
 
     /**

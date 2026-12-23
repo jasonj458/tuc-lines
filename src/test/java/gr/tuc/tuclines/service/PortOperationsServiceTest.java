@@ -253,4 +253,24 @@ class PortOperationsServiceTest {
         SystemClock.getInstance().setTime(trip.getDepartureDateTime().minusHours(1));
         return new String[] {pending.bookingCode(), confirmed.ticketNumbers().get(0), confirmed.ticketNumbers().get(1)};
     }
+
+    @Test
+    void vehicleCheckInRejectedWhileDriverTemporarilyOutAndCheckInBlockedWhilePaymentUnresolved() throws Exception {
+        String[] ids = bookedPassengerWithCar();
+        ops.checkIn(ids[0], ids[1], "ID100", null);
+        ops.temporaryExit(ids[0], ids[1]);
+        assertThrows(IllegalArgumentException.class, () -> ops.checkIn(ids[0], ids[2], "XNA1234", null));
+
+        ops.reenter(ids[0], ids[1], "ID100");
+        var booking = daos.getBookingDAO().findById(ids[0]).orElseThrow();
+        booking.setPaymentUnresolved(true);
+        daos.getBookingDAO().save(ids[0], booking);
+        assertThrows(IllegalStateException.class, () -> ops.checkIn(ids[0], ids[2], "XNA1234", null));
+
+        // Checked-in passenger can still temporaryExit & reenter while another ticket has paymentUnresolved.
+        ops.temporaryExit(ids[0], ids[1]);
+        ops.reenter(ids[0], ids[1], "ID100");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                daos.getBookingDAO().findById(ids[0]).orElseThrow().getTickets().get(0).isPresent());
+    }
 }

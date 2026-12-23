@@ -57,11 +57,14 @@ class Agency <<entity>> {
 
 class WeatherBulletin <<entity>> {
   bulletinId : String
+  portCode : String
+  issuedAt : DateTime
+  kind : WeatherBulletinKind
+  validFrom : DateTime
+  validTo : DateTime
+  windBeaufort : Integer [0..1]
+  supersedes : String [0..1]
   forecastSummary : String
-  windBeaufort : Integer
-  sailingBanActive : Boolean
-  banStart : DateTime [0..1]
-  banEnd : DateTime [0..1]
 }
 
 class Notification <<entity>> {
@@ -93,6 +96,10 @@ class SystemConfig <<entity>> {
   reservationHoldMinutes : Integer
   checkInOpenHoursBefore : Integer
   checkInCloseMinutesBefore : Integer
+  passengerSalesCloseMinutes : Integer
+  vehicleSalesCloseMinutes : Integer
+  freeCancelDelayMinutes : Integer
+  weatherCancelDelayHours : Integer
   currentSimulationTime : DateTime
 }
 

@@ -98,8 +98,15 @@ final class JsonUserDAO extends JsonDAO<User> implements UserDAO {
                 customer.setDateOfBirth(born == null ? null : LocalDate.parse(born));
                 for (Object item : list(json, "paymentMethods")) {
                     Map<String, Object> method = object(item, "paymentMethods");
-                    customer.addPaymentMethod(new PaymentMethod(PaymentMethodType.valueOf(text(method, "type")),
-                            text(method, "details"), bool(method, "isDefault")));
+                    PaymentMethodType type = PaymentMethodType.valueOf(text(method, "type"));
+                    String details = text(method, "details");
+                    if (type == PaymentMethodType.CARD && details != null) {
+                        String digits = details.replaceAll("[\\s*•-]", "");
+                        if (digits.matches("[0-9]{13,19}")) {
+                            details = "•••• " + digits.substring(digits.length() - 4);
+                        }
+                    }
+                    customer.addPaymentMethod(new PaymentMethod(type, details, bool(method, "isDefault")));
                 }
                 return customer;
             }
