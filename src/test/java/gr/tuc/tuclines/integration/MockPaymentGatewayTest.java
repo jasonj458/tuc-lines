@@ -16,7 +16,15 @@ import gr.tuc.plh302.mock.SimpleJson;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.RefundRequest;
+import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.Payment;
 import gr.tuc.tuclines.model.booking.TransactionStatus;
+import gr.tuc.tuclines.model.booking.TransactionType;
+import gr.tuc.tuclines.model.network.Port;
+import gr.tuc.tuclines.model.network.Route;
+import gr.tuc.tuclines.model.network.Ship;
+import gr.tuc.tuclines.model.network.ShipSeatCapacity;
+import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 
 class MockPaymentGatewayTest {
@@ -307,6 +315,32 @@ class MockPaymentGatewayTest {
         amountRefunded.set(12550);
         org.junit.jupiter.api.Assertions.assertFalse(afterRestart.hasNoRefundEffect(
                 booking, refundAttempt, PaymentMethodType.CARD, new BigDecimal("125.50")));
+    }
+
+    @Test
+    void restoreSucceedsAfterOfflineChargeIsRefundedWhileLiveGatewayActive() throws Exception {
+        Port chq = new Port("CHQ", "Σούδα", "Χανιά", BigDecimal.TEN);
+        Port pir = new Port("PIR", "Πειραιάς", "Αττική", BigDecimal.TEN);
+        Ship ship = new Ship("KYD", "Κύδων", java.time.Duration.ofHours(2));
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 10));
+        Route route = new Route("R1", java.time.LocalTime.of(21, 0), java.time.Duration.ofHours(9),
+                "1111111", NOW.toLocalDate(), NOW.toLocalDate().plusDays(10), Boolean.TRUE, chq, pir, ship);
+        var trip = route.scheduleTrip("T-OFF", NOW.plusDays(1), NOW.plusDays(1).plusHours(9), ship);
+        var booking = new Booking("BK-OFF-1", trip, NOW, NOW.plusMinutes(5));
+        var stubCharge = new Payment("SIM-CHG-1", TransactionType.CHARGE, new BigDecimal("22.00"), NOW);
+        stubCharge.setStatus(TransactionStatus.SUCCEEDED);
+        // gatewayName == null (offline/stub charge)
+        booking.confirmPayment(stubCharge);
+
+        // Even if a legacy JSON file had gatewayName != null on the simulated refund:
+        var refund = new Payment("SIM-REF-1", TransactionType.REFUND, new BigDecimal("22.00"), NOW.plusMinutes(1));
+        refund.setStatus(TransactionStatus.SUCCEEDED);
+        refund.setGatewayName("PelagosPay");
+        booking.addPayment(refund);
+
+        var client = new MockServerClient("http://localhost", "test-key", 1) { };
+        var gateway = new MockPaymentGateway(client, () -> NOW.plusMinutes(2));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> gateway.restore(booking, PaymentMethodType.CARD));
     }
 
     private static String irisResponse(UUID reference, String status) {

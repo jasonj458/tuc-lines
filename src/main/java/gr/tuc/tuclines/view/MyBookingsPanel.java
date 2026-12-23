@@ -825,8 +825,10 @@ public final class MyBookingsPanel extends JPanel {
                 String seatNote = passenger.getSeatNumber() != null && !passenger.getSeatNumber().isBlank()
                         && !passenger.getSeatNumber().startsWith("CABIN_")
                         ? " · Θέση " + passenger.getSeatNumber() : "";
+                String needsNote = passenger.getSpecialNeeds() != null && !passenger.getSpecialNeeds().isBlank()
+                        ? " · Ειδικές ανάγκες: " + passenger.getSpecialNeeds() : "";
                 details = passenger.getFullName() + " · "
-                        + UiTheme.seatCategoryLabel(passenger.getSeatCategory()) + seatNote;
+                        + UiTheme.seatCategoryLabel(passenger.getSeatCategory()) + seatNote + needsNote;
             } else if (ticket instanceof VehicleTicket vehicle) {
                 type = "Όχημα";
                 details = UiTheme.vehicleCategoryLabel(vehicle.getVehicleCategory())

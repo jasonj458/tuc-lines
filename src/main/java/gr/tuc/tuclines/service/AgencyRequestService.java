@@ -369,38 +369,61 @@ public class AgencyRequestService {
             try {
                 if (r.booking == null) {
                     releaseQuietly(r);
-                } else if (!active(r).isEmpty() || intent(tripCancelIntentId(r.bookingCode)) != null) {
+                } else {
+                    List<Ticket> refundable = r.booking.getTickets().stream()
+                            .filter(t -> t.getStatus() != TicketStatus.CANCELLED)
+                            .toList();
                     AgencyCommitIntent pending = intent(tripCancelIntentId(r.bookingCode));
-                    BigDecimal credit = BigDecimal.ZERO;
-                    if (pending == null) {
-                        for (Ticket ticket : active(r)) {
-                            credit = credit.add(net(r, ticket, ticket.getFinalPrice()));
+                    if ((r.booking.getStatus() == BookingStatus.CONFIRMED && !refundable.isEmpty()) || pending != null) {
+                        BigDecimal credit = BigDecimal.ZERO;
+                        if (pending == null) {
+                            for (Ticket ticket : refundable) {
+                                BigDecimal ticketCredit = net(r, ticket, ticket.getFinalPrice());
+                                if (ticket.getStatus() == TicketStatus.NO_SHOW) {
+                                    // Τα λιμενικά τέλη των NO_SHOW πιστώθηκαν ήδη στο κλείσιμο του check-in.
+                                    ticketCredit = ticketCredit.subtract(ticket.getPortFee()).max(BigDecimal.ZERO);
+                                }
+                                credit = credit.add(ticketCredit);
+                            }
+                        } else if (pending.walletBefore() != null && pending.walletAfter() != null) {
+                            credit = pending.walletBefore().subtract(pending.walletAfter());
                         }
-                    } else if (pending.walletBefore() != null && pending.walletAfter() != null) {
-                        credit = pending.walletBefore().subtract(pending.walletAfter());
-                    }
-                    BigDecimal total = credit;
-                    BigDecimal before = debt(r.agency);
-                    BigDecimal after = pending != null && pending.walletAfter() != null
-                            ? pending.walletAfter() : before.subtract(total);
-                    if (pending == null) {
-                        persistIntent(new AgencyCommitIntent(tripCancelIntentId(r.bookingCode), "TRIP_CANCEL",
-                                tripCancelIntentId(r.bookingCode), r.agency.getAgencyCode(), r.bookingCode,
-                                r.agencyRef, before, after, null, null, null, after, now(), List.of()),
-                                r.agency, r.booking, null);
-                    }
-                    if (r.booking.getStatus() == BookingStatus.CONFIRMED && !active(r).isEmpty()) {
-                        inventory.settle(r.hold.holdId(), Optional.empty(), () -> {
-                            r.booking.tripCancelled();
+                        BigDecimal total = credit;
+                        BigDecimal before = debt(r.agency);
+                        BigDecimal after = pending != null && pending.walletAfter() != null
+                                ? pending.walletAfter() : before.subtract(total);
+                        if (pending == null) {
+                            persistIntent(new AgencyCommitIntent(tripCancelIntentId(r.bookingCode), "TRIP_CANCEL",
+                                    tripCancelIntentId(r.bookingCode), r.agency.getAgencyCode(), r.bookingCode,
+                                    r.agencyRef, before, after, null, null, null, after, now(), List.of()),
+                                    r.agency, r.booking, null);
+                        }
+                        if (r.booking.getStatus() == BookingStatus.CONFIRMED && !refundable.isEmpty()) {
+                            Runnable apply = () -> {
+                                r.booking.tripCancelled();
+                                applyWallet(r.agency, after);
+                            };
+                            if (r.hold == null) {
+                                apply.run();
+                            } else {
+                                try {
+                                    inventory.settle(r.hold.holdId(), Optional.empty(), apply::run);
+                                } catch (BookingException holdGone) {
+                                    if (holdGone.reason() == BookingException.Reason.HOLD_NOT_FOUND) {
+                                        apply.run();
+                                    } else {
+                                        throw holdGone;
+                                    }
+                                }
+                            }
+                        } else {
                             applyWallet(r.agency, after);
-                        });
-                    } else {
-                        applyWallet(r.agency, after);
+                        }
+                        save(r);
+                        daos.getAgencyRequestDAO().completeIntent(tripCancelIntentId(r.bookingCode));
+                        deleteSynthetic(tripCancelIntentId(r.bookingCode));
+                        cancelled.add(r.bookingCode);
                     }
-                    save(r);
-                    daos.getAgencyRequestDAO().completeIntent(tripCancelIntentId(r.bookingCode));
-                    deleteSynthetic(tripCancelIntentId(r.bookingCode));
-                    cancelled.add(r.bookingCode);
                 }
             } catch (BookingException e) {
                 // η δέσμευση είχε ήδη λήξει: δεν υπάρχει κάτι να ελευθερωθεί

@@ -337,9 +337,23 @@ public final class BookingPanel extends JPanel {
 
     public void showIssued(BookingConfirmation confirmation) {
         paymentAvailable = false;
-        issuedDetails.setText("Τα εισιτήρια εκδόθηκαν.\n\nΚράτηση: " + confirmation.bookingCode()
-                + "\nΧρεώθηκε: " + UiTheme.formatCurrency(confirmation.totalAmount())
-                + "\n\nΑριθμοί εισιτηρίων\n" + String.join("\n", confirmation.ticketNumbers()));
+        var issued = new StringBuilder("Τα εισιτήρια εκδόθηκαν.\n\nΚράτηση: ")
+                .append(confirmation.bookingCode())
+                .append("\nΧρεώθηκε: ").append(UiTheme.formatCurrency(confirmation.totalAmount()))
+                .append("\n\nΑριθμοί εισιτηρίων\n")
+                .append(String.join("\n", confirmation.ticketNumbers()));
+        var needsNotes = new ArrayList<String>();
+        for (int i = 0; i < passengers.getRowCount(); i++) {
+            String needs = cellText(passengers, i, 6);
+            if (!needs.isBlank()) {
+                String who = cellText(passengers, i, 0);
+                needsNotes.add((who.isBlank() ? "Επιβάτης " + (i + 1) : who) + ": " + needs);
+            }
+        }
+        if (!needsNotes.isEmpty()) {
+            issued.append("\n\nΕιδικές ανάγκες\n").append(String.join("\n", needsNotes));
+        }
+        issuedDetails.setText(issued.toString());
         issuedDetails.setCaretPosition(0);
         setActiveStep(ISSUED);
         layout.show(stages, ISSUED);

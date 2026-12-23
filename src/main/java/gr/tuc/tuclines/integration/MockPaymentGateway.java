@@ -79,7 +79,8 @@ public final class MockPaymentGateway implements PaymentService {
                         ledger.charges.add(new Balance(payment.getTransactionId(), type, payment.getAmount()));
                     }
                 }
-            } else if (payment.getTransactionType() == TransactionType.REFUND && payment.getGatewayName() != null) {
+            } else if (payment.getTransactionType() == TransactionType.REFUND && payment.getGatewayName() != null
+                    && !(ledger.charges.isEmpty() && simulatedCharges.contains(booking.getBookingCode()))) {
                 try {
                     if (payment.getReverses() != null) {
                         var original = ledger.charges.stream().filter(balance ->

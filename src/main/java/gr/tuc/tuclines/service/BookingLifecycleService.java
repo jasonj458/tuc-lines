@@ -33,6 +33,8 @@ import gr.tuc.tuclines.interfaces.PaymentReceipt;
 import gr.tuc.tuclines.interfaces.PaymentRequest;
 import gr.tuc.tuclines.interfaces.PaymentService;
 import gr.tuc.tuclines.interfaces.PendingServiceCallDAO;
+import gr.tuc.tuclines.model.booking.DiscountRule;
+import gr.tuc.tuclines.model.booking.DiscountType;
 import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.interfaces.PendingBooking;
 import gr.tuc.tuclines.interfaces.PriceDifference;
@@ -210,6 +212,7 @@ public class BookingLifecycleService implements BookingService {
                     saved.unresolvedType(), saved.unresolvedAmount(), saved.capturedPayment(), saved.reversalId(),
                     saved.unresolvedReason(), saved.unresolvedOperation(), saved.unresolvedTickets(),
                     saved.unresolvedDetail(), saved.unresolvedPrices()));
+            booking.setPaymentUnresolved(true);
         }
         payments.restore(booking, info.method);
     }
@@ -549,11 +552,24 @@ public class BookingLifecycleService implements BookingService {
         List<String> failed = new ArrayList<>();
         // Από το DAO και όχι μόνο από όσες έφτιαξε αυτή η υπηρεσία (π.χ. και κρατήσεις των demo δεδομένων).
         for (Booking booking : bookings.findAll()) {
-            if (booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED) {
+            if (booking.getTrip() != trip) {
                 continue;
             }
             if (booking.getAgency() != null) {
                 continue;       // κρατήσεις πρακτορείων: πίστωση στο wallet από το AgencyRequestService
+            }
+            if (booking.getStatus() == BookingStatus.PENDING
+                    && !unresolved.containsKey(booking.getBookingCode())) {
+                booking.expireOnTripCancellation();
+                try {
+                    releaseSeats(booking);
+                } catch (BookingException ignored) {
+                    save(booking);
+                }
+                continue;
+            }
+            if (booking.getStatus() != BookingStatus.CONFIRMED) {
+                continue;
             }
             if (!refundSingleCancelledBooking(booking, trip)) {
                 failed.add(booking.getBookingCode());
@@ -1394,12 +1410,14 @@ public class BookingLifecycleService implements BookingService {
         }
         List<Ticket> toCancel = new ArrayList<>();
         if (attempt.ticketNumbers().isEmpty()) {
-            toCancel.addAll(active(booking));
+            booking.getTickets().stream()
+                    .filter(ticket -> ticket.getStatus() != TicketStatus.CANCELLED && !ticket.isCheckedIn())
+                    .forEach(toCancel::add);
         } else {
             for (String number : attempt.ticketNumbers()) {
                 booking.getTickets().stream()
                         .filter(ticket -> ticket.getTicketNumber().equals(number)
-                                && ticket.getStatus() == TicketStatus.ACTIVE)
+                                && ticket.getStatus() != TicketStatus.CANCELLED && !ticket.isCheckedIn())
                         .findFirst().ifPresent(toCancel::add);
             }
         }
@@ -1408,11 +1426,15 @@ public class BookingLifecycleService implements BookingService {
         }
         List<Ticket> remaining = active(booking);
         remaining.removeAll(toCancel);
+        Runnable finalizeCancel = () -> {
+            applyRecoveredPrices(booking, attempt);
+            booking.completeApprovedCancellation(toCancel);
+        };
         if (info != null) {
-            inventory.settle(info.hold.holdId(), inventoryOf(remaining), () -> { });
+            inventory.settle(info.hold.holdId(), inventoryOf(remaining), finalizeCancel::run);
+        } else {
+            finalizeCancel.run();
         }
-        applyRecoveredPrices(booking, attempt);
-        booking.cancelTickets(toCancel);
     }
 
     private void completeRecoveredCategoryChange(Booking booking, Tracking info, UnresolvedAttempt attempt)
@@ -1552,6 +1574,7 @@ public class BookingLifecycleService implements BookingService {
             throws BookingException {
         String code = booking.getBookingCode();
         unresolved.remove(code);
+        booking.setPaymentUnresolved(false);
         try {
             if (reversed && booking.getStatus() == BookingStatus.PENDING) {
                 booking.expireAfterPaymentReversal();
@@ -1563,6 +1586,7 @@ public class BookingLifecycleService implements BookingService {
             }
         } catch (BookingException | RuntimeException failure) {
             unresolved.put(code, attempt);
+            booking.setPaymentUnresolved(true);
             throw failure;
         }
         if (info != null && inventory instanceof TripInventoryService service) {
@@ -1672,10 +1696,14 @@ public class BookingLifecycleService implements BookingService {
         if (receipt.status() != TransactionStatus.SUCCEEDED || receipt.transactionId().isBlank()) {
             throw markUnresolved(booking, pendingAttempt(attempt, TransactionType.REFUND, amount), null);
         }
+        boolean chargeHadGateway = booking.getPayments().stream().anyMatch(p ->
+                p.getTransactionType() == TransactionType.CHARGE
+                && p.getStatus() == TransactionStatus.SUCCEEDED
+                && p.getGatewayName() != null);
         Payment payment = new Payment(receipt.transactionId(), TransactionType.REFUND, receipt.amount(),
                 receipt.refundedAt());
         payment.setStatus(TransactionStatus.SUCCEEDED);
-        payment.setGatewayName(origin);
+        payment.setGatewayName(chargeHadGateway && !receipt.transactionId().startsWith("SIM-") ? origin : null);
         payment.setReason(reason);
         booking.addPayment(payment);
     }
@@ -1698,6 +1726,7 @@ public class BookingLifecycleService implements BookingService {
 
     private BookingException markUnresolved(Booking booking, UnresolvedAttempt pending, Throwable cause) {
         unresolved.put(booking.getBookingCode(), pending);
+        booking.setPaymentUnresolved(true);
         Tracking info = tracking.get(booking.getBookingCode());
         if (booking.getStatus() == BookingStatus.PENDING && info != null
                 && inventory instanceof TripInventoryService service) {
@@ -1962,16 +1991,19 @@ public class BookingLifecycleService implements BookingService {
         BookingRequest original = tracking.get(booking.getBookingCode()).request;
         LocalDate depDate = booking.getTrip().getOriginalDepartureDateTime().toLocalDate();
         List<PassengerTicket> tickets = new ArrayList<>();
+        List<Integer> survivingIndices = new ArrayList<>();
         List<PassengerRequest> currentPassengers = new ArrayList<>();
         List<PassengerRequest> passengers = new ArrayList<>();
         boolean hasCancelledPassenger = false;
         int index = 0;                      // θέση του επιβάτη στο αρχικό αίτημα
         for (Ticket t : booking.getTickets()) {
             if (t instanceof PassengerTicket p) {
+                int origIdx = index;
                 PassengerRequest before = original.passengers().get(index++);
                 if (p.getStatus() == TicketStatus.ACTIVE && !excluded.contains(p)) {
                     SeatCategory seat = p == changed ? category : p.getSeatCategory();
                     tickets.add(p);
+                    survivingIndices.add(origIdx);
                     LocalDate dob = p.getPassengerCategory() == before.category()
                             ? before.dateOfBirth()
                             : syntheticBirthDate(p.getPassengerCategory(),
@@ -1994,6 +2026,26 @@ public class BookingLifecycleService implements BookingService {
             }
         }
         if (hasCancelledPassenger && original.promoCode() != null && !original.promoCode().isBlank()) {
+            if (pricing instanceof TariffPricingService tps) {
+                DiscountRule rule = tps.findPromo(original.promoCode());
+                if (rule != null && rule.getDiscountType() == DiscountType.PROMO_FIXED_AMOUNT) {
+                    PriceQuote origNoPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                            original.departureDate(), original.passengers(), List.of(), null));
+                    PriceQuote origWithPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                            original.departureDate(), original.passengers(), List.of(), original.promoCode()));
+                    BigDecimal remainingCoupon = BigDecimal.ZERO;
+                    for (int origIdx : survivingIndices) {
+                        BigDecimal share = origWithPromo.passengers().get(origIdx).discount()
+                                .subtract(origNoPromo.passengers().get(origIdx).discount())
+                                .max(BigDecimal.ZERO);
+                        remainingCoupon = remainingCoupon.add(share);
+                    }
+                    PriceQuote newNoPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
+                            original.departureDate(), passengers, List.of(), null));
+                    validateQuote(passengers, List.of(), newNoPromo);
+                    return distributeRemainingCoupon(tickets, newNoPromo.passengers(), remainingCoupon);
+                }
+            }
             PriceQuote currentWithPromo = pricing.quote(new PricingRequest(original.tripCode(), original.routeCode(),
                     original.departureDate(), currentPassengers, List.of(), original.promoCode()));
             validateQuote(currentPassengers, List.of(), currentWithPromo);

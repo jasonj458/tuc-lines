@@ -77,7 +77,7 @@ public final class PortOperationsService {
             }
             if (ticket instanceof VehicleTicket vehicle
                     && (!vehicle.getLicensePlate().equalsIgnoreCase(doc)
-                            || !vehicle.getDriver().isCheckedIn())) {
+                            || !vehicle.getDriver().isPresent())) {
                 throw new IllegalArgumentException("Έλεγξε την πινακίδα και το check-in του οδηγού.");
             }
             ticket.checkIn();
@@ -132,6 +132,9 @@ public final class PortOperationsService {
                 }
                 if (booking.isChangeInProgress()) {
                     throw new IllegalStateException("Η κράτηση αλλάζει αυτή τη στιγμή· δοκιμάστε ξανά.");
+                }
+                if (booking.isPaymentUnresolved()) {
+                    throw new IllegalStateException("Εκκρεμεί έλεγχος πληρωμής για την κράτηση· δοκιμάστε ξανά.");
                 }
                 var ticket = booking.getTickets().stream().filter(t -> t.getTicketNumber().equals(ticketNumber))
                         .findFirst().orElseThrow(() -> new IllegalArgumentException("Το εισιτήριο δεν βρέθηκε."));

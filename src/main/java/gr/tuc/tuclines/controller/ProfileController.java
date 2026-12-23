@@ -100,9 +100,8 @@ public final class ProfileController {
             view.showError("Ο νέος κωδικός και η επιβεβαίωσή του δεν ταιριάζουν.");
             return;
         }
-        view.clearPasswords();
         runTask(true, "Αλλαγή κωδικού…", () -> accounts.changePassword(current, next),
-                "Ο κωδικός άλλαξε.", "Αποτυχία αλλαγής κωδικού.");
+                "Ο κωδικός άλλαξε.", "Αποτυχία αλλαγής κωδικού.", view::clearPasswords);
     }
 
     public void savePaymentMethod(PaymentMethodType type, String details, boolean makeDefault) {
@@ -126,6 +125,11 @@ public final class ProfileController {
 
     private void runTask(boolean isMutation, String loadingMessage, Callable<Profile> work,
             String successMessage, String fallbackError) {
+        runTask(isMutation, loadingMessage, work, successMessage, fallbackError, () -> { });
+    }
+
+    private void runTask(boolean isMutation, String loadingMessage, Callable<Profile> work,
+            String successMessage, String fallbackError, Runnable onSuccess) {
         mutating = isMutation;
         view.setBusy(true);
         view.showLoading(loadingMessage);
@@ -157,6 +161,7 @@ public final class ProfileController {
                         return;
                     }
                     view.showProfile(profile);
+                    onSuccess.run();
                     if (successMessage != null) {
                         view.showSuccess(successMessage);
                     } else {

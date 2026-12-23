@@ -108,7 +108,9 @@ public final class AdminOperationsController {
                 try {
                     Data data = get();
                     view.showData(data.reports(), data.calls());
-                    view.showStatus(data.message());
+                    if (data.message() != null && !data.message().isBlank()) {
+                        view.showStatus(data.message());
+                    }
                 } catch (ExecutionException failed) {
                     Throwable cause = failed.getCause();
                     view.showStatus(cause == null || cause.getMessage() == null || cause.getMessage().isBlank()
