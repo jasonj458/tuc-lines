@@ -18,6 +18,7 @@ import javax.swing.JDialog;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
+import gr.tuc.tuclines.controller.AdminOperationsController;
 import gr.tuc.tuclines.controller.AuthController;
 import gr.tuc.tuclines.controller.BookingController;
 import gr.tuc.tuclines.controller.FleetAdministrationController;
@@ -27,13 +28,24 @@ import gr.tuc.tuclines.controller.ProfileController;
 import gr.tuc.tuclines.controller.PortOperationsController;
 import gr.tuc.tuclines.controller.SimulationController;
 import gr.tuc.tuclines.controller.TripSearchController;
+import gr.tuc.tuclines.dao.json.JsonDAOFactory;
 import gr.tuc.tuclines.interfaces.BookingException;
 import gr.tuc.tuclines.interfaces.AccountService.Role;
 import gr.tuc.tuclines.model.network.Port;
+import gr.tuc.tuclines.model.network.Season;
+import gr.tuc.tuclines.model.network.SeatCategory;
+import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.service.TariffPricingService;
+import gr.tuc.tuclines.model.network.TariffCategoryType;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatusEvents;
+import gr.tuc.tuclines.service.BookingLifecycleService;
+import gr.tuc.tuclines.service.PendingCallService;
 import gr.tuc.tuclines.service.PortOperationsService;
 import gr.tuc.tuclines.service.FleetAdministrationService;
+import gr.tuc.tuclines.service.TripCancellationService;
+import gr.tuc.tuclines.service.ReportingService;
+import gr.tuc.tuclines.view.AdminOperationsPanel;
 import gr.tuc.tuclines.view.AuthPanel;
 import gr.tuc.tuclines.view.BookingPanel;
 import gr.tuc.tuclines.view.FleetAdministrationPanel;
@@ -106,6 +118,44 @@ public final class TucLinesApp {
         UiTheme.installLookAndFeel();
 
         var searchPanel = new TripSearchPanel(ports, openingDate, dates);
+        searchPanel.setRouteDatesResolver((fromLabel, toLabel) -> {
+            String fromCode = portCode.apply(fromLabel);
+            String toCode = portCode.apply(toLabel);
+            if (fromCode == null || toCode == null) {
+                return Set.of();
+            }
+            return context.daos.getTripDAO().findAll().stream()
+                    .filter(trip -> trip.getStatus() != gr.tuc.tuclines.model.network.TripStatus.CANCELLED)
+                    .filter(trip -> trip.getRoute().getDeparturePort().getPortCode().equals(fromCode)
+                            && trip.getRoute().getArrivalPort().getPortCode().equals(toCode))
+                    .map(trip -> trip.getDepartureDateTime().toLocalDate())
+                    .collect(Collectors.toUnmodifiableSet());
+        });
+        searchPanel.setTripDetailsResolver(tripCode -> context.daos.getTripDAO().findById(tripCode)
+                .map(trip -> {
+                    Season season = TariffPricingService.seasonOf(trip.getOriginalDepartureDateTime().toLocalDate());
+                    var tariffs = trip.getRoute().getRouteTariffs().stream()
+                            .filter(tariff -> tariff.getSeason() == season)
+                            .filter(tariff -> charterSupports(trip, tariff.getCategoryType(), tariff.getCategoryName()))
+                            .toList();
+                    String minFare = tariffs.stream()
+                            .filter(t -> t.getCategoryType() == TariffCategoryType.SEAT && t.getSeason() == season)
+                            .map(t -> t.getBasePrice())
+                            .min(java.math.BigDecimal::compareTo)
+                            .map(UiTheme::formatCurrency)
+                            .orElse("—");
+                    String fares = tariffs.stream().map(tariff -> {
+                        String label = tariff.getCategoryType() == TariffCategoryType.SEAT
+                                ? UiTheme.seatCategoryLabel(SeatCategory.valueOf(tariff.getCategoryName()))
+                                : UiTheme.vehicleCategoryLabel(VehicleCategory.valueOf(tariff.getCategoryName()));
+                        return label + " " + UiTheme.formatCurrency(tariff.getBasePrice());
+                    }).collect(Collectors.joining(" · "));
+                    return new TripSearchPanel.TripDetails(trip.getShip().getName(),
+                            UiTheme.formatDateTime(trip.getDepartureDateTime()),
+                            UiTheme.formatDateTime(trip.getArrivalDateTime()),
+                            minFare, fares.isEmpty() ? "" : "Καθαροί ναύλοι · " + fares);
+                })
+                .orElse(null));
         var search = new TripSearchController(searchPanel, (from, to, date) ->
                 context.search.findTripCodes(portCode.apply(from), portCode.apply(to), date),
                 context.inventory, tripEvents);
@@ -119,6 +169,7 @@ public final class TucLinesApp {
                 (code, hold) -> context.bookings.abandonPendingBooking(code), liveRouteCode, context::getCurrentUser);
         bookingPanel.onReserve((people, vehicles) -> booking.reserve(people, vehicles, bookingPanel.promoCode()));
         bookingPanel.onPay(booking::confirm);
+        bookingPanel.onReconcile(booking::reconcile);
 
         var myBookingsPanel = new MyBookingsPanel();
         var myBookings = new MyBookingsController(myBookingsPanel, context.bookingQueries, context.bookings);
@@ -126,6 +177,8 @@ public final class TucLinesApp {
         myBookingsPanel.onOpenBooking(myBookings::openBooking);
         myBookingsPanel.onQuoteCategoryChange(myBookings::quoteCategoryChange);
         myBookingsPanel.onConfirmCategoryChange(myBookings::confirmCategoryChange);
+        myBookingsPanel.onQuotePassengerCategoryChange(myBookings::quotePassengerCategoryChange);
+        myBookingsPanel.onConfirmPassengerCategoryChange(myBookings::confirmPassengerCategoryChange);
         myBookingsPanel.onConfirmRename(myBookings::confirmRename);
         myBookingsPanel.onConfirmCancellation(myBookings::confirmCancellation);
         myBookingsPanel.onCancellationSelectionChanged(myBookings::resetCancellationCharge);
@@ -135,6 +188,7 @@ public final class TucLinesApp {
         var profile = new ProfileController(profilePanel, context.accounts);
         profilePanel.onRefresh(profile::refresh);
         profilePanel.onSaveProfile(profile::updateProfile);
+        profilePanel.onChangePassword(profile::changePassword);
         profilePanel.onSavePaymentMethod(profile::savePaymentMethod);
         profilePanel.onRemovePaymentMethod(profile::removePaymentMethod);
 
@@ -149,14 +203,17 @@ public final class TucLinesApp {
             context.setCurrentUser(account.username());
             currentRole[0] = account.role();
             holder[0].setSession(account);
-            holder[0].showHome();
+            holder[0].finishSignIn();
         });
         authPanel.onLogin(auth::login);
         authPanel.onRegister(auth::register);
 
         var window = new MainWindow(
                 searchPanel, search::open, search::close,
-                bookingPanel, booking::open,
+                bookingPanel, selection -> {
+                    bookingPanel.setDefaultSeatCategory(defaultSeatFor(context, selection.tripCode()));
+                    booking.open(selection);
+                },
                 myBookingsPanel, myBookings::open, myBookings::close,
                 authPanel, auth::openLogin, auth::close,
                 profilePanel, profile::open, profile::close,
@@ -165,6 +222,7 @@ public final class TucLinesApp {
                     context.setCurrentUser(null);
                     currentRole[0] = null;
                     closeRoleWindows[0].run();
+                    booking.resetSession();
                     profilePanel.clear();
                     notificationsPanel.clear();
                     myBookingsPanel.clear();
@@ -213,6 +271,33 @@ public final class TucLinesApp {
         window.setVisible(true);
     }
 
+    private static boolean charterSupports(gr.tuc.tuclines.model.network.Trip trip,
+            TariffCategoryType type, String category) {
+        var ship = trip.getShip();
+        return type == TariffCategoryType.SEAT
+                ? ship.getSeatCapacities().stream()
+                        .anyMatch(cap -> cap.getSeatCategory().name().equals(category) && cap.getTotalSeats() > 0)
+                : ship.getVehicleCapacities().stream()
+                        .anyMatch(cap -> cap.getVehicleCategory().name().equals(category) && cap.getTotalSpots() > 0);
+    }
+
+    private static gr.tuc.tuclines.model.network.SeatCategory defaultSeatFor(AppContext context, String tripCode) {
+        return context.daos.getTripDAO().findById(tripCode)
+                .map(trip -> {
+                    var caps = trip.getShip().getSeatCapacities();
+                    if (caps.stream().anyMatch(c -> c.getSeatCategory() == gr.tuc.tuclines.model.network.SeatCategory.DECK
+                            && c.getTotalSeats() > 0)) {
+                        return gr.tuc.tuclines.model.network.SeatCategory.DECK;
+                    }
+                    return caps.stream()
+                            .filter(c -> c.getTotalSeats() > 0)
+                            .map(gr.tuc.tuclines.model.network.ShipSeatCapacity::getSeatCategory)
+                            .findFirst()
+                            .orElse(gr.tuc.tuclines.model.network.SeatCategory.DECK);
+                })
+                .orElse(gr.tuc.tuclines.model.network.SeatCategory.DECK);
+    }
+
     private static String portLabel(Port port) {
         return port.getName() + " (" + port.getPortCode() + ")";
     }
@@ -221,7 +306,11 @@ public final class TucLinesApp {
         var fleetPanel = new FleetAdministrationPanel();
         var fleetController = new FleetAdministrationController(fleetPanel,
                 new FleetAdministrationService(context.daos, context.inventory, context::getCurrentUser,
-                        AppContext.CONFIG));
+                        context.config, cfg -> {
+                            if (context.daos instanceof JsonDAOFactory json) {
+                                json.saveSystemConfig(cfg);
+                            }
+                        }));
         var fleetDialog = roleDialog(window, "Στόλος και τιμοκατάλογοι", fleetPanel);
         fleetDialog.addWindowListener(new WindowAdapter() {
             @Override
@@ -235,9 +324,38 @@ public final class TucLinesApp {
                 fleetDialog.setVisible(true);
             }
         });
+        var portOperations = new PortOperationsService(context.daos, context::getCurrentUser, context.config,
+                context.weather::isWeatherKnown, context.weather::hasActiveSailingBan,
+                (booking, noShows) -> {
+                    if (booking.getAgency() != null) {
+                        context.agencyRequests.creditNoShowPortFees(booking, noShows);
+                    } else {
+                        context.bookings.refundNoShowPortFees(booking, noShows);
+                    }
+                });
+        var adminOpsPanel = new AdminOperationsPanel();
+        var adminOpsController = new AdminOperationsController(adminOpsPanel,
+                new ReportingService(context.daos, context::getCurrentUser),
+                new PendingCallService(context.daos, context::getCurrentUser, context.bookings,
+                        context.weather, context.notifier, context.simulation),
+                portOperations::approveDeparture,
+                new TripCancellationService(context.daos, context::getCurrentUser, context.weather,
+                        context.agencyRequests));
+        var adminOpsDialog = roleDialog(window, "Αναφορές & Εκκρεμότητες", adminOpsPanel);
+        adminOpsDialog.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent event) {
+                adminOpsController.close();
+            }
+        });
+        window.onOpenReports(() -> {
+            if (role[0] == Role.ADMIN) {
+                adminOpsController.open();
+                adminOpsDialog.setVisible(true);
+            }
+        });
         var portPanel = new PortOperationsPanel();
-        var portController = new PortOperationsController(portPanel,
-                new PortOperationsService(context.daos, context::getCurrentUser, AppContext.CONFIG));
+        var portController = new PortOperationsController(portPanel, portOperations);
         var portDialog = roleDialog(window, "Λειτουργίες λιμένα", portPanel);
         portDialog.addWindowListener(new WindowAdapter() {
             @Override
@@ -278,6 +396,8 @@ public final class TucLinesApp {
         return () -> {
             fleetController.close();
             fleetDialog.setVisible(false);
+            adminOpsController.close();
+            adminOpsDialog.setVisible(false);
             portController.close();
             portDialog.setVisible(false);
             hideSimulation.run();
@@ -315,6 +435,24 @@ public final class TucLinesApp {
                         "Αποτυχία λήξης κράτησης", failure);
             }
         }, 1, 1, TimeUnit.SECONDS);
+        executor.scheduleWithFixedDelay(() -> {
+            try {
+                context.bookings.retryPendingNoShowRefunds();
+                var resolved = context.bookings.reconcileOutstandingCharges();
+                if (!resolved.isEmpty()) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (window.isDisplayable()) {
+                            resolved.forEach(booking::onPaymentReconciled);
+                            myBookings.refreshAfterExpiry(resolved.stream()
+                                    .map(BookingLifecycleService.ReconciledPayment::bookingCode).toList());
+                        }
+                    });
+                }
+            } catch (RuntimeException failure) {
+                System.getLogger(TucLinesApp.class.getName()).log(System.Logger.Level.WARNING,
+                        "Αποτυχία ελέγχου εκκρεμών πληρωμών", failure);
+            }
+        }, 5, 10, TimeUnit.SECONDS);
         window.addWindowListener(new WindowAdapter() {
             @Override
             public void windowClosed(WindowEvent event) {

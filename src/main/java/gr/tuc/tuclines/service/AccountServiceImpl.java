@@ -1,5 +1,6 @@
 package gr.tuc.tuclines.service;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -19,6 +20,7 @@ import gr.tuc.tuclines.model.users.PaymentMethod;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 import gr.tuc.tuclines.model.users.PortStaff;
 import gr.tuc.tuclines.model.users.User;
+import gr.tuc.tuclines.simulation.SystemClock;
 
 /**
  * Εγγραφή, σύνδεση και προφίλ πελάτη (UC-05, UC-06, UC-02).
@@ -30,6 +32,7 @@ import gr.tuc.tuclines.model.users.User;
 public class AccountServiceImpl implements AccountService {
 
     static final int MIN_PASSWORD_LENGTH = 6;
+    static final int MIN_AGE = 18;              // BR-006: μόνο ενήλικες έχουν λογαριασμό
     // Απλός έλεγχος μορφής: κάτι@κάτι.κάτι χωρίς κενά.
     private static final Pattern EMAIL = Pattern.compile("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
 
@@ -49,17 +52,26 @@ public class AccountServiceImpl implements AccountService {
         if (hasAnySpace(request.username())) {
             throw invalid("Το όνομα χρήστη δεν μπορεί να περιέχει κενά.");
         }
-        if (request.password().length() < MIN_PASSWORD_LENGTH) {
-            throw invalid("Ο κωδικός πρέπει να έχει τουλάχιστον " + MIN_PASSWORD_LENGTH + " χαρακτήρες.");
-        }
+        checkPasswordLength(request.password());
         checkContactDetails(request.fullName(), request.email(), request.phone(), request.notificationChannel());
-        if (users.findById(request.username()).isPresent()) {
+        checkAdult(request.dateOfBirth());
+        if (users.findById(request.username()).isPresent() || isReservedStaffName(request.username())) {
             throw new AccountException("Το όνομα χρήστη χρησιμοποιείται ήδη.", Reason.USERNAME_TAKEN);
         }
         Customer customer = new Customer(request.username(), request.password(), request.fullName(),
                 request.email(), request.phone(), null, request.notificationChannel());
+        customer.setDateOfBirth(request.dateOfBirth());
         users.save(customer.getUsername(), customer);
         return new AccountInfo(customer.getUsername(), Role.CUSTOMER);
+    }
+
+    /**
+     * Τα ονόματα admin, port-staff και port-staff-* κρατούνται για τους λογαριασμούς προσωπικού
+     * που δημιουργεί η εφαρμογή στην εκκίνηση· ένας πελάτης δεν μπορεί να τα πάρει πρώτος.
+     */
+    public static boolean isReservedStaffName(String username) {
+        String name = username.strip().toLowerCase(java.util.Locale.ROOT);
+        return name.equals("admin") || name.equals("port-staff") || name.startsWith("port-staff-");
     }
 
     @Override
@@ -107,12 +119,31 @@ public class AccountServiceImpl implements AccountService {
     }
 
     @Override
+    public synchronized Profile changePassword(String currentPassword, String newPassword) throws AccountException {
+        Customer customer = currentCustomer();
+        String previous = customer.getPassword();
+        if (!Objects.equals(previous, currentPassword)) {
+            throw new AccountException("Ο τρέχων κωδικός δεν είναι σωστός.", Reason.BAD_CREDENTIALS);
+        }
+        checkPasswordLength(newPassword);
+        customer.setPassword(newPassword);
+        try {
+            users.save(customer.getUsername(), customer);
+        } catch (RuntimeException | Error e) {
+            customer.setPassword(previous);     // αν η αποθήκευση αποτύχει, ισχύει ο παλιός κωδικός
+            throw e;
+        }
+        return profileOf(customer);
+    }
+
+    @Override
     public synchronized Profile savePaymentMethod(PaymentMethodType type, String details, boolean makeDefault)
             throws AccountException {
         Customer customer = currentCustomer();
         if (type == null || isBlank(details)) {
             throw invalid("Συμπλήρωσε τον τύπο και τα στοιχεία της μεθόδου πληρωμής.");
         }
+        String safeDetails = type == PaymentMethodType.CARD ? lastFourDigits(details) : details;
         PaymentMethod method = find(customer, type);
         boolean added = method == null;
         String prevDetails = added ? null : method.getDetails();
@@ -122,10 +153,10 @@ public class AccountServiceImpl implements AccountService {
         }
         if (added) {
             // Η πρώτη μέθοδος γίνεται αυτόματα προεπιλεγμένη.
-            method = new PaymentMethod(type, details, makeDefault || customer.getPaymentMethods().isEmpty());
+            method = new PaymentMethod(type, safeDetails, makeDefault || customer.getPaymentMethods().isEmpty());
             customer.addPaymentMethod(method);
         } else {
-            method.setDetails(details);
+            method.setDetails(safeDetails);
         }
         if (makeDefault) {
             for (PaymentMethod other : customer.getPaymentMethods()) {
@@ -238,6 +269,36 @@ public class AccountServiceImpl implements AccountService {
         if (isBlank(email) || !EMAIL.matcher(email).matches()) {
             throw invalid("Το email δεν είναι έγκυρο.");
         }
+    }
+
+    private static void checkPasswordLength(String password) throws AccountException {
+        if (isBlank(password) || password.length() < MIN_PASSWORD_LENGTH) {
+            throw invalid("Ο κωδικός πρέπει να έχει τουλάχιστον " + MIN_PASSWORD_LENGTH + " χαρακτήρες.");
+        }
+    }
+
+    /** Η ηλικία μετράται με το κοινό ρολόι της εφαρμογής ({@link SystemClock}). */
+    private static void checkAdult(LocalDate dateOfBirth) throws AccountException {
+        if (dateOfBirth == null) {
+            throw invalid("Συμπλήρωσε την ημερομηνία γέννησης.");
+        }
+        LocalDate today = SystemClock.getInstance().now().toLocalDate();
+        if (dateOfBirth.plusYears(MIN_AGE).isAfter(today)) {
+            throw invalid("Λογαριασμό μπορεί να δημιουργήσει μόνο ενήλικας (" + MIN_AGE + " ετών και άνω).");
+        }
+    }
+
+    /**
+     * Κρατά μόνο τα 4 τελευταία ψηφία μιας κάρτας, π.χ. «4242 4242 4242 4242» → «•••• 4242».
+     * Δέχεται ολόκληρο αριθμό (13 έως 19 ψηφία) ή μόνο τα 4 τελευταία· οτιδήποτε άλλο απορρίπτεται,
+     * ώστε να μην αποθηκευτεί κατά λάθος ημερομηνία λήξης ή CVV.
+     */
+    private static String lastFourDigits(String details) throws AccountException {
+        String digits = details.replaceAll("[\\s*•-]", "");        // κενά, παύλες και σύμβολα απόκρυψης
+        if (!digits.matches("[0-9]{4}|[0-9]{13,19}")) {
+            throw invalid("Δώσε τον αριθμό της κάρτας ή μόνο τα 4 τελευταία ψηφία.");
+        }
+        return "•••• " + digits.substring(digits.length() - 4);
     }
 
     private static boolean isBlank(String text) {

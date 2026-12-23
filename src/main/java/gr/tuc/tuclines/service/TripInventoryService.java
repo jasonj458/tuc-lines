@@ -24,6 +24,7 @@ import gr.tuc.tuclines.model.network.ShipVehicleCapacity;
 import gr.tuc.tuclines.model.network.Trip;
 import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.network.VehicleCategory;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.simulation.SystemClock;
 
 /**
@@ -48,6 +49,7 @@ public class TripInventoryService implements InventoryService {
         InventoryRequest request;
         boolean issued;
         boolean settling;
+        boolean paymentUnresolved;
         Thread settlingThread;
         InventoryRequest pendingRequest;
 
@@ -59,18 +61,34 @@ public class TripInventoryService implements InventoryService {
 
     private final Object lock = new Object();
     private final TripDAO trips;
+    private final SystemConfig config;
     private final Map<String, Allocation> allocations = new LinkedHashMap<>();
     private int nextHoldNumber = 1;
 
     public TripInventoryService(TripDAO trips) {
+        this(trips, new SystemConfig(5, 3, 30));
+    }
+
+    public TripInventoryService(TripDAO trips, SystemConfig config) {
         this.trips = Objects.requireNonNull(trips, "trips");
+        this.config = Objects.requireNonNull(config, "config");
+    }
+
+    /** Οι ίδιες ρυθμίσεις που χρησιμοποιεί το απόθεμα και η διαχείριση. */
+    public SystemConfig systemConfig() {
+        return config;
     }
 
     Hold recover(String bookingCode, Hold saved, InventoryRequest request, boolean issued) {
+        return recover(bookingCode, saved, request, issued, false);
+    }
+
+    Hold recover(String bookingCode, Hold saved, InventoryRequest request, boolean issued,
+            boolean paymentUnresolved) {
         synchronized (lock) {
             var hold = new Hold("recovered-" + bookingCode, saved.tripCode(), saved.createdAt(), saved.expiresAt());
             try {
-                if (issued || !isExpired(new Allocation(hold, request))) {
+                if (issued || paymentUnresolved || !isExpired(new Allocation(hold, request))) {
                     requireRoom(findTrip(hold.tripCode()), null, request);
                 }
             } catch (BookingException inconsistent) {
@@ -78,8 +96,18 @@ public class TripInventoryService implements InventoryService {
             }
             var allocation = new Allocation(hold, request);
             allocation.issued = issued;
+            allocation.paymentUnresolved = paymentUnresolved;
             allocations.put(hold.holdId(), allocation);
             return hold;
+        }
+    }
+
+    void setPaymentUnresolved(String holdId, boolean unresolved) {
+        synchronized (lock) {
+            Allocation allocation = allocations.get(holdId);
+            if (allocation != null) {
+                allocation.paymentUnresolved = unresolved;
+            }
         }
     }
 
@@ -118,7 +146,7 @@ public class TripInventoryService implements InventoryService {
         }
         synchronized (lock) {
             Trip trip = findTrip(tripCode);
-            if (!salesOpen(trip)) {
+            if (!salesOpenFor(trip, request)) {
                 throw new BookingException("Οι πωλήσεις του δρομολογίου έχουν κλείσει.",
                         BookingException.Reason.SALES_CLOSED);
             }
@@ -170,7 +198,7 @@ public class TripInventoryService implements InventoryService {
                 throw expired();
             }
             Trip trip = findTrip(allocation.hold.tripCode());
-            if (!allocation.issued && !salesOpen(trip)) {
+            if (!allocation.issued && !salesOpenFor(trip, remaining.orElse(allocation.request))) {
                 // Η έκδοση γίνεται μόνο όσο οι πωλήσεις είναι ανοιχτές· η ακύρωση επιτρέπεται πάντα.
                 throw new BookingException("Οι πωλήσεις του δρομολογίου έκλεισαν.", BookingException.Reason.SALES_CLOSED);
             }
@@ -236,7 +264,7 @@ public class TripInventoryService implements InventoryService {
     private void freeSpace(Trip trip, Ship ship, String skipHoldId, Map<SeatCategory, Long> seats,
             Map<VehicleCategory, Long> vehicles) {
         // Ληγμένες δεσμεύσεις ελευθερώνονται, εκτός αν εκκαθαρίζονται ήδη.
-        allocations.values().removeIf(a -> !a.issued && !a.settling && isExpired(a));
+        allocations.values().removeIf(a -> !a.issued && !a.settling && !a.paymentUnresolved && isExpired(a));
         for (ShipSeatCapacity capacity : ship.getSeatCapacities()) {
             seats.merge(capacity.getSeatCategory(), (long) capacity.getTotalSeats(), TripInventoryService::saturatingAdd);
         }
@@ -342,12 +370,27 @@ public class TripInventoryService implements InventoryService {
         return (int) value;
     }
 
-    /** Πωλήσεις ανοιχτές πριν από την αναχώρηση και όσο το δρομολόγιο δεν έχει ακυρωθεί ή κλείσει. */
+    /** Πωλήσεις ανοιχτές πριν από την αναχώρηση (BR-010: 30' επιβάτες, 60' οχήματα) και όσο το δρομολόγιο είναι ενεργό. */
     private boolean salesOpen(Trip trip) {
         TripStatus status = trip.getStatus();
         boolean openStatus = status == TripStatus.SCHEDULED || status == TripStatus.CHECK_IN_OPEN
                 || status == TripStatus.DELAYED;
-        return openStatus && now().isBefore(trip.getDepartureDateTime());
+        LocalDateTime departure = trip.getDepartureDateTime();
+        LocalDateTime time = now();
+        boolean closingCheckIn = status == TripStatus.CHECK_IN_CLOSED
+                && time.equals(departure.minusMinutes(config.getCheckInCloseMinutesBefore()));
+        return (openStatus || closingCheckIn) && time.isBefore(departure)
+                && !time.isAfter(departure.minusMinutes(config.getPassengerSalesCloseMinutes()));
+    }
+
+    private boolean salesOpenFor(Trip trip, InventoryRequest request) {
+        if (!salesOpen(trip)) {
+            return false;
+        }
+        if (request != null && !request.vehicles().isEmpty()) {
+            return !now().isAfter(trip.getDepartureDateTime().minusMinutes(config.getVehicleSalesCloseMinutes()));
+        }
+        return true;
     }
 
     private boolean isExpired(Allocation allocation) {

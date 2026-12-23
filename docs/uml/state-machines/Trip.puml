@@ -26,7 +26,8 @@ state "Πριν την αναχώρηση" as Active {
   state "CHECK_IN_OPEN\n(Ανοιχτό check-in)" as CHECK_IN_OPEN
   CHECK_IN_OPEN : entry / openCheckIn()
   CHECK_IN_OPEN : checkIn(ticket) / ticket.checkedIn := true   (UC-11)
-  CHECK_IN_OPEN : when(now ≥ departureDateTime − 60′) / closeVehicleSales()   (UC-29)
+  CHECK_IN_OPEN : temporaryExit(ticket) / reenter(ticket)   (FR-49)
+  CHECK_IN_OPEN : when(now ≥ departureDateTime − 60′) / closeVehicleSales()   (UC-29, SystemConfig)
 
   state "CHECK_IN_CLOSED\n(Κλειστό check-in)" as CHECK_IN_CLOSED
   CHECK_IN_CLOSED : entry / closePassengerSales(); finalizeBoardingList();\n   για κάθε ενεργή Booking: boardingListFinalized()   (UC-12)
@@ -35,7 +36,8 @@ state "Πριν την αναχώρηση" as Active {
   DELAYED : entry / για κάθε ενεργή Booking: tripDelayed()   (UC-33)
   DELAYED : applyBulletin(b) [b.sailingBanActive ∧ totalDelay(b.banEnd) ≤ 3h]\n   / shiftDeparture(b.banEnd); notifyAffected()   (BR-027)
   DELAYED : checkIn(ticket) [now ≥ departureDateTime − checkInOpenHoursBefore]\n   / ticket.checkedIn := true   (UC-11)
-  DELAYED : when(now ≥ departureDateTime − 60′) / closeVehicleSales()
+  DELAYED : temporaryExit(ticket) / reenter(ticket)   (FR-49)
+  DELAYED : when(now ≥ departureDateTime − 60′) / closeVehicleSales()   (SystemConfig)
 
   state restore <<choice>>
 
@@ -47,7 +49,7 @@ state "Πριν την αναχώρηση" as Active {
   CHECK_IN_CLOSED --> DELAYED : applyBulletin(b)\n[ίδιος guard] / shiftDeparture(b.banEnd)
 
   DELAYED --> CHECK_IN_CLOSED : when(now ≥ departureDateTime\n− checkInCloseMinutesBefore)
-  DELAYED --> restore : applyBulletin(b) [¬b.sailingBanActive]\n/ departureDateTime := originalDepartureDateTime
+  DELAYED --> restore : applyBulletin(b) [άρση/αντικατάσταση απαγορευτικού (supersedes)]\n/ departureDateTime := originalDepartureDateTime
   restore --> SCHEDULED : [now < departureDateTime\n− checkInOpenHoursBefore]
   restore --> CHECK_IN_OPEN : [departureDateTime − checkInOpenHoursBefore ≤ now\n< departureDateTime − checkInCloseMinutesBefore]
   restore --> CHECK_IN_CLOSED : [else]
@@ -63,11 +65,11 @@ state "CANCELLED\n(Ακυρώθηκε)" as CANCELLED
 CANCELLED : entry / voidCheckIns(); cancellationReason := reason;\n   για κάθε ενεργή Booking: tripCancelled();\n   notifyAffected()   (UC-32, UC-33)
 
 CHECK_IN_CLOSED --> DEPARTED : recordDeparture()\n[έγκυρο δελτίο ∧ ¬απαγορευτικό ∧ πλοίο έτοιμο]   (UC-13)
-CHECK_IN_CLOSED --> DEPARTED : approveDeparture()\n[¬έγκυρο δελτίο ∨ ¬πλοίο έτοιμο]   (UC-19)
+CHECK_IN_CLOSED --> DEPARTED : approveDeparture()\n[ώρα αναχώρησης ∧ ¬απαγορευτικό ∧ (¬έγκυρο δελτίο ∨ ¬πλοίο έτοιμο)]   (UC-19)
 DEPARTED --> COMPLETED : recordArrival()   (UC-13)
 
 Active --> CANCELLED : cancelTrip(reason)   (UC-16)
-Active --> CANCELLED : applyBulletin(b)\n[(b.sailingBanActive ∧ totalDelay(b.banEnd) > 3h)\n∨ (ship = Αράδαινα ∧ b.windBeaufort > 7)]   (UC-30, BR-025/026)
+Active --> CANCELLED : applyBulletin(b)\n[(b.sailingBanActive ∧ totalDelay(b.banEnd) > 3h)\n∨ (ship = Αράδαινα ∧ b.windBeaufort ≥ 7)]   (UC-30, BR-025/026)
 
 COMPLETED --> [*]
 CANCELLED --> [*]

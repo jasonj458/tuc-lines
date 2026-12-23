@@ -7,6 +7,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import gr.tuc.tuclines.interfaces.BookingException;
@@ -31,24 +32,48 @@ public final class FleetAdministrationService {
 
     public record TripSpec(String code, String ship, String departure) { }
 
+    public record PortSpec(String code, String name, BigDecimal portFee) { }
+
+    public record ConfigSpec(int holdMinutes, int checkInOpenHours, int checkInCloseMinutes,
+            int passengerSalesCloseMinutes, int vehicleSalesCloseMinutes, int freeCancelDelayMinutes,
+            int weatherCancelDelayHours) {
+        public ConfigSpec(int holdMinutes, int checkInOpenHours, int checkInCloseMinutes,
+                int passengerSalesCloseMinutes, int vehicleSalesCloseMinutes, int freeCancelDelayMinutes) {
+            this(holdMinutes, checkInOpenHours, checkInCloseMinutes, passengerSalesCloseMinutes,
+                    vehicleSalesCloseMinutes, freeCancelDelayMinutes, 3);
+        }
+    }
+
     public record Overview(List<ShipSpec> ships, List<String> routes, Set<String> inactiveRoutes,
-            List<TariffSpec> tariffs, List<TripSpec> trips) { }
+            List<TariffSpec> tariffs, List<TripSpec> trips, List<PortSpec> ports, ConfigSpec config) {
+        public Overview(List<ShipSpec> ships, List<String> routes, Set<String> inactiveRoutes,
+                List<TariffSpec> tariffs, List<TripSpec> trips) {
+            this(ships, routes, inactiveRoutes, tariffs, trips, List.of(), null);
+        }
+    }
 
     private final DAOFactory daos;
     private final TripInventoryService inventory;
     private final Supplier<String> session;
     private final SystemConfig config;
+    private final Consumer<SystemConfig> saveConfig;
 
     public FleetAdministrationService(DAOFactory daos, TripInventoryService inventory, Supplier<String> session) {
-        this(daos, inventory, session, new SystemConfig(5, 3, 30));
+        this(daos, inventory, session, new SystemConfig(5, 3, 30), ignored -> { });
     }
 
     public FleetAdministrationService(DAOFactory daos, TripInventoryService inventory, Supplier<String> session,
             SystemConfig config) {
+        this(daos, inventory, session, config, ignored -> { });
+    }
+
+    public FleetAdministrationService(DAOFactory daos, TripInventoryService inventory, Supplier<String> session,
+            SystemConfig config, Consumer<SystemConfig> saveConfig) {
         this.daos = daos;
         this.inventory = inventory;
         this.session = session;
         this.config = config == null ? new SystemConfig(5, 3, 30) : config;
+        this.saveConfig = saveConfig == null ? ignored -> { } : saveConfig;
     }
 
     public synchronized Overview overview() {
@@ -69,7 +94,65 @@ public final class FleetAdministrationService {
                 daos.getTripDAO().findAll().stream().filter(trip -> trip.getStatus() == TripStatus.SCHEDULED
                         && SystemClock.getInstance().now().isBefore(trip.getDepartureDateTime()))
                         .map(trip -> new TripSpec(trip.getTripCode(),
-                        trip.getShip().getShipId(), trip.getDepartureDateTime().toString())).toList());
+                        trip.getShip().getShipId(), trip.getDepartureDateTime().toString())).toList(),
+                daos.getPortDAO().findAll().stream()
+                        .map(port -> new PortSpec(port.getPortCode(), port.getName(), port.getPortFee()))
+                        .toList(),
+                new ConfigSpec(config.getReservationHoldMinutes(), config.getCheckInOpenHoursBefore(),
+                        config.getCheckInCloseMinutesBefore(), config.getPassengerSalesCloseMinutes(),
+                        config.getVehicleSalesCloseMinutes(), config.getFreeCancelDelayMinutes(),
+                        config.getWeatherCancelDelayHours()));
+    }
+
+    public synchronized void updatePortFee(String portCode, BigDecimal portFee) {
+        requireAdmin();
+        if (portCode == null || portCode.isBlank() || portFee == null || portFee.signum() < 0
+                || portFee.stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException("Έλεγξε το λιμάνι και το ποσό του λιμενικού τέλους.");
+        }
+        Port port = daos.getPortDAO().findById(portCode)
+                .orElseThrow(() -> new IllegalArgumentException("Άγνωστο λιμάνι."));
+        BigDecimal previous = port.getPortFee();
+        port.setPortFee(portFee);
+        try {
+            daos.getPortDAO().save(port.getPortCode(), port);
+        } catch (RuntimeException failure) {
+            port.setPortFee(previous);
+            throw failure;
+        }
+    }
+
+    public synchronized void updateSystemConfig(ConfigSpec spec) {
+        requireAdmin();
+        if (spec == null) {
+            throw new IllegalArgumentException("Λείπουν οι ρυθμίσεις συστήματος.");
+        }
+        int oldHold = config.getReservationHoldMinutes();
+        int oldOpen = config.getCheckInOpenHoursBefore();
+        int oldClose = config.getCheckInCloseMinutesBefore();
+        int oldPassSales = config.getPassengerSalesCloseMinutes();
+        int oldVehSales = config.getVehicleSalesCloseMinutes();
+        int oldDelay = config.getFreeCancelDelayMinutes();
+        int oldWeatherHours = config.getWeatherCancelDelayHours();
+        try {
+            config.setReservationHoldMinutes(spec.holdMinutes());
+            config.setCheckInOpenHoursBefore(spec.checkInOpenHours());
+            config.setCheckInCloseMinutesBefore(spec.checkInCloseMinutes());
+            config.setPassengerSalesCloseMinutes(spec.passengerSalesCloseMinutes());
+            config.setVehicleSalesCloseMinutes(spec.vehicleSalesCloseMinutes());
+            config.setFreeCancelDelayMinutes(spec.freeCancelDelayMinutes());
+            config.setWeatherCancelDelayHours(spec.weatherCancelDelayHours());
+            saveConfig.accept(config);
+        } catch (RuntimeException failure) {
+            config.setReservationHoldMinutes(oldHold);
+            config.setCheckInOpenHoursBefore(oldOpen);
+            config.setCheckInCloseMinutesBefore(oldClose);
+            config.setPassengerSalesCloseMinutes(oldPassSales);
+            config.setVehicleSalesCloseMinutes(oldVehSales);
+            config.setFreeCancelDelayMinutes(oldDelay);
+            config.setWeatherCancelDelayHours(oldWeatherHours);
+            throw failure;
+        }
     }
 
     public synchronized void createShip(ShipSpec spec) throws BookingException {
@@ -103,6 +186,9 @@ public final class FleetAdministrationService {
                 Trip a = sailings.get(i);
                 for (int j = i + 1; j < sailings.size(); j++) {
                     Trip b = sailings.get(j);
+                    if (TripReadiness.isConcurrentOppositePairing(a, b)) {
+                        continue;       // αδελφά πλοία της ίδιας γραμμής (βλ. TripReadiness)
+                    }
                     if (a.getDepartureDateTime().isBefore(b.getArrivalDateTime().plus(next.getGettingReadyTime()))
                             && b.getDepartureDateTime().isBefore(a.getArrivalDateTime().plus(next.getGettingReadyTime()))) {
                         throw new IllegalStateException(

@@ -309,6 +309,10 @@ class MyBookingsControllerTest {
             return null;
         });
         click(panel, "confirmCancellation");
+        assertTrue(waitFor(() -> ((JLabel) named(panel, "cancelBookingHeader")).getText().contains("Επιστροφή")));
+        assertEquals(gr.tuc.tuclines.model.booking.TicketStatus.ACTIVE,
+                daos.getBookingDAO().findById("BK1").orElseThrow().getTickets().get(1).getStatus());
+        click(panel, "confirmCancellation");
         assertTrue(waitFor(() -> ((JLabel) named(panel, "cancellationResultSummary")).getText()
                 .contains("Ποσό επιστροφής")));
 
@@ -428,7 +432,7 @@ class MyBookingsControllerTest {
             var editor = (gr.tuc.tuclines.view.DatePickerField) table.getEditorComponent();
             var popupMethod = gr.tuc.tuclines.view.DatePickerField.class.getDeclaredMethod("popup");
             popupMethod.setAccessible(true);
-            var popup = (javax.swing.JPopupMenu) popupMethod.invoke(editor);
+            var popup = (Container) popupMethod.invoke(editor);
             ((JComboBox<?>) named(popup, "calendarYear")).setSelectedItem(1998);
             ((JComboBox<?>) named(popup, "calendarMonth")).setSelectedIndex(6);
             ((JButton) named(popup, "calDay-22")).doClick(0);

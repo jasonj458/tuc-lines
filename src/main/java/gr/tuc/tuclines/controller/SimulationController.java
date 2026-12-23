@@ -35,6 +35,12 @@ public final class SimulationController {
         this.firstDate = firstDate;
         this.lastDate = lastDate;
         this.isAdmin = isAdmin;
+        var checkpoint = runner.currentCheckpoint();
+        if (checkpoint != null) {
+            started = true;
+            scenarioId = checkpoint.scenarioId();
+            view.setFrom(checkpoint.time().toString());
+        }
         view.onStart(this::start);
         view.onStop(() -> stopRequested = true);
         view.onReset(this::reset);
@@ -44,8 +50,8 @@ public final class SimulationController {
         revision++;
         stopRequested = true;
         loading = false;
-        running = false;
-        view.setRunning(false);
+        // Το τρέχον βήμα ολοκληρώνεται πριν επιτραπεί νέα εκκίνηση.
+        view.setRunning(running);
     }
 
     public void open() {
@@ -68,7 +74,7 @@ public final class SimulationController {
                 }
                 loading = false;
                 try {
-                    view.showScenarios(get());
+                    view.showScenarios(get(), scenarioId);
                     loaded = true;
                 } catch (ExecutionException failure) {
                     view.append("Αποτυχία λήψης σεναρίων: " + errorMessage(failure.getCause()));
@@ -95,16 +101,16 @@ public final class SimulationController {
 
             @Override
             protected void done() {
+                running = false;
+                started = false;
+                scenarioId = null;
+                view.setFrom(firstDate + "T00:00");
+                view.setRunning(false);
                 if (revision != requestRevision) {
                     return;
                 }
-                running = false;
-                view.setRunning(false);
                 try {
                     get();
-                    started = false;
-                    scenarioId = null;
-                    view.setFrom(firstDate + "T00:00");
                     view.append("Η προσομοίωση επαναφέρθηκε.");
                 } catch (ExecutionException failure) {
                     view.append("Αποτυχία επαναφοράς: " + errorMessage(failure.getCause()));
@@ -144,17 +150,18 @@ public final class SimulationController {
         stopRequested = false;
         running = true;
         view.setRunning(true);
-        new SwingWorker<Void, String>() {
+        SwingWorker<Void, String> worker = new SwingWorker<>() {
             private volatile boolean startSucceeded = resume;
 
             @Override
             protected Void doInBackground() throws Exception {
+                runner.setAgencyPriority(request.settlementsFirst());
                 if (!resume) {
                     runner.start(request.scenario().id(), firstDate, from);
                     startSucceeded = true;
                     publish("Έναρξη: " + from);
                 }
-                while (!stopRequested && SystemClock.getInstance().now().isBefore(to)) {
+                while (!stopRequested && !isCancelled() && SystemClock.getInstance().now().isBefore(to)) {
                     var events = runner.step();
                     publish("Ώρα προσομοίωσης: " + SystemClock.getInstance().now());
                     publish(events.toArray(String[]::new));
@@ -171,26 +178,31 @@ public final class SimulationController {
 
             @Override
             protected void done() {
-                if (revision != requestRevision) {
-                    return;
-                }
                 running = false;
-                view.setRunning(false);
                 if (startSucceeded) {
                     started = true;
                     scenarioId = request.scenario().id();
+                }
+                view.setRunning(false);
+                if (startSucceeded) {
                     view.setFrom(SystemClock.getInstance().now().withMinute(0).withSecond(0).withNano(0).toString());
+                }
+                if (revision != requestRevision) {
+                    return;
                 }
                 try {
                     get();
                     view.append(stopRequested ? "Η προσομοίωση σταμάτησε." : "Η προσομοίωση ολοκληρώθηκε.");
+                } catch (java.util.concurrent.CancellationException cancelled) {
+                    view.append("Η προσομοίωση σταμάτησε.");
                 } catch (ExecutionException failure) {
                     view.append("Σφάλμα προσομοίωσης: " + errorMessage(failure.getCause()));
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 }
             }
-        }.execute();
+        };
+        worker.execute();
     }
 
     private static String errorMessage(Throwable failure) {

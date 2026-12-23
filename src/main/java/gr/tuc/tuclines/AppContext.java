@@ -27,6 +27,7 @@ import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.operations.WeatherProvider;
 import gr.tuc.tuclines.model.users.Admin;
 import gr.tuc.tuclines.model.users.PortStaff;
+import gr.tuc.tuclines.model.users.User;
 import gr.tuc.tuclines.notification.SimulatedChannel;
 import gr.tuc.tuclines.notification.TripNotifier;
 import gr.tuc.tuclines.policy.ArrivalOrderPolicy;
@@ -73,6 +74,7 @@ public final class AppContext {
     public static final SystemConfig CONFIG = new SystemConfig(5, 3, 30);
 
     public final DAOFactory daos;
+    public final SystemConfig config;
     public final TripSearchService search;
     public final BookingLifecycleService bookings;
     public final BookingQueryService bookingQueries;
@@ -88,15 +90,21 @@ public final class AppContext {
 
     private volatile String currentUser;        // ποιος έχει συνδεθεί στο GUI (null: κανείς)
 
-    private AppContext(DAOFactory daos, Function<AgencyDAO, MockServices> connect) {
+    private AppContext(JsonDAOFactory daos, Function<AgencyDAO, MockServices> connect) {
         MockServices mock = connect == null ? null : connect.apply(daos.getAgencyDAO());
         this.daos = daos;
-        inventory = new TripInventoryService(daos.getTripDAO());
+        this.config = daos.systemConfig().orElseGet(() -> new SystemConfig(5, 3, 30));
+        if (mock != null) {
+            daos.simulationTime().ifPresent(time -> SystemClock.getInstance().setTime(time));
+        }
+        inventory = new TripInventoryService(daos.getTripDAO(), config);
         var demoPromo = new DiscountRule("DEMO10", DiscountType.PROMO_PERCENTAGE, BigDecimal.TEN, null);
-        pricing = new TariffPricingService(daos.getTripDAO(), Map.of("DEMO10", demoPromo));
+        pricing = new TariffPricingService(daos.getTripDAO(), Map.of("DEMO10", demoPromo),
+                config::getReservationHoldMinutes);
         var payments = mock != null && mock.payments() != null
                 ? mock.payments() : new StubPaymentService(SystemClock.getInstance().asClock());
-        bookings = new BookingLifecycleService(daos, inventory, pricing, payments, new StandardRefundPolicy());
+        var refundPolicy = new StandardRefundPolicy(config);
+        bookings = new BookingLifecycleService(daos, inventory, pricing, payments, refundPolicy, config);
         search = new TripSearchServiceImpl(daos.getRouteDAO(), daos.getTripDAO());
         bookingQueries = new BookingQueryServiceImpl(this::getCurrentUser, daos.getUserDAO(), daos.getBookingDAO());
         accounts = new AccountServiceImpl(daos.getUserDAO(), this::getCurrentUser);
@@ -107,19 +115,25 @@ public final class AppContext {
                 ChannelType.EMAIL, new SimulatedChannel(),
                 ChannelType.SMS, new SimulatedChannel(),
                 ChannelType.IN_APP, new SimulatedChannel()));
+        notifier.retryUnsent();
         notifier.watch(daos.getTripDAO());      // Observer: κάθε δρομολόγιο ειδοποιεί για τις αλλαγές του
-        weather = new WeatherDisruptionService(daos.getTripDAO(), new StandardWeatherPolicy(SMALL_SHIPS),
-                notifier, bookings, CONFIG);
-        agencyRequests = new AgencyRequestService(daos, inventory, pricing, new StandardRefundPolicy(),
+        weather = new WeatherDisruptionService(daos.getTripDAO(), new StandardWeatherPolicy(SMALL_SHIPS, config),
+                notifier, bookings, config);
+        weather.configurePersistence(daos.weatherState().orElse(null), daos::saveWeatherState);
+        weather.configureOutbox(daos.getPendingServiceCallDAO());
+        agencyRequests = new AgencyRequestService(daos, inventory, pricing, refundPolicy,
                 new ArrivalOrderPolicy());
+        bookings.setAgencyNoShowHandler(agencyRequests::creditNoShowPortFees);
 
         if (mock == null) {
             simulation = null;
         } else {
             simulation = new SimulationRunner(mock.scenarios(), mock.weather(), weather, bookings,
-                    daos.getTripDAO(), CONFIG, mock.agencies(), agencyRequests);
+                    daos.getTripDAO(), config, mock.agencies(), agencyRequests);
+            simulation.configureOutbox(daos.getPendingServiceCallDAO());
             simulation.setSalesReporter(new SalesEventReporter(daos.getBookingDAO(), mock.agencies(),
-                    SalesEvent.Channel.WEB));
+                    SalesEvent.Channel.WEB, daos.salesState().orElse(null), daos::saveSalesState));
+            simulation.configureCheckpoint(daos.simulationCheckpoint().orElse(null), daos::saveSimulationCheckpoint);
         }
     }
 
@@ -140,7 +154,9 @@ public final class AppContext {
     /** Τα δεδομένα: JSON του φακέλου (ή εισαγωγή των .DAT την πρώτη φορά) και τα δρομολόγια του demo. */
     private static JsonDAOFactory load(Path storage, Path legacy) {
         JsonDAOFactory daos = new JsonDAOFactory(Objects.requireNonNull(storage, "storage"));
-        if (daos.getPortDAO().findAll().isEmpty()) {
+        if (daos.getPortDAO().findAll().isEmpty()
+                || daos.getShipDAO().findAll().isEmpty()
+                || daos.getRouteDAO().findAll().isEmpty()) {
             ImportReport report = new LegacyImporter(daos).importFolder(Objects.requireNonNull(legacy, "legacy"));
             if (!report.succeeded()) {
                 throw new IllegalStateException(report.summary());
@@ -170,13 +186,7 @@ public final class AppContext {
         Function<AgencyDAO, MockServices> connect = key == null || key.isBlank() ? null
                 : agencies -> MockServices.connect(url, key.strip(), agencies, provider);
         var daos = load(storage, Path.of("data/demo/legacy"));
-        if (connect != null) {
-            daos.simulationTime().ifPresent(time -> SystemClock.getInstance().setTime(time));
-        }
         var context = new AppContext(daos, connect);
-        if (context.simulation != null) {
-            context.simulation.onTimeCheckpoint(daos::saveSimulationTime);
-        }
         context.configureLocalRoles(env.get("TUC_ADMIN_PASSWORD"), env.get("TUC_PORT_STAFF_PASSWORD"));
         return context;
     }
@@ -223,22 +233,34 @@ public final class AppContext {
     }
 
     private void configureLocalRoles(String adminPassword, String staffPassword) {
-        var users = daos.getUserDAO();
-        if (adminPassword != null && !adminPassword.isBlank() && users.findById("admin").isEmpty()) {
-            users.save("admin", new Admin("admin", adminPassword, "ADM-01"));
+        if (adminPassword != null && !adminPassword.isBlank()) {
+            saveStaff("admin", adminPassword, Admin.class, () -> new Admin("admin", adminPassword, "ADM-01"));
         }
         if (staffPassword != null && !staffPassword.isBlank()) {
             var ports = daos.getPortDAO().findAll();
-            if (users.findById("port-staff").isEmpty()) {
-                ports.stream().findFirst().ifPresent(port ->
-                        users.save("port-staff", new PortStaff("port-staff", staffPassword, "PS-01", port)));
-            }
+            ports.stream().findFirst().ifPresent(port -> saveStaff("port-staff", staffPassword, PortStaff.class,
+                    () -> new PortStaff("port-staff", staffPassword, "PS-01", port)));
             for (var port : ports) {
                 String username = "port-staff-" + port.getPortCode().toLowerCase(Locale.ROOT);
-                if (users.findById(username).isEmpty()) {
-                    users.save(username, new PortStaff(username, staffPassword, "PS-" + port.getPortCode(), port));
-                }
+                saveStaff(username, staffPassword, PortStaff.class,
+                        () -> new PortStaff(username, staffPassword, "PS-" + port.getPortCode(), port));
             }
+        }
+    }
+
+    /**
+     * Δημιουργεί τον λογαριασμό προσωπικού αν λείπει (ή αν το όνομα το έχει άλλος ρόλος) και αλλιώς
+     * ενημερώνει μόνο τον κωδικό, ώστε μια αλλαγή στο .env να ισχύει και σε υπάρχοντα δεδομένα.
+     */
+    private void saveStaff(String username, String password, Class<? extends User> role,
+            java.util.function.Supplier<User> create) {
+        var users = daos.getUserDAO();
+        User existing = users.findById(username).orElse(null);
+        if (role.isInstance(existing)) {
+            existing.setPassword(password);
+            users.save(username, existing);
+        } else {
+            users.save(username, create.get());
         }
     }
 

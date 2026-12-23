@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -131,12 +132,18 @@ class DesktopControllersTest {
         var agencies = new AgencyRequestService(daos, inventory, pricing, new StandardRefundPolicy(),
                 new ArrivalOrderPolicy());
         var scenarios = new FakeScenarioService(List.of(new ScenarioInfo("S1", "Βασικό σενάριο")));
-        WeatherService failingWeather = (from, to) -> {
-            throw new IllegalStateException("Απώλεια σύνδεσης");
-        };
-        var emptyAgencies = new FakeAgencyGateway();
+        WeatherService failingWeather = (from, to) -> List.of();
+        var failingAgencies = (gr.tuc.tuclines.interfaces.AgencyGateway) java.lang.reflect.Proxy.newProxyInstance(
+                gr.tuc.tuclines.interfaces.AgencyGateway.class.getClassLoader(),
+                new Class<?>[] {gr.tuc.tuclines.interfaces.AgencyGateway.class},
+                (proxy, method, args) -> {
+                    if ("fetchRequests".equals(method.getName())) {
+                        throw new IllegalStateException("Απώλεια σύνδεσης");
+                    }
+                    return null;
+                });
         var runner = new SimulationRunner(scenarios, failingWeather, weatherService, bookings,
-                daos.getTripDAO(), new SystemConfig(5, 3, 30), emptyAgencies, agencies);
+                daos.getTripDAO(), new SystemConfig(5, 3, 30), failingAgencies, agencies);
         var panel = onEdt(() -> new SimulationPanel(LocalDate.of(2027, 7, 5), LocalDate.of(2027, 7, 9)));
         var controller = new SimulationController(panel, runner, LocalDate.of(2027, 7, 5),
                 LocalDate.of(2027, 7, 9), () -> true);
@@ -210,6 +217,157 @@ class DesktopControllersTest {
         }, failingResume);
         onEdt(myBookings::close);
         assertFalse(queried.get());
+
+        // Εμφάνιση και έλεγχος συναλλαγής (reconcile) μετά από PAYMENT_UNRESOLVED
+        var reconciled = new AtomicBoolean();
+        BookingService unresolvedService = (BookingService) java.lang.reflect.Proxy.newProxyInstance(
+                BookingService.class.getClassLoader(), new Class<?>[] {BookingService.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "createBooking" -> new gr.tuc.tuclines.interfaces.PendingBooking("BK9", "cust",
+                            new gr.tuc.tuclines.interfaces.Hold("H9", "T101", LocalDateTime.now(),
+                                    LocalDateTime.now().plusMinutes(5)),
+                            new gr.tuc.tuclines.interfaces.PriceQuote(BigDecimal.TEN, BigDecimal.TEN,
+                                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                                    List.of(), List.of(), LocalDateTime.now().plusMinutes(5)));
+                    case "confirmBooking" -> throw new BookingException("Άγνωστη", Reason.PAYMENT_UNRESOLVED);
+                    case "reconcileBookingPayment" -> {
+                        reconciled.set(true);
+                        yield java.util.Optional.empty();
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        var reconcilePanel = onEdt(BookingPanel::new);
+        var reconcileController = BookingController.withCustomerSupplier(reconcilePanel, unresolvedService, null,
+                t -> "T101", () -> "cust");
+        reconcilePanel.onReconcile(reconcileController::reconcile);
+        onEdt(() -> reconcileController.open(new TripSearchPanel.Selection("T101", "CHQ", "PIR",
+                LocalDate.of(2027, 7, 6))));
+        onEdt(() -> reconcileController.reserve(List.of(new gr.tuc.tuclines.interfaces.PassengerRequest(
+                "Μαρία Παππά", LocalDate.of(1990, 1, 1),
+                gr.tuc.tuclines.model.booking.PassengerCategory.ADULT, SeatCategory.DECK, null, null, "ID1")),
+                List.of()));
+        waitUntil(() -> onEdt(() -> find(reconcilePanel, "confirmBooking", JButton.class).isEnabled()));
+        onEdt(() -> reconcileController.confirm(gr.tuc.tuclines.model.users.PaymentMethodType.CARD));
+        waitUntil(() -> onEdt(() -> find(reconcilePanel, "reconcilePayment", JButton.class).isVisible()));
+        onEdt(() -> find(reconcilePanel, "reconcilePayment", JButton.class).doClick());
+        waitUntil(() -> reconciled.get()
+                && onEdt(() -> find(reconcilePanel, "confirmBooking", JButton.class).isEnabled()));
+    }
+
+    @Test
+    void bookingControllerShowsReconcileWhenResumingUnresolvedBooking() throws Exception {
+        var panel = onEdt(BookingPanel::new);
+        var reconciled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        BookingService unresolvedResume = (BookingService) java.lang.reflect.Proxy.newProxyInstance(
+                BookingService.class.getClassLoader(), new Class<?>[] {BookingService.class},
+                (proxy, method, args) -> {
+                    if ("resumePending".equals(method.getName())) {
+                        if (!reconciled.get()) {
+                            throw new BookingException("Εκκρεμής συναλλαγή", Reason.PAYMENT_UNRESOLVED);
+                        }
+                        return new gr.tuc.tuclines.interfaces.PendingBooking("BK-UNR", "cust",
+                                new gr.tuc.tuclines.interfaces.Hold("H-UNR", "T101", LocalDateTime.now(),
+                                        LocalDateTime.now().plusMinutes(5)),
+                                new gr.tuc.tuclines.interfaces.PriceQuote(BigDecimal.TEN, BigDecimal.TEN,
+                                        BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                                        List.of(), List.of(), LocalDateTime.now().plusMinutes(5)));
+                    }
+                    if ("reconcileBookingPayment".equals(method.getName())) {
+                        reconciled.set(true);
+                        return java.util.Optional.empty();
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        var controller = BookingController.withCustomerSupplier(panel, unresolvedResume, null,
+                t -> "T101", () -> "cust");
+        panel.onReconcile(controller::reconcile);
+        var failureCalled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        onEdt(() -> controller.resume("BK-UNR",
+                t -> new TripSearchPanel.Selection(t, "CHQ", "PIR", LocalDate.of(2027, 7, 6)),
+                msg -> failureCalled.set(true)));
+        waitUntil(() -> onEdt(() -> find(panel, "reconcilePayment", JButton.class).isVisible()
+                && !find(panel, "confirmBooking", JButton.class).isEnabled()
+                && find(panel, "reconcilePayment", JButton.class).getParent().isVisible()));
+        assertFalse(failureCalled.get());
+        onEdt(() -> find(panel, "reconcilePayment", JButton.class).doClick());
+        waitUntil(() -> reconciled.get()
+                && onEdt(() -> find(panel, "confirmBooking", JButton.class).isEnabled()));
+    }
+
+    @Test
+    void adminReportsFormatGreekValuesTripUpdateDisablesBookAndUnresolvedAllowsBack() throws Exception {
+        var adminPanel = onEdt(gr.tuc.tuclines.view.AdminOperationsPanel::new);
+        var bundle = new gr.tuc.tuclines.service.ReportingService.ReportBundle(
+                List.of(new gr.tuc.tuclines.service.ReportingService.TripReportRow(
+                        "T101", "R1", "2027-07-05T21:00", "SCHEDULED", 10, 100, 10.0, new BigDecimal("120.50"))),
+                List.of(), List.of(),
+                List.of(new gr.tuc.tuclines.service.ReportingService.LedgerRow(
+                        "TX1", LocalDateTime.of(2027, 7, 5, 10, 15), "T101", "BK1", "PelagosPay",
+                        gr.tuc.tuclines.model.booking.TransactionType.CHARGE, new BigDecimal("42.50"),
+                        gr.tuc.tuclines.model.booking.TransactionStatus.SUCCEEDED, "Πληρωμή")),
+                List.of(), List.of(),
+                List.of(new gr.tuc.tuclines.service.ReportingService.SalesRow(
+                        "WEB", "DECK", 2, new BigDecimal("70.00"))),
+                List.of());
+        var call = new gr.tuc.tuclines.model.operations.PendingServiceCall(
+                "C1", gr.tuc.tuclines.model.operations.ExternalService.AGENCY_SERVICE,
+                "POST_RESULTS", "{}", 1, LocalDateTime.of(2027, 7, 5, 11, 0),
+                gr.tuc.tuclines.model.operations.ServiceCallStatus.PENDING);
+        onEdt(() -> adminPanel.showData(bundle, List.of(call)));
+        onEdt(() -> {
+            var trips = find(adminPanel, "reportTripsTable", JTable.class);
+            assertEquals("05/07/2027 21:00", trips.getValueAt(0, 2));
+            assertEquals("Προγραμματισμένο", trips.getValueAt(0, 3));
+            var calls = find(adminPanel, "pendingCallsTable", JTable.class);
+            assertEquals("Υπηρεσία πρακτορείων", calls.getValueAt(0, 1));
+            assertEquals("Εκκρεμής", calls.getValueAt(0, 6));
+        });
+
+        var searchPanel = onEdt(() -> new TripSearchPanel(List.of("CHQ", "PIR"), LocalDate.of(2027, 7, 5)));
+        var avail = new gr.tuc.tuclines.interfaces.Availability("T101",
+                java.util.Map.of(gr.tuc.tuclines.model.network.SeatCategory.DECK, 50),
+                java.util.Map.of(), true);
+        onEdt(() -> {
+            searchPanel.showResults(List.of(avail), LocalDate.of(2027, 7, 5));
+            find(searchPanel, "tripResults", JTable.class).setRowSelectionInterval(0, 0);
+            assertTrue(find(searchPanel, "bookSelectedTrip", JButton.class).isEnabled());
+            searchPanel.showTripUpdate();
+            assertFalse(find(searchPanel, "bookSelectedTrip", JButton.class).isEnabled());
+        });
+
+        var bookingPanel = onEdt(BookingPanel::new);
+        BookingService unresolvedConfirm = (BookingService) java.lang.reflect.Proxy.newProxyInstance(
+                BookingService.class.getClassLoader(), new Class<?>[] {BookingService.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "createBooking" -> new gr.tuc.tuclines.interfaces.PendingBooking("BK-U", "cust",
+                            new gr.tuc.tuclines.interfaces.Hold("H-U", "T101", LocalDateTime.now(),
+                                    LocalDateTime.now().plusMinutes(5)),
+                            new gr.tuc.tuclines.interfaces.PriceQuote(BigDecimal.TEN, BigDecimal.TEN,
+                                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                                    List.of(), List.of(), LocalDateTime.now().plusMinutes(5)));
+                    case "confirmBooking" -> throw new BookingException("Ανεπιβεβαίωτη", Reason.PAYMENT_UNRESOLVED);
+                    case "cancelBooking" -> throw new BookingException("Ανεπιβεβαίωτη", Reason.PAYMENT_UNRESOLVED);
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        var bc = BookingController.withCustomerSupplier(bookingPanel, unresolvedConfirm, null, t -> "T101", () -> "cust");
+        bookingPanel.onPay(bc::confirm);
+        onEdt(() -> bc.open(new TripSearchPanel.Selection("T101", "CHQ", "PIR", LocalDate.of(2027, 7, 5))));
+        onEdt(() -> {
+            var pax = find(bookingPanel, "bookingPassengers", JTable.class);
+            pax.setValueAt("Νίκος", 0, 0);
+            pax.setValueAt("10/05/1990", 0, 1);
+            pax.setValueAt("ΑΔΤ1", 0, 4);
+        });
+        onEdt(() -> bc.reserve(List.of(new gr.tuc.tuclines.interfaces.PassengerRequest("Νίκος",
+                LocalDate.of(1990, 5, 10), gr.tuc.tuclines.model.booking.PassengerCategory.ADULT,
+                gr.tuc.tuclines.model.network.SeatCategory.DECK, null, null)), List.of(), null));
+        waitUntil(() -> onEdt(() -> find(bookingPanel, "confirmBooking", JButton.class).isEnabled()));
+        onEdt(() -> find(bookingPanel, "confirmBooking", JButton.class).doClick());
+        waitUntil(() -> onEdt(() -> find(bookingPanel, "reconcilePayment", JButton.class).isVisible()));
+        var left = new java.util.concurrent.atomic.AtomicBoolean(false);
+        onEdt(() -> bc.back(sel -> left.set(true)));
+        waitUntil(left::get);
+        assertTrue(left.get());
     }
 
     private static <T> T onEdt(java.util.concurrent.Callable<T> action) throws Exception {

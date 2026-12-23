@@ -85,6 +85,62 @@ class PortOperationsServiceTest {
     }
 
     @Test
+    void checkInIsRefusedWhileTheSameBookingIsBeingCancelled() throws BookingException {
+        // Ο πάροχος πληρωμών είναι αργός: την ώρα της επιστροφής ο υπάλληλος δοκιμάζει check-in.
+        var stub = new StubPaymentService(SystemClock.getInstance().asClock());
+        var checkInDuringRefund = new java.util.ArrayList<RuntimeException>();
+        var slowPayments = new gr.tuc.tuclines.interfaces.PaymentService() {
+            String bookingCode;
+            String otherTicket;
+
+            @Override
+            public gr.tuc.tuclines.interfaces.PaymentReceipt charge(PaymentRequest request, java.util.UUID id)
+                    throws BookingException {
+                return stub.charge(request, id);
+            }
+
+            @Override
+            public gr.tuc.tuclines.interfaces.RefundReceipt refund(gr.tuc.tuclines.interfaces.RefundRequest request,
+                    java.util.UUID id) throws BookingException {
+                try {
+                    ops.checkIn(bookingCode, otherTicket, "ID200", "");
+                } catch (RuntimeException refused) {
+                    checkInDuringRefund.add(refused);
+                }
+                return stub.refund(request, id);
+            }
+
+            @Override
+            public boolean hasNoPaymentEffect(java.util.UUID id) {
+                return stub.hasNoPaymentEffect(id);
+            }
+        };
+        bookings = new BookingLifecycleService(daos, inventory, new TariffPricingService(daos.getTripDAO()),
+                slowPayments, new StandardRefundPolicy());
+        var request = new BookingRequest("T101-20270706", "T101", trip.getDepartureDateTime().toLocalDate(), "cust",
+                List.of(new PassengerRequest("Μαρία Παππά", LocalDate.of(1990, 1, 1),
+                                PassengerCategory.ADULT, SeatCategory.DECK, null, null, "ID100"),
+                        new PassengerRequest("Γιάννης Κ", LocalDate.of(1992, 1, 1),
+                                PassengerCategory.ADULT, SeatCategory.DECK, null, null, "ID200")), List.of(), null);
+        var pending = bookings.createBooking(request);
+        var confirmed = bookings.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+        slowPayments.bookingCode = pending.bookingCode();
+        slowPayments.otherTicket = confirmed.ticketNumbers().get(1);
+        currentUser = "staff-chq";
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime().minusHours(1));
+
+        bookings.cancelBooking(pending.bookingCode(), List.of(confirmed.ticketNumbers().get(0)));
+
+        assertEquals(1, checkInDuringRefund.size());
+        assertEquals("Η κράτηση αλλάζει αυτή τη στιγμή· δοκιμάστε ξανά.", checkInDuringRefund.get(0).getMessage());
+        // Μετά το τέλος της ακύρωσης το check-in του επιβάτη που μένει περνά κανονικά.
+        ops.checkIn(pending.bookingCode(), confirmed.ticketNumbers().get(1), "ID200", "");
+        assertEquals(true, daos.getBookingDAO().findById(pending.bookingCode()).orElseThrow()
+                .getTickets().get(1).isCheckedIn());
+    }
+
+    @Test
     void checkInBlocksCancelAndModifyWhileDepartMarksNoShowAndReloadSurvives() throws BookingException {
         var reqChecked = new BookingRequest("T101-20270706", "T101", trip.getDepartureDateTime().toLocalDate(), "cust",
                 List.of(new PassengerRequest("Μαρία Παππά", LocalDate.of(1990, 1, 1),
@@ -128,5 +184,93 @@ class PortOperationsServiceTest {
         currentUser = "staff-pir";
         ops.arrive(trip.getTripCode());
         assertEquals(BookingStatus.COMPLETED, daos.getBookingDAO().findById(p1.bookingCode()).orElseThrow().getStatus());
+    }
+
+    // ---------------- FR-49: προσωρινή έξοδος και επανείσοδος ----------------
+
+    @Test
+    void passengerLeavesAndComesBackWithoutASecondCheckIn() throws BookingException {
+        String[] codes = bookedPassengerWithCar();
+        ops.checkIn(codes[0], codes[1], "ID100", "");
+
+        ops.temporaryExit(codes[0], codes[1]);
+        assertThrows(IllegalStateException.class, () -> ops.temporaryExit(codes[0], codes[1]));
+        assertThrows(IllegalStateException.class, () -> ops.checkIn(codes[0], codes[1], "ID100", ""));
+        assertThrows(IllegalArgumentException.class, () -> ops.reenter(codes[0], codes[1], "ΑΛΛΟ"));
+        // Η έξοδος αποθηκεύεται και επιβιώνει από επανεκκίνηση.
+        var reloaded = (gr.tuc.tuclines.model.booking.PassengerTicket) new JsonDAOFactory(storage).getBookingDAO()
+                .findById(codes[0]).orElseThrow().getTickets().get(0);
+        assertEquals(true, reloaded.isTemporarilyOut());
+
+        ops.reenter(codes[0], codes[1], "id100");
+        assertThrows(IllegalStateException.class, () -> ops.reenter(codes[0], codes[1], "ID100"));
+
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime());
+        ops.depart(trip.getTripCode());
+        assertEquals(TicketStatus.ACTIVE, ticketStatus(codes[0], 0));
+    }
+
+    @Test
+    void driverWhoNeverComesBackIsNoShowTogetherWithTheCar() throws BookingException {
+        String[] codes = bookedPassengerWithCar();
+        assertThrows(IllegalStateException.class, () -> ops.temporaryExit(codes[0], codes[1]));  // χωρίς check-in
+        ops.checkIn(codes[0], codes[1], "ID100", "");
+        ops.checkIn(codes[0], codes[2], "XNA1234", "");
+        assertThrows(IllegalStateException.class, () -> ops.temporaryExit(codes[0], codes[2]));  // όχημα
+        ops.temporaryExit(codes[0], codes[1]);
+
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime());
+        assertThrows(IllegalStateException.class, () -> ops.reenter(codes[0], codes[1], "ID100"));   // έκλεισε
+        ops.depart(trip.getTripCode());
+
+        assertEquals(TicketStatus.NO_SHOW, ticketStatus(codes[0], 0));
+        assertEquals(TicketStatus.NO_SHOW, ticketStatus(codes[0], 1));
+    }
+
+    @Test
+    void checkInShowsTheSpecialNeedsOfThePassenger() throws BookingException {
+        String[] codes = bookedPassengerWithCar();
+        assertEquals("Αναπηρικό αμαξίδιο", ops.checkIn(codes[0], codes[1], "ID100", ""));
+        assertEquals("", ops.checkIn(codes[0], codes[2], "XNA1234", ""));
+    }
+
+    private TicketStatus ticketStatus(String booking, int index) {
+        return daos.getBookingDAO().findById(booking).orElseThrow().getTickets().get(index).getStatus();
+    }
+
+    /** Επιβεβαιωμένη κράτηση με ανοικτό check-in: {κράτηση, εισιτήριο επιβάτη-οδηγού, εισιτήριο οχήματος}. */
+    private String[] bookedPassengerWithCar() throws BookingException {
+        trip.getRoute().putRouteTariff(new RouteTariff(TariffCategoryType.VEHICLE, "CAR", Season.HIGH,
+                BigDecimal.valueOf(60), null));
+        var pending = bookings.createBooking(new BookingRequest("T101-20270706", "T101",
+                trip.getDepartureDateTime().toLocalDate(), "cust",
+                List.of(new PassengerRequest("Μαρία Παππά", LocalDate.of(1990, 1, 1), PassengerCategory.ADULT,
+                        SeatCategory.DECK, null, "Αναπηρικό αμαξίδιο", "ID100")),
+                List.of(new gr.tuc.tuclines.interfaces.VehicleRequest(VehicleCategory.CAR, "XNA1234", 0)), null));
+        var confirmed = bookings.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+        currentUser = "staff-chq";
+        SystemClock.getInstance().setTime(trip.getDepartureDateTime().minusHours(1));
+        return new String[] {pending.bookingCode(), confirmed.ticketNumbers().get(0), confirmed.ticketNumbers().get(1)};
+    }
+
+    @Test
+    void vehicleCheckInRejectedWhileDriverTemporarilyOutAndCheckInBlockedWhilePaymentUnresolved() throws Exception {
+        String[] ids = bookedPassengerWithCar();
+        ops.checkIn(ids[0], ids[1], "ID100", null);
+        ops.temporaryExit(ids[0], ids[1]);
+        assertThrows(IllegalArgumentException.class, () -> ops.checkIn(ids[0], ids[2], "XNA1234", null));
+
+        ops.reenter(ids[0], ids[1], "ID100");
+        var booking = daos.getBookingDAO().findById(ids[0]).orElseThrow();
+        booking.setPaymentUnresolved(true);
+        daos.getBookingDAO().save(ids[0], booking);
+        assertThrows(IllegalStateException.class, () -> ops.checkIn(ids[0], ids[2], "XNA1234", null));
+
+        // Checked-in passenger can still temporaryExit & reenter while another ticket has paymentUnresolved.
+        ops.temporaryExit(ids[0], ids[1]);
+        ops.reenter(ids[0], ids[1], "ID100");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                daos.getBookingDAO().findById(ids[0]).orElseThrow().getTickets().get(0).isPresent());
     }
 }

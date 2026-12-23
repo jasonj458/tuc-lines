@@ -393,4 +393,48 @@ class WeatherDisruptionServiceTest {
         assertEquals(DEPARTURE, trip.getDepartureDateTime());
         assertTrue(weather.applyBulletin(b2).isEmpty());
     }
+
+    // ---------------- FR-54: ακύρωση από τον διαχειριστή ----------------
+
+    @Test
+    void adminCancelsATripWithAReasonAndEveryoneIsRefunded() throws Exception {
+        PendingBooking booking = confirmedBooking();
+        WeatherDisruptionService disruptions = service(false);
+        TripCancellationService admin = cancellations(disruptions, "admin");
+
+        assertThrows(IllegalArgumentException.class, () -> admin.cancel("T1", " "));
+        assertThrows(IllegalArgumentException.class, () -> admin.cancel("T9", "Βλάβη"));
+        assertThrows(IllegalStateException.class, () -> cancellations(disruptions, "nikos").cancel("T1", "Βλάβη"));
+        assertEquals(TripStatus.SCHEDULED, trip.getStatus());
+
+        assertEquals("Το δρομολόγιο T1 ακυρώθηκε.", admin.cancel("T1", "Βλάβη μηχανής"));
+
+        assertEquals(TripStatus.CANCELLED, trip.getStatus());
+        assertEquals("Βλάβη μηχανής", trip.getCancellationReason());
+        assertEquals(booking.quote().totalAmount(), payments.lastRefund);
+        assertEquals(BookingStatus.CANCELLED,
+                daos.getBookingDAO().findById(booking.bookingCode()).orElseThrow().getStatus());
+        assertEquals(1, inApp.sent().size());
+        assertThrows(IllegalStateException.class, () -> admin.cancel("T1", "Ξανά"));
+    }
+
+    @Test
+    void failedRefundOfAnAdminCancellationIsKeptForRetry() throws Exception {
+        PendingBooking booking = confirmedBooking();
+        payments.rejectNextRefund = true;
+        WeatherDisruptionService disruptions = service(false);
+
+        String message = cancellations(disruptions, "admin").cancel("T1", "Βλάβη");
+
+        assertEquals("Το δρομολόγιο T1 ακυρώθηκε. Επιστροφές σε εκκρεμότητα: 1.", message);
+        assertEquals(List.of(booking.bookingCode()), disruptions.retryFailedRefunds());
+    }
+
+    private TripCancellationService cancellations(WeatherDisruptionService disruptions, String user) {
+        daos.getUserDAO().save("admin", new gr.tuc.tuclines.model.users.Admin("admin", "x", "ADM-1"));
+        AgencyRequestService agencies = new AgencyRequestService(daos, new TripInventoryService(daos.getTripDAO()),
+                new TariffPricingService(daos.getTripDAO()), new gr.tuc.tuclines.policy.StandardRefundPolicy(),
+                new gr.tuc.tuclines.policy.ArrivalOrderPolicy());
+        return new TripCancellationService(daos, () -> user, disruptions, agencies);
+    }
 }

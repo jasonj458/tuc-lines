@@ -72,10 +72,10 @@ final class JsonTripDAO implements TripDAO {
         if (!first && runtime.findById(code).orElseThrow() != trip) {
             runtime.save(code, trip);             // ο ίδιος έλεγχος μοναδικότητας και αποσύνδεση του αντιγράφου
         }
-        runtime.save(code, trip);
         file.save(code, new Snapshot(trip.getTripCode(), trip.getRoute().getRouteCode(), trip.getShip().getShipId(),
                 trip.getOriginalDepartureDateTime(), trip.getDepartureDateTime(), trip.getArrivalDateTime(),
                 trip.getActualDepartureTime(), trip.getActualArrivalTime(), trip.getCancellationReason(), trip.getStatus()));
+        runtime.save(code, trip);
         if (first) {
             trip.attach(persist);
         }

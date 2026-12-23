@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -28,6 +30,7 @@ import gr.tuc.tuclines.interfaces.RefundReceipt;
 import gr.tuc.tuclines.interfaces.RefundRequest;
 import gr.tuc.tuclines.model.booking.TransactionStatus;
 import gr.tuc.tuclines.model.booking.Booking;
+import gr.tuc.tuclines.model.booking.Payment;
 import gr.tuc.tuclines.model.booking.TransactionType;
 import gr.tuc.tuclines.model.users.PaymentMethodType;
 
@@ -39,10 +42,11 @@ public final class MockPaymentGateway implements PaymentService {
     private final MockServerClient client;
     private final Supplier<LocalDateTime> clock;
     private final Sleeper sleeper;
-    private final int demoCardExpiryYear = LocalDate.now().getYear() + 2;
     private final Map<String, Ledger> ledgers = new ConcurrentHashMap<>();
     private final Map<UUID, ChargeAttempt> charges = new ConcurrentHashMap<>();
     private final Map<UUID, RefundAttempt> refunds = new ConcurrentHashMap<>();
+    /** Υπόλοιπο προσομοιωμένης χρέωσης ανά κράτηση (εκτέλεση χωρίς κλειδί mock server). */
+    private final Map<String, BigDecimal> simulatedRemaining = new ConcurrentHashMap<>();
 
     public MockPaymentGateway(MockServerClient client, Supplier<LocalDateTime> clock) {
         this(client, clock, Thread::sleep);
@@ -67,13 +71,38 @@ public final class MockPaymentGateway implements PaymentService {
                 continue;
             }
             if (payment.getTransactionType() == TransactionType.CHARGE) {
+                if (payment.getGatewayName() == null) {
+                    simulatedRemaining.merge(booking.getBookingCode(), payment.getAmount(), BigDecimal::add); // δεν πέρασε από πάροχο
+                }
                 for (PaymentMethodType type : PaymentMethodType.values()) {
                     if (origin(type).equals(payment.getGatewayName())) {
                         ledger.charges.add(new Balance(payment.getTransactionId(), type, payment.getAmount()));
                     }
                 }
-            } else if (payment.getTransactionType() == TransactionType.REFUND && payment.getGatewayName() != null) {
+            } else if (payment.getTransactionType() == TransactionType.REFUND) {
+                boolean simRefund = payment.getGatewayName() == null
+                        || (payment.getTransactionId() != null && payment.getTransactionId().startsWith("SIM-"));
+                if (simRefund) {
+                    simulatedRemaining.computeIfPresent(booking.getBookingCode(),
+                            (k, rem) -> rem.subtract(payment.getAmount()).max(BigDecimal.ZERO));
+                    continue;
+                }
+                if (ledger.charges.isEmpty() && simulatedRemaining.containsKey(booking.getBookingCode())) {
+                    simulatedRemaining.computeIfPresent(booking.getBookingCode(),
+                            (k, rem) -> rem.subtract(payment.getAmount()).max(BigDecimal.ZERO));
+                    continue;
+                }
                 try {
+                    if (payment.getReverses() != null) {
+                        var original = ledger.charges.stream().filter(balance ->
+                                balance.id.equals(payment.getReverses().getTransactionId())).findFirst()
+                                .orElseThrow(() -> new IllegalStateException("Λείπει η χρέωση προς αντιλογισμό."));
+                        if (original.remaining.compareTo(payment.getAmount()) < 0) {
+                            throw new IllegalStateException("Ο αντιλογισμός υπερβαίνει την αρχική χρέωση.");
+                        }
+                        original.remaining = original.remaining.subtract(payment.getAmount());
+                        continue;
+                    }
                     allocate(ledger, payment.getAmount()).forEach(part ->
                             part.balance().remaining = part.balance().remaining.subtract(part.amount()));
                 } catch (BookingException invalidHistory) {
@@ -106,7 +135,8 @@ public final class MockPaymentGateway implements PaymentService {
             String reference = id.toString();
             GatewayCharge result = request.method() == PaymentMethodType.CARD
                     ? chargeCard(request, reference) : chargeIris(request, reference);
-            if (result.status() == TransactionStatus.SUCCEEDED) {
+            if (result.status() == TransactionStatus.SUCCEEDED
+                    && ledger.charges.stream().noneMatch(b -> b.id.equals(result.id()))) {
                 ledger.charges.add(new Balance(result.id(), request.method(), request.amount()));
             }
             // Ο πάροχος χρησιμοποιεί πραγματικό χρόνο. Η επιβεβαίωση ανήκει στο κοινό ρολόι της εφαρμογής.
@@ -134,6 +164,13 @@ public final class MockPaymentGateway implements PaymentService {
             throw unresolved();
         }
         var ledger = ledgers.get(request.bookingCode());
+        if (ledger == null && simulatedRemaining.containsKey(request.bookingCode())) {
+            // Η χρέωση έγινε όσο η εφαρμογή έτρεχε χωρίς mock server: επιστρέφεται κι αυτή προσομοιωμένα.
+            simulatedRemaining.computeIfPresent(request.bookingCode(),
+                    (k, rem) -> rem.subtract(request.amount()).max(BigDecimal.ZERO));
+            return new RefundReceipt("SIM-" + id, request.bookingCode(), request.amount(),
+                    TransactionStatus.SUCCEEDED, clock.get());
+        }
         if (ledger == null) {
             throw failed("Δεν βρέθηκε χρέωση προς επιστροφή.");
         }
@@ -141,8 +178,19 @@ public final class MockPaymentGateway implements PaymentService {
             if (attempt.receipt != null) {
                 return attempt.receipt;
             }
+            BigDecimal simRem = simulatedRemaining.getOrDefault(request.bookingCode(), BigDecimal.ZERO);
+            BigDecimal liveAvail = ledger.charges.stream()
+                    .map(b -> b.remaining)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal livePart = request.amount();
+            BigDecimal simPart = BigDecimal.ZERO;
+            if (request.amount().compareTo(liveAvail) > 0 && simRem.signum() > 0
+                    && request.amount().compareTo(liveAvail.add(simRem)) <= 0) {
+                livePart = liveAvail;
+                simPart = request.amount().subtract(liveAvail);
+            }
             if (attempt.parts == null) {
-                attempt.parts = allocate(ledger, request.amount());
+                attempt.parts = livePart.signum() > 0 ? allocate(ledger, livePart) : List.of();
             }
             for (int i = attempt.completed; i < attempt.parts.size(); i++) {
                 RefundPart part = attempt.parts.get(i);
@@ -165,19 +213,206 @@ public final class MockPaymentGateway implements PaymentService {
                 part.balance().remaining = part.balance().remaining.subtract(part.amount());
                 attempt.completed++;
             }
-            attempt.receipt = new RefundReceipt(id.toString(), request.bookingCode(), request.amount(),
+            if (simPart.signum() > 0) {
+                BigDecimal deducted = simPart;
+                simulatedRemaining.computeIfPresent(request.bookingCode(),
+                        (k, rem) -> rem.subtract(deducted).max(BigDecimal.ZERO));
+            }
+            String txId = livePart.signum() == 0 ? "SIM-" + id : id.toString();
+            attempt.receipt = new RefundReceipt(txId, request.bookingCode(), request.amount(),
                     TransactionStatus.SUCCEEDED, clock.get());
             return attempt.receipt;
         }
     }
 
     @Override
+    public boolean supportsChargeLookup() {
+        return true;
+    }
+
+    @Override
+    public Optional<PaymentReceipt> findCharge(PaymentRequest request, UUID id) throws BookingException {
+        String reference = id.toString();
+        var ledger = ledgers.computeIfAbsent(request.bookingCode(), ignored -> new Ledger());
+        synchronized (ledger) {
+            var known = charges.get(id);
+            if (known != null && !samePaymentRequest(known.request, request)) {
+                throw unresolved();
+            }
+            GatewayCharge found = request.method() == PaymentMethodType.CARD
+                    ? lookupCardCharge(reference, request.amount()) : lookupIrisCharge(reference, request.amount());
+            if (found == null || found.status() != TransactionStatus.SUCCEEDED) {
+                return Optional.empty();
+            }
+            PaymentReceipt receipt = known != null && known.receipt != null
+                    && known.receipt.status() == TransactionStatus.SUCCEEDED
+                    && found.id().equals(known.receipt.transactionId())
+                    ? known.receipt : new PaymentReceipt(found.id(), request.bookingCode(), request.amount(),
+                            request.method(), TransactionStatus.SUCCEEDED, clock.get());
+            if (ledger.charges.stream().noneMatch(balance -> balance.id.equals(found.id())
+                    && balance.method == request.method())) {
+                ledger.charges.add(new Balance(found.id(), request.method(), request.amount()));
+            }
+            return Optional.of(receipt);
+        }
+    }
+
+    private GatewayCharge lookupCardCharge(String reference, BigDecimal amount) throws BookingException {
+        return invoke(() -> {
+            Object response = SimpleJson.parse(client.pelagosFindCharges(reference));
+            Object items = response instanceof Map<?, ?> page ? page.get("data") : response;
+            if (!(items instanceof List<?> list) || list.size() != 1
+                    || !(list.get(0) instanceof Map<?, ?> charge)) {
+                return null;
+            }
+            GatewayCharge result = parseCard(charge, reference, amount);
+            if (charge.get("amount_refunded") != null && cents(charge.get("amount_refunded")).signum() > 0) {
+                if (amount.compareTo(cents(charge.get("amount_refunded"))) == 0) {
+                    return null;
+                }
+                throw unresolved();
+            }
+            return result;
+        });
+    }
+
+    private GatewayCharge lookupIrisCharge(String reference, BigDecimal amount) throws BookingException {
+        return invoke(() -> {
+            String xml = client.ermisFindPayment(reference);
+            Element root = MockXml.parse(xml);
+            if (root.getElementsByTagName("sfalma").item(0) instanceof Element error
+                    && "E05".equals(error.getAttribute("kodikos"))) {
+                return null;
+            }
+            Element transaction = ermisElement(xml, "synallagi");
+            String refunded = transaction.getAttribute("epistrafike");
+            if ("EPISTRAFIKE".equals(transaction.getAttribute("katastasi"))
+                    || (!refunded.isBlank() && decimal(refunded).signum() > 0)) {
+                return null;
+            }
+            return parseIris(xml, reference, amount);
+        });
+    }
+
+    @Override
+    public RefundReceipt reverseRecoveredCharge(PaymentRequest request, PaymentReceipt capture, UUID reversalId)
+            throws BookingException {
+        if (!request.bookingCode().equals(capture.bookingCode()) || request.method() != capture.method()
+                || request.amount().compareTo(capture.amount()) != 0
+                || capture.status() != TransactionStatus.SUCCEEDED || capture.transactionId().isBlank()) {
+            throw unresolved();
+        }
+        var ledger = ledgers.computeIfAbsent(request.bookingCode(), ignored -> new Ledger());
+        synchronized (ledger) {
+            var part = new RefundPart(new Balance(capture.transactionId(), capture.method(), capture.amount()),
+                    capture.amount());
+            String reference = reversalId.toString();
+            String reason = "Αντιλογισμός πληρωμής χωρίς έκδοση";
+            try {
+                if (capture.method() == PaymentMethodType.CARD) {
+                    refundCard(part, reference, reason);
+                } else {
+                    refundIris(part, reference, reason);
+                }
+            } catch (BookingException failure) {
+                if (!isFullyReversed(capture)) {
+                    throw failure;
+                }
+            }
+            ledger.charges.stream().filter(balance -> balance.method == capture.method()
+                    && balance.id.equals(capture.transactionId())).forEach(balance -> balance.remaining = BigDecimal.ZERO);
+            return new RefundReceipt(reference, request.bookingCode(), capture.amount(),
+                    TransactionStatus.SUCCEEDED, clock.get());
+        }
+    }
+
+    private boolean isFullyReversed(PaymentReceipt capture) throws BookingException {
+        return invoke(() -> {
+            if (capture.method() == PaymentMethodType.CARD) {
+                var charge = SimpleJson.parseObject(client.pelagosGetCharge(capture.transactionId()));
+                requireEqual(capture.transactionId(), charge.get("id"));
+                requireEqual("eur", charge.get("currency"));
+                requireAmount(capture.amount(), cents(charge.get("amount")));
+                Object refunded = charge.get("amount_refunded");
+                return refunded != null && capture.amount().compareTo(cents(refunded)) == 0;
+            }
+            Element transaction = ermisElement(client.ermisGetPayment(capture.transactionId()), "synallagi");
+            requireEqual(capture.transactionId(), transaction.getAttribute("kodikos"));
+            requireEqual("IRIS", transaction.getAttribute("methodos"));
+            requireEqual("EUR", transaction.getAttribute("nomisma"));
+            requireAmount(capture.amount(), decimal(transaction.getAttribute("poso")));
+            String refunded = transaction.getAttribute("epistrafike");
+            return "EPISTRAFIKE".equals(transaction.getAttribute("katastasi")) && !refunded.isBlank()
+                    && capture.amount().compareTo(decimal(refunded)) == 0;
+        });
+    }
+
+    @Override
     public boolean hasNoPaymentEffect(UUID id) throws BookingException {
+        return hasNoPaymentEffect(id, null, null, null);
+    }
+
+    @Override
+    public boolean hasNoRefundEffect(Booking booking, UUID attemptId, PaymentMethodType method, BigDecimal amount)
+            throws BookingException {
+        Objects.requireNonNull(attemptId, "attemptId");
+        RefundAttempt refund = refunds.get(attemptId);
+        if (refund != null && refund.receipt != null) {
+            return refund.receipt.status() == TransactionStatus.FAILED;
+        }
+        if (booking == null || method == null) {
+            return false;
+        }
+        List<Payment> succeededCharges = booking.getPayments().stream()
+                .filter(p -> p.getTransactionType() == TransactionType.CHARGE
+                        && p.getStatus() == TransactionStatus.SUCCEEDED
+                        && p.getTransactionId() != null && !p.getTransactionId().isBlank())
+                .toList();
+        if (succeededCharges.isEmpty()) {
+            return false;
+        }
+        BigDecimal providerRefunded = BigDecimal.ZERO;
+        for (Payment chargePayment : succeededCharges) {
+            providerRefunded = providerRefunded.add(invoke(() -> {
+                if (method == PaymentMethodType.CARD) {
+                    var charge = SimpleJson.parseObject(client.pelagosGetCharge(chargePayment.getTransactionId()));
+                    Object refunded = charge.get("amount_refunded");
+                    return refunded == null ? BigDecimal.ZERO : cents(refunded);
+                }
+                Element transaction = ermisElement(client.ermisGetPayment(chargePayment.getTransactionId()), "synallagi");
+                String refunded = transaction.getAttribute("epistrafike");
+                return refunded == null || refunded.isBlank() ? BigDecimal.ZERO : decimal(refunded);
+            }));
+        }
+        BigDecimal recordedRefunded = booking.getPayments().stream()
+                .filter(p -> p.getTransactionType() == TransactionType.REFUND
+                        && p.getStatus() == TransactionStatus.SUCCEEDED)
+                .map(Payment::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return providerRefunded.compareTo(recordedRefunded) == 0;
+    }
+
+    @Override
+    public boolean hasNoPaymentEffect(UUID id, TransactionType type, PaymentMethodType method, BigDecimal amount)
+            throws BookingException {
         Objects.requireNonNull(id, "id");
         String reference = id.toString();
+        if (type == TransactionType.REFUND) {
+            RefundAttempt refund = refunds.get(id);
+            if (refund != null && refund.receipt != null && refund.receipt.status() == TransactionStatus.FAILED) {
+                return true;
+            }
+            return false;
+        }
         ChargeAttempt attempt = charges.get(id);
         if (attempt == null) {
-            return hasNoPelagosChargeEffect(reference, null) || hasNoErmisChargeEffect(reference, null);
+            if (method == PaymentMethodType.CARD) {
+                return hasNoPelagosChargeEffect(reference, amount);
+            }
+            if (method == PaymentMethodType.IRIS) {
+                return hasNoErmisChargeEffect(reference, amount);
+            }
+            return hasNoPelagosChargeEffect(reference, amount) || hasNoErmisChargeEffect(reference, amount);
         }
         var ledger = ledgers.computeIfAbsent(attempt.request.bookingCode(), ignored -> new Ledger());
         synchronized (ledger) {
@@ -244,7 +479,7 @@ public final class MockPaymentGateway implements PaymentService {
         var card = new JsonObject();
         card.addProperty("number", DEMO_CARD);
         card.addProperty("exp_month", 12);
-        card.addProperty("exp_year", demoCardExpiryYear);
+        card.addProperty("exp_year", clock.get().getYear() + 2);
         card.addProperty("cvc", "123");
         card.addProperty("holder_name", "TUC LINES TEST");
         var body = new JsonObject();

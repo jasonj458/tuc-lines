@@ -21,6 +21,12 @@ public class VehicleTicket extends Ticket {
         this.driver = Objects.requireNonNull(driver, "driver is required");
     }
 
+    /** Το όχημα ταξιδεύει μόνο αν είναι παρών και ο οδηγός του. */
+    @Override
+    public boolean isPresent() {
+        return super.isPresent() && driver.isPresent();
+    }
+
     public String getLicensePlate() { return licensePlate; }
     public VehicleCategory getVehicleCategory() { return vehicleCategory; }
     public PassengerTicket getDriver() { return driver; }

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -51,7 +52,8 @@ class AccountServicesTest {
 
     private static RegistrationRequest registration(String username) {
         return new RegistrationRequest(username, "secret1", "Μαρία Παπά", "maria@example.com", "6900000000",
-                ChannelType.EMAIL);
+                ChannelType.EMAIL,
+                        LocalDate.of(1990, 1, 1));
     }
 
     // ---------------- εγγραφή και σύνδεση ----------------
@@ -77,17 +79,34 @@ class AccountServicesTest {
     }
 
     @Test
+    void staffUsernamesAreReservedForStaffAccounts() {
+        for (String name : List.of("admin", "Admin", "port-staff", "port-staff-chq")) {
+            AccountException failure = assertThrows(AccountException.class, () -> accounts.register(registration(name)));
+            assertEquals(Reason.USERNAME_TAKEN, failure.reason());
+        }
+    }
+
+    @Test
     void invalidRegistrationsAreRejected() {
         List<RegistrationRequest> bad = List.of(
-                new RegistrationRequest("", "secret1", "Μαρία", "m@x.gr", "69", ChannelType.SMS),
-                new RegistrationRequest("m", "123", "Μαρία", "m@x.gr", "69", ChannelType.SMS),       // κοντός κωδικός
-                new RegistrationRequest("m", "secret1", " ", "m@x.gr", "69", ChannelType.SMS),
-                new RegistrationRequest("m", "secret1", "Μαρία", "χωρίς-παπάκι", "69", ChannelType.SMS),
-                new RegistrationRequest("m", "secret1", "Μαρία", "@", "69", ChannelType.SMS),
-                new RegistrationRequest("m", "secret1", "Μαρία", "a@b", "69", ChannelType.SMS),
-                new RegistrationRequest("m", "secret1", "Μαρία", "a b@c.gr", "69", ChannelType.SMS),
-                new RegistrationRequest("m", "secret1", "Μαρία", "m@x.gr", null, ChannelType.SMS),
-                new RegistrationRequest("m", "secret1", "Μαρία", "m@x.gr", "69", null));
+                new RegistrationRequest("", "secret1", "Μαρία", "m@x.gr", "69", ChannelType.SMS,
+                        LocalDate.of(1990, 1, 1)),
+                new RegistrationRequest("m", "123", "Μαρία", "m@x.gr", "69", ChannelType.SMS,
+                        LocalDate.of(1990, 1, 1)),       // κοντός κωδικός
+                new RegistrationRequest("m", "secret1", " ", "m@x.gr", "69", ChannelType.SMS,
+                        LocalDate.of(1990, 1, 1)),
+                new RegistrationRequest("m", "secret1", "Μαρία", "χωρίς-παπάκι", "69", ChannelType.SMS,
+                        LocalDate.of(1990, 1, 1)),
+                new RegistrationRequest("m", "secret1", "Μαρία", "@", "69", ChannelType.SMS,
+                        LocalDate.of(1990, 1, 1)),
+                new RegistrationRequest("m", "secret1", "Μαρία", "a@b", "69", ChannelType.SMS,
+                        LocalDate.of(1990, 1, 1)),
+                new RegistrationRequest("m", "secret1", "Μαρία", "a b@c.gr", "69", ChannelType.SMS,
+                        LocalDate.of(1990, 1, 1)),
+                new RegistrationRequest("m", "secret1", "Μαρία", "m@x.gr", null, ChannelType.SMS,
+                        LocalDate.of(1990, 1, 1)),
+                new RegistrationRequest("m", "secret1", "Μαρία", "m@x.gr", "69", null,
+                        LocalDate.of(1990, 1, 1)));
         for (RegistrationRequest request : bad) {
             assertEquals(Reason.INVALID_DETAILS,
                     assertThrows(AccountException.class, () -> accounts.register(request)).reason());
@@ -322,5 +341,56 @@ class AccountServicesTest {
         assertEquals(PaymentMethodType.CARD, current.paymentMethods().get(0).type());
         assertEquals("•••• 1111", current.paymentMethods().get(0).details());
         assertTrue(current.paymentMethods().get(0).isDefault());
+    }
+
+    // ---------------- ηλικία, κωδικός, κάρτα ----------------
+
+    @Test
+    void onlyAdultsCanRegister() throws Exception {
+        LocalDate today = gr.tuc.tuclines.simulation.SystemClock.getInstance().now().toLocalDate();
+        for (LocalDate born : java.util.Arrays.asList(null, today.minusYears(18).plusDays(1), today.plusDays(1))) {
+            assertEquals(Reason.INVALID_DETAILS, assertThrows(AccountException.class,
+                    () -> accounts.register(new RegistrationRequest("maria", "secret1", "Μαρία", "m@x.gr", "69",
+                            ChannelType.SMS, born))).reason());
+        }
+        LocalDate eighteenToday = today.minusYears(18);
+        accounts.register(new RegistrationRequest("maria", "secret1", "Μαρία", "m@x.gr", "69",
+                ChannelType.SMS, eighteenToday));
+        assertEquals(eighteenToday,
+                ((Customer) daos.getUserDAO().findById("maria").orElseThrow()).getDateOfBirth());
+    }
+
+    @Test
+    void passwordChangeNeedsTheCurrentPassword() throws Exception {
+        accounts.register(registration("maria"));
+        session = "maria";
+
+        assertEquals(Reason.BAD_CREDENTIALS, assertThrows(AccountException.class,
+                () -> accounts.changePassword("wrong", "newsecret")).reason());
+        assertEquals(Reason.INVALID_DETAILS, assertThrows(AccountException.class,
+                () -> accounts.changePassword("secret1", "123")).reason());
+        accounts.login("maria", "secret1");                     // μέχρι εδώ δεν άλλαξε τίποτα
+
+        accounts.changePassword("secret1", "newsecret");
+
+        accounts.login("maria", "newsecret");
+        assertThrows(AccountException.class, () -> accounts.login("maria", "secret1"));
+    }
+
+    @Test
+    void onlyTheLastFourDigitsOfACardAreStored() throws Exception {
+        accounts.register(registration("maria"));
+        session = "maria";
+
+        for (String typed : List.of("4111 1111 1111 1234", "4111-1111-1111-1234", "4111111111111234", "1234",
+                "**** 1234")) {
+            Profile saved = accounts.savePaymentMethod(PaymentMethodType.CARD, typed, true);
+            assertEquals("•••• 1234", saved.paymentMethods().get(0).details());
+        }
+        // Με λήξη ή CVV δεν ξέρουμε ποια είναι τα τελευταία ψηφία, οπότε δεν αποθηκεύεται τίποτα.
+        for (String typed : List.of("4111111111111234 12/28", "4111111111111234 123 456", "123", "Visa 1234")) {
+            assertEquals(Reason.INVALID_DETAILS, assertThrows(AccountException.class,
+                    () -> accounts.savePaymentMethod(PaymentMethodType.CARD, typed, true)).reason());
+        }
     }
 }

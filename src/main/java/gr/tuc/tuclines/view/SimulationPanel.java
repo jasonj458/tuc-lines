@@ -16,9 +16,11 @@ import javax.swing.JTextField;
 import gr.tuc.tuclines.interfaces.ScenarioInfo;
 
 public final class SimulationPanel extends JPanel {
-    public record RunRequest(ScenarioInfo scenario, String from, String to) { }
+    public record RunRequest(ScenarioInfo scenario, String from, String to, boolean settlementsFirst) { }
 
     private final JComboBox<ScenarioInfo> scenarios = new JComboBox<>();
+    private final JComboBox<String> priority = new JComboBox<>(
+            new String[] {"Σειρά άφιξης", "Πρώτα εξοφλήσεις"});
     private final JTextField from;
     private final JTextField to;
     private final JButton start = UiTheme.primaryButton("Έναρξη");
@@ -46,6 +48,8 @@ public final class SimulationPanel extends JPanel {
         var fields = new JPanel(new GridLayout(0, 2, 8, 6));
         fields.add(UiTheme.hintLabel("Σενάριο"));
         fields.add(scenarios);
+        fields.add(UiTheme.hintLabel("Προτεραιότητα αιτημάτων πρακτορείων"));
+        fields.add(priority);
         fields.add(UiTheme.hintLabel("Έναρξη (ΕΕΕΕ-ΜΜ-ΗΗTΩΩ:00)"));
         fields.add(from);
         fields.add(UiTheme.hintLabel("Λήξη (ΕΕΕΕ-ΜΜ-ΗΗTΩΩ:00)"));
@@ -64,7 +68,7 @@ public final class SimulationPanel extends JPanel {
 
     public void onStart(Consumer<RunRequest> action) {
         start.addActionListener(event -> action.accept(new RunRequest((ScenarioInfo) scenarios.getSelectedItem(),
-                from.getText().strip(), to.getText().strip())));
+                from.getText().strip(), to.getText().strip(), priority.getSelectedIndex() == 1)));
     }
 
     public void onStop(Runnable action) {
@@ -79,9 +83,11 @@ public final class SimulationPanel extends JPanel {
         from.setText(value);
     }
 
-    public void showScenarios(List<ScenarioInfo> entries) {
+    public void showScenarios(List<ScenarioInfo> entries, String activeScenarioId) {
         scenarios.removeAllItems();
         entries.forEach(scenarios::addItem);
+        entries.stream().filter(entry -> entry.id().equals(activeScenarioId)).findFirst()
+                .ifPresent(scenarios::setSelectedItem);
         setRunning(false);
     }
 
@@ -90,6 +96,7 @@ public final class SimulationPanel extends JPanel {
         stop.setEnabled(running);
         reset.setEnabled(!running);
         scenarios.setEnabled(!running);
+        priority.setEnabled(!running);
         from.setEnabled(!running);
         to.setEnabled(!running);
     }

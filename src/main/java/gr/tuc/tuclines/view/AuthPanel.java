@@ -22,6 +22,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 
 import gr.tuc.tuclines.model.operations.ChannelType;
+import gr.tuc.tuclines.simulation.SystemClock;
 
 /** Οθόνη σύνδεσης και εγγραφής πελάτη (UC-06, UC-05). */
 public final class AuthPanel extends JPanel {
@@ -34,7 +35,8 @@ public final class AuthPanel extends JPanel {
             String fullName,
             String email,
             String phone,
-            ChannelType channel) { }
+            ChannelType channel,
+            String dateOfBirth) { }
 
     private static final String LOGIN_CARD = "login";
     private static final String REGISTER_CARD = "register";
@@ -54,6 +56,7 @@ public final class AuthPanel extends JPanel {
     private final JTextField regFullName = UiTheme.styleTextField(new JTextField(20));
     private final JTextField regEmail = UiTheme.styleTextField(new JTextField(20));
     private final JTextField regPhone = UiTheme.styleTextField(new JTextField(20));
+    private final DatePickerField regBirth = new DatePickerField(null, true);
     private final JComboBox<ChannelType> regChannel =
             UiTheme.styleChannelComboBox(new JComboBox<>(ChannelType.values()));
     private final JButton registerSubmit = UiTheme.primaryButton("Εγγραφή");
@@ -79,6 +82,8 @@ public final class AuthPanel extends JPanel {
         regFullName.setName("regFullName");
         regEmail.setName("regEmail");
         regPhone.setName("regPhone");
+        regBirth.setName("regBirth");
+        regBirth.setYearRange(1920, SystemClock.getInstance().now().getYear());
         regChannel.setName("regChannel");
         regChannel.setSelectedItem(ChannelType.EMAIL);
         registerSubmit.setName("registerSubmit");
@@ -88,6 +93,13 @@ public final class AuthPanel extends JPanel {
         authStatus.setForeground(UiTheme.TEXT_SECONDARY);
 
         loginSubmit.addActionListener(e -> submitLogin());
+        loginUsername.addActionListener(e -> {
+            if (loginPassword.getPassword().length == 0) {
+                loginPassword.requestFocusInWindow();
+            } else {
+                submitLogin();
+            }
+        });
         loginPassword.addActionListener(e -> submitLogin());
         switchToRegister.addActionListener(e -> showRegister());
 
@@ -187,7 +199,8 @@ public final class AuthPanel extends JPanel {
         addFormRow(form, 3, "Ονοματεπώνυμο", regFullName);
         addFormRow(form, 4, "Email", regEmail);
         addFormRow(form, 5, "Κινητό", regPhone);
-        addFormRow(form, 6, "Κανάλι ειδοποιήσεων", regChannel);
+        addFormRow(form, 6, "Γέννηση (ΗΗ/ΜΜ/ΕΕΕΕ)", regBirth);
+        addFormRow(form, 7, "Κανάλι ειδοποιήσεων", regChannel);
         card.add(form, BorderLayout.CENTER);
 
         var buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -235,7 +248,8 @@ public final class AuthPanel extends JPanel {
                 regFullName.getText(),
                 regEmail.getText(),
                 regPhone.getText(),
-                (ChannelType) regChannel.getSelectedItem()));
+                (ChannelType) regChannel.getSelectedItem(),
+                regBirth.getText()));
     }
 
     public void onLogin(BiConsumer<String, String> action) {
@@ -286,6 +300,7 @@ public final class AuthPanel extends JPanel {
         regFullName.setEnabled(!busy);
         regEmail.setEnabled(!busy);
         regPhone.setEnabled(!busy);
+        regBirth.setEnabled(!busy);
         regChannel.setEnabled(!busy);
         registerSubmit.setEnabled(!busy);
         switchToLogin.setEnabled(!busy);

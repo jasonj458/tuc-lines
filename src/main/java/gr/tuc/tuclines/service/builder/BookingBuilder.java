@@ -45,6 +45,7 @@ public abstract class BookingBuilder {
     private final List<VehicleData> vehicles = new ArrayList<>();
     private DiscountRule promoCode;
     private int holdMinutes = DEFAULT_HOLD_MINUTES;
+    private LocalDateTime maxExpiresAt;
     private boolean built;
 
     public BookingBuilder withBookingCode(String bookingCode) {
@@ -85,6 +86,12 @@ public abstract class BookingBuilder {
         return this;
     }
 
+    /** Περιορίζει τη λήξη της δέσμευσης (π.χ. στο κλείσιμο πωλήσεων, BR-010). */
+    public BookingBuilder withMaxExpiresAt(LocalDateTime maxExpiresAt) {
+        this.maxExpiresAt = maxExpiresAt;
+        return this;
+    }
+
     /**
      * Φτιάχνει την κράτηση: ελέγχει τα κοινά στοιχεία, δημιουργεί τα εισιτήρια και τη δένει
      * με τον κάτοχό της. Δεν επιτρέπει μισοτελειωμένη κράτηση.
@@ -100,7 +107,11 @@ public abstract class BookingBuilder {
         requireOwnerParts();                    // βήμα της υποκλάσης
 
         LocalDateTime now = SystemClock.getInstance().now();
-        Booking booking = new Booking(bookingCode, trip, now, now.plusMinutes(holdMinutes));
+        LocalDateTime expiresAt = now.plusMinutes(holdMinutes);
+        if (maxExpiresAt != null && maxExpiresAt.isBefore(expiresAt)) {
+            expiresAt = maxExpiresAt.isBefore(now) ? now : maxExpiresAt;
+        }
+        Booking booking = new Booking(bookingCode, trip, now, expiresAt);
         booking.setPromoCode(promoCode);
 
         // Πρώτα οι επιβάτες (το όχημα χρειάζεται τον οδηγό του μέσα στην κράτηση), μετά τα οχήματα.

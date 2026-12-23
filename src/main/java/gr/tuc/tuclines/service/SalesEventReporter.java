@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 import gr.tuc.tuclines.interfaces.BookingDAO;
 import gr.tuc.tuclines.interfaces.IntegrationException;
@@ -39,6 +40,19 @@ public class SalesEventReporter {
     private final BookingDAO bookings;
     private final SalesEventSender sender;
     private final SalesEvent.Channel channel;
+    private final Consumer<State> saveState;
+
+    public record State(Map<String, Map<String, Integer>> reported, List<SalesEvent> outbox, int nextEvent) {
+        public State {
+            Map<String, Map<String, Integer>> copy = new HashMap<>();
+            reported.forEach((code, units) -> copy.put(code, Map.copyOf(units)));
+            reported = Map.copyOf(copy);
+            outbox = List.copyOf(outbox);
+            if (nextEvent < 1) {
+                throw new IllegalArgumentException("Invalid next sales event number");
+            }
+        }
+    }
 
     /** Τι έχουμε ήδη δηλώσει ανά κράτηση: κατηγορία → ποσότητα. */
     private final Map<String, Map<String, Integer>> reported = new HashMap<>();
@@ -46,9 +60,24 @@ public class SalesEventReporter {
     private int nextEvent = 1;
 
     public SalesEventReporter(BookingDAO bookings, SalesEventSender sender, SalesEvent.Channel channel) {
+        this(bookings, sender, channel, null, ignored -> { });
+    }
+
+    public SalesEventReporter(BookingDAO bookings, SalesEventSender sender, SalesEvent.Channel channel,
+            State restored, Consumer<State> saveState) {
         this.bookings = Objects.requireNonNull(bookings, "bookings");
         this.sender = Objects.requireNonNull(sender, "sender");
         this.channel = Objects.requireNonNull(channel, "channel");
+        this.saveState = Objects.requireNonNull(saveState, "saveState");
+        if (restored != null) {
+            reported.putAll(restored.reported());
+            outbox.addAll(restored.outbox());
+            nextEvent = restored.nextEvent();
+        }
+    }
+
+    private void checkpoint() {
+        saveState.accept(new State(reported, outbox, nextEvent));
     }
 
     /** Νέα εκτέλεση προσομοίωσης (ο server ξεκινά από την αρχή): ξαναρχίζει και η δήλωση. */
@@ -56,6 +85,7 @@ public class SalesEventReporter {
         reported.clear();
         outbox.clear();
         nextEvent = 1;
+        checkpoint();
     }
 
     /** Γεγονότα που περιμένουν αποστολή. */
@@ -78,14 +108,23 @@ public class SalesEventReporter {
         if (outbox.isEmpty()) {
             return log;
         }
+        // Με χαμένη απάντηση ο επόμενος κύκλος θα στείλει τα ίδια αναγνωριστικά.
+        checkpoint();
         try {
             SalesEventsReport report = sender.postSalesEvents(List.copyOf(outbox));
             log.add("Δηλώθηκαν " + report.stored() + " γεγονότα πωλήσεων");
             if (!report.unknownSailing().isEmpty()) {
                 // Μόνιμο λάθος: το δρομολόγιο δεν υπάρχει στον server, η επανάληψη δεν βοηθά.
                 log.add("Δηλώσεις για άγνωστο δρομολόγιο: " + report.unknownSailing());
+                outbox.removeIf(event -> report.unknownSailing().contains(event.eventId()));
             }
-            outbox.clear();
+            var accepted = new SalesEventsReport(report.stored(), report.duplicates(), List.of());
+            if (accepted.isComplete(outbox.stream().map(SalesEvent::eventId).toList())) {
+                outbox.clear();
+            } else {
+                log.add("Μερική αποδοχή δηλώσεων πωλήσεων (" + report.stored() + "/" + outbox.size() + ").");
+            }
+            checkpoint();
         } catch (IntegrationException failure) {
             log.add("Αποτυχία δήλωσης πωλήσεων (" + outbox.size() + " σε αναμονή): " + failure.getMessage());
         }
@@ -131,13 +170,24 @@ public class SalesEventReporter {
         if (booking.getStatus() == BookingStatus.EXPIRED || booking.getStatus() == BookingStatus.CANCELLED) {
             return units;
         }
+        java.util.Set<String> countedCabins = new java.util.HashSet<>();
         for (Ticket ticket : booking.getTickets()) {
             if (ticket.getStatus() == TicketStatus.CANCELLED) {
                 continue;
             }
-            String category = ticket instanceof VehicleTicket vehicle
-                    ? vehicleName(vehicle) : seatName(((PassengerTicket) ticket).getSeatCategory());
-            units.merge(category, 1, Integer::sum);
+            if (ticket instanceof VehicleTicket vehicle) {
+                units.merge(vehicleName(vehicle), 1, Integer::sum);
+                continue;
+            }
+            PassengerTicket passenger = (PassengerTicket) ticket;
+            if (passenger.getPassengerCategory() == gr.tuc.tuclines.model.booking.PassengerCategory.INFANT) {
+                continue;
+            }
+            String cabinTag = passenger.getSeatNumber();
+            if (cabinTag != null && cabinTag.startsWith("CABIN_") && !countedCabins.add(cabinTag)) {
+                continue;
+            }
+            units.merge(seatName(passenger.getSeatCategory()), 1, Integer::sum);
         }
         return units;
     }

@@ -2,6 +2,7 @@ package gr.tuc.tuclines.dao.json;
 
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -37,6 +38,9 @@ final class JsonBookingDAO implements BookingDAO {
                 Ticket ticket = stored.restore(drivers);
                 booking.restoreTicket(ticket, stored.status(), stored.checkedIn());
                 if (ticket instanceof PassengerTicket passenger) {
+                    if (stored.passenger().temporarilyOut()) {
+                        passenger.leaveTemporarily();       // μετά το check-in που μόλις αποκαταστάθηκε
+                    }
                     drivers.put(ticket.getTicketNumber(), passenger);
                 }
             }
@@ -152,7 +156,8 @@ final class JsonBookingDAO implements BookingDAO {
                     ticket.getFare(), ticket.getDiscountAmount(), ticket.getPortFee(), ticket.getServiceFee(),
                     ticket instanceof PassengerTicket p ? new PassengerRecord(p.getFullName(), p.getIdDocument(),
                             p.getPassengerCategory(), p.getSeatCategory(), p.getSeatNumber(),
-                            p.getDiscountDocumentNumber(), p.getSpecialNeeds(), p.getDiscountRule()) : null,
+                            p.getDiscountDocumentNumber(), p.getSpecialNeeds(), p.getDiscountRule(),
+                            p.getDateOfBirth(), p.isTemporarilyOut()) : null,
                     ticket instanceof VehicleTicket v ? new VehicleRecord(v.getLicensePlate(), v.getVehicleCategory(),
                             v.getDriver().getTicketNumber()) : null);
         }
@@ -166,6 +171,7 @@ final class JsonBookingDAO implements BookingDAO {
                 p.setDiscountDocumentNumber(passenger.discountDocument());
                 p.setSpecialNeeds(passenger.specialNeeds());
                 p.setDiscountRule(passenger.discountRule());
+                p.setDateOfBirth(passenger.dateOfBirth());
                 ticket = p;
             } else {
                 ticket = new VehicleTicket(number, vehicle.plate(), vehicle.category(), drivers.get(vehicle.driver()));
@@ -176,7 +182,8 @@ final class JsonBookingDAO implements BookingDAO {
     }
 
     private record PassengerRecord(String name, String document, PassengerCategory category, SeatCategory seat,
-            String seatNumber, String discountDocument, String specialNeeds, DiscountRule discountRule) { }
+            String seatNumber, String discountDocument, String specialNeeds, DiscountRule discountRule,
+            LocalDate dateOfBirth, boolean temporarilyOut) { }
 
     private record VehicleRecord(String plate, VehicleCategory category, String driver) { }
 

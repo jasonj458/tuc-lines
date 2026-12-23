@@ -1,5 +1,7 @@
 package gr.tuc.tuclines.controller;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -12,6 +14,7 @@ import gr.tuc.tuclines.interfaces.AccountService.AccountInfo;
 import gr.tuc.tuclines.interfaces.AccountService.RegistrationRequest;
 import gr.tuc.tuclines.view.AuthPanel;
 import gr.tuc.tuclines.view.AuthPanel.RegistrationForm;
+import gr.tuc.tuclines.view.DatePickerField;
 
 /** Συνδέει τη φόρμα σύνδεσης/εγγραφής με το {@link AccountService}. */
 public final class AuthController {
@@ -104,13 +107,21 @@ public final class AuthController {
             view.showError("Οι κωδικοί πρόσβασης δεν ταιριάζουν.");
             return;
         }
+        LocalDate dateOfBirth;
+        try {
+            dateOfBirth = LocalDate.parse(safeStrip(form.dateOfBirth()), DatePickerField.DATE_FORMAT);
+        } catch (DateTimeParseException invalid) {
+            view.showError("Συμπληρώστε την ημερομηνία γέννησης ως ΗΗ/ΜΜ/ΕΕΕΕ.");
+            return;
+        }
         var request = new RegistrationRequest(
                 safeStrip(form.username()),
                 form.password(),
                 safeStrip(form.fullName()),
                 safeStrip(form.email()),
                 safeStrip(form.phone()),
-                form.channel());
+                form.channel(),
+                dateOfBirth);
         runAuth(true, "Δημιουργία λογαριασμού…", () -> accounts.register(request),
                 "Αποτυχία εγγραφής. Δοκιμάστε ξανά.");
     }

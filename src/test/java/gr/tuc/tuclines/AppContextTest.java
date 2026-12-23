@@ -64,6 +64,36 @@ class AppContextTest {
     }
 
     @Test
+    void reopeningTheApplicationContinuesTheActiveSalesQueueWithoutSelectingTheScenarioAgain() throws Exception {
+        var scenarios = new gr.tuc.tuclines.integration.fake.FakeScenarioService();
+        var weather = new gr.tuc.tuclines.integration.fake.FakeWeatherService();
+        var gateway = new gr.tuc.tuclines.integration.fake.FakeAgencyGateway();
+        var mock = new gr.tuc.tuclines.integration.MockServices(scenarios, weather, gateway);
+        var app = AppContext.create(storage, LEGACY, ignored -> mock);
+        var day = LocalDate.of(2027, 7, 5);
+        var start = day.atTime(8, 0);
+        app.simulation.start("S1", day, start);
+        var pending = app.bookings.createBooking(bookingRequest());
+        app.bookings.confirmBooking(pending.bookingCode(), payment(pending));
+        gateway.failWith(new gr.tuc.tuclines.interfaces.IntegrationException("Temporary failure", true));
+        app.simulation.step();
+        assertTrue(Files.exists(storage.resolve("sales-outbox.json")));
+        SystemClock.getInstance().useRealTime();
+
+        var reopened = AppContext.create(storage, LEGACY, ignored -> mock);
+        assertEquals(start.plusHours(1), reopened.simulation.currentCheckpoint().time());
+        gateway.clearFailure();
+        reopened.simulation.start("S1", day, start.plusHours(1));
+        reopened.simulation.step();
+        reopened.simulation.step();
+
+        assertEquals(List.of("S1"), scenarios.selections());
+        assertEquals(List.of("SE0000001"), gateway.postedSalesEvents().stream()
+                .map(gr.tuc.tuclines.interfaces.SalesEvent::eventId).toList());
+        assertEquals(start.plusHours(1), gateway.postedSalesEvents().get(0).occurredAt());
+    }
+
+    @Test
     void aSecondStartReadsTheSavedDataWithoutDuplicates() {
         int trips = AppContext.create(storage, LEGACY, null).daos.getTripDAO().findAll().size();
 
@@ -76,7 +106,8 @@ class AppContextTest {
     void aCustomerRegisteredThroughTheAppContextCanSignInAfterRestart() throws Exception {
         var app = AppContext.create(storage, LEGACY, null);
         app.accounts.register(new AccountService.RegistrationRequest("new-customer", "test123",
-                "Test Customer", "customer@example.test", "6900000000", ChannelType.EMAIL));
+                "Test Customer", "customer@example.test", "6900000000", ChannelType.EMAIL,
+                        LocalDate.of(1990, 1, 1)));
 
         var reopened = AppContext.create(storage, LEGACY, null);
         assertEquals(AccountService.Role.CUSTOMER, reopened.accounts.login("new-customer", "test123").role());
@@ -218,5 +249,48 @@ class AppContextTest {
         var env = AppContext.mergedEnvironment(dotEnv);
         assertEquals("HNMS", env.get("TUC_WEATHER_PROVIDER"));
         assertEquals("secret", env.get("TUC_ADMIN_PASSWORD"));
+    }
+
+    @Test
+    void notificationsAndAgencyRequestsPersistAcrossRestartAndPreventDuplicateSettlement() throws Exception {
+        var app = AppContext.create(storage, LEGACY, null);
+        var customer = (gr.tuc.tuclines.model.users.Customer) app.daos.getUserDAO().findById("P00001").orElseThrow();
+        var nSent = new Notification("N-SENT", ChannelType.EMAIL, "Εστάλη", NotificationStatus.SENT);
+        nSent.setCustomer(customer);
+        var nFailed = new Notification("N-FAIL", ChannelType.EMAIL, "Απέτυχε", NotificationStatus.FAILED);
+        nFailed.setCustomer(customer);
+        app.daos.getNotificationDAO().save("N-SENT", nSent);
+        app.daos.getNotificationDAO().save("N-FAIL", nFailed);
+
+        var agency = app.daos.getAgencyDAO().findAll().get(0);
+        var settlement1 = new gr.tuc.tuclines.model.users.AgencyRequest("REQ-S1",
+                gr.tuc.tuclines.model.users.AgencyRequestType.SETTLEMENT, java.math.BigDecimal.ONE,
+                java.time.LocalDateTime.of(2027, 7, 1, 10, 0),
+                gr.tuc.tuclines.model.users.AgencyRequestStatus.RECEIVED);
+        settlement1.setDetails(new gr.tuc.tuclines.model.users.AgencyRequestDetails(
+                null, null, null, null, 0, null, null, null, null,
+                new java.math.BigDecimal("100.00"), "PAY-REF-1", null));
+        agency.addRequest(settlement1);
+        var res1 = app.agencyRequests.process(List.of(settlement1));
+        assertEquals(gr.tuc.tuclines.interfaces.AgencyRequestResult.Status.ACCEPTED, res1.get(0).status());
+
+        var reopened = AppContext.create(storage, LEGACY, null);
+        assertEquals(NotificationStatus.SENT,
+                reopened.daos.getNotificationDAO().findById("N-SENT").orElseThrow().getStatus());
+        assertEquals(NotificationStatus.SENT,
+                reopened.daos.getNotificationDAO().findById("N-FAIL").orElseThrow().getStatus());
+
+        assertTrue(reopened.agencyRequests.process(List.of(settlement1)).isEmpty());
+
+        var settlementDupRef = new gr.tuc.tuclines.model.users.AgencyRequest("REQ-S2",
+                gr.tuc.tuclines.model.users.AgencyRequestType.SETTLEMENT, java.math.BigDecimal.ONE,
+                java.time.LocalDateTime.of(2027, 7, 1, 11, 0),
+                gr.tuc.tuclines.model.users.AgencyRequestStatus.RECEIVED);
+        settlementDupRef.setDetails(new gr.tuc.tuclines.model.users.AgencyRequestDetails(
+                null, null, null, null, 0, null, null, null, null,
+                new java.math.BigDecimal("100.00"), "PAY-REF-1", null));
+        reopened.daos.getAgencyDAO().findById(agency.getAgencyCode()).orElseThrow().addRequest(settlementDupRef);
+        var res2 = reopened.agencyRequests.process(List.of(settlementDupRef));
+        assertEquals(gr.tuc.tuclines.interfaces.AgencyRequestResult.Status.REJECTED, res2.get(0).status());
     }
 }

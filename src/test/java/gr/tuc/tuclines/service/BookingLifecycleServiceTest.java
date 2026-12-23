@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -13,7 +15,9 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import gr.tuc.tuclines.dao.json.JsonDAOFactory;
 import gr.tuc.tuclines.dao.memory.InMemoryDAOFactory;
 import gr.tuc.tuclines.interfaces.BookingConfirmation;
 import gr.tuc.tuclines.interfaces.BookingDAO;
@@ -32,10 +36,15 @@ import gr.tuc.tuclines.interfaces.VehicleRequest;
 import gr.tuc.tuclines.model.booking.Booking;
 import gr.tuc.tuclines.model.booking.BookingStatus;
 import gr.tuc.tuclines.model.booking.DiscountRule;
+import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.booking.DiscountType;
 import gr.tuc.tuclines.model.booking.PassengerTicket;
 import gr.tuc.tuclines.model.booking.TicketStatus;
 import gr.tuc.tuclines.model.booking.TransactionStatus;
+import gr.tuc.tuclines.model.booking.TransactionType;
+import gr.tuc.tuclines.model.network.Route;
+import gr.tuc.tuclines.model.network.Trip;
+import gr.tuc.tuclines.model.operations.SystemConfig;
 import gr.tuc.tuclines.model.network.SeatCategory;
 import gr.tuc.tuclines.model.network.TripStatus;
 import gr.tuc.tuclines.model.network.VehicleCategory;
@@ -777,6 +786,43 @@ class BookingLifecycleServiceTest {
     }
 
     @Test
+    void abandonIsRefusedWhileAChargeIsUnresolved() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        payments.crashNextCharge = true;
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class, () -> pay(pending)).reason());
+
+        // Η χρέωση μπορεί να πέρασε: η κράτηση και οι θέσεις μένουν ως να ξεκαθαρίσει ο πάροχος.
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class,
+                () -> service.abandonPendingBooking(pending.bookingCode())).reason());
+        assertTrue(daos.getBookingDAO().findById(pending.bookingCode()).isPresent());
+    }
+
+    @Test
+    void passengerCategoryChangeAfterPartialCancelDoesNotReapplyCancelledFixedCouponShare()
+            throws BookingException {
+        var promos = Map.of("MINUS20", new DiscountRule("MINUS20",
+                DiscountType.PROMO_FIXED_AMOUNT, null, euros("20")));
+        service = new BookingLifecycleService(daos, inventory, new TariffPricingService(daos.getTripDAO(), promos),
+                payments, new StandardRefundPolicy());
+        PendingBooking pending = service.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Α"), deck("Β")), List.of(),
+                "MINUS20"));
+        pay(pending); // 10 € κουπόνι στον καθένα
+        service.cancelBooking(pending.bookingCode(), List.of("BK1-2"));
+
+        // Μετά την ακύρωση μένουν 10 € κουπόνι: δεν ξαναδίνονται και τα 20 € στον επιβάτη που μένει.
+        PriceDifference difference = service.quotePassengerCategoryChange(pending.bookingCode(), "BK1-1",
+                PassengerCategory.STUDENT, "STU-1");
+        service.changePassengerCategory(pending.bookingCode(), "BK1-1", PassengerCategory.STUDENT, "STU-1",
+                difference.amountDue());
+        Booking booking = stored(pending.bookingCode());
+        // 10 € φοιτητική + 10 € υπόλοιπο κουπονιού (όχι 10 + 20): ο ναύλος πέφτει από 33.50 σε 23.50 €.
+        assertEquals(euros("20.00"), booking.getTickets().get(0).getDiscountAmount());
+        assertEquals(euros("23.50"), booking.getTickets().get(0).getFinalPrice());
+        assertEquals(euros("10.00"), booking.getTickets().get(1).getDiscountAmount());
+    }
+
+    @Test
     void categoryChangeAfterPartialCancelStillAppliesPercentagePromo() throws BookingException {
         var promos = Map.of("SUMMER10", new DiscountRule("SUMMER10",
                 DiscountType.PROMO_PERCENTAGE, new BigDecimal("10"), null));
@@ -852,5 +898,249 @@ class BookingLifecycleServiceTest {
         List<String> cancelled = List.of(booking.getTickets().get(0).getTicketNumber());
         // Το κλειδωμένο ναύλο παραμένει 40,00 € (χωρίς αναδρομική αύξηση στα 60,00 €).
         assertEquals(euros("54.00"), service.cancellationCharge(pending.bookingCode(), cancelled));
+    }
+
+    @Test
+    void cancellingOneCabinOccupantCannotCancelCheckedInCabinMate() throws BookingException {
+        var pending = book(ServiceFixtures.adult("Occupant A", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.adult("Occupant B", SeatCategory.CABIN_2_BED));
+        var confirmed = pay(pending);
+        var booking = stored(pending.bookingCode());
+        booking.getTickets().get(1).checkIn();
+
+        assertEquals(Reason.NOT_CANCELLABLE, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of(confirmed.ticketNumbers().get(0)))).reason());
+        assertEquals(0, payments.refunds);
+        assertEquals(0, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        assertEquals(TicketStatus.ACTIVE, booking.getTickets().get(1).getStatus());
+    }
+
+    @Test
+    void cancellingOneCabinOccupantCannotLeaveCarWithoutDriver() throws BookingException {
+        var pending = book(List.of(new VehicleRequest(VehicleCategory.CAR, "ABC-1234", 1)),
+                ServiceFixtures.adult("Occupant A", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.adult("Driver B", SeatCategory.CABIN_2_BED));
+        var confirmed = pay(pending);
+
+        assertEquals(Reason.NOT_CANCELLABLE, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of(confirmed.ticketNumbers().get(0)))).reason());
+        assertEquals(0, payments.refunds);
+        assertEquals(BookingStatus.CONFIRMED, stored(pending.bookingCode()).getStatus());
+    }
+
+    @Test
+    void unknownInitialPaymentKeepsSeatsPastDeadlineUntilReconciled() throws BookingException {
+        var pending = book(deck("Passenger A"));
+        payments.nextChargeTransactionId = "";
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class, () -> pay(pending)).reason());
+
+        SystemClock.getInstance().setTime(pending.hold().expiresAt().plusSeconds(1));
+        assertEquals(2, freeDeck());
+        assertEquals(List.of(), service.expireOverdueBookings());
+
+        payments.confirmsNoEffect = true;
+        service.reconcilePayment(pending.bookingCode());
+        assertEquals(BookingStatus.EXPIRED, stored(pending.bookingCode()).getStatus());
+        assertEquals(3, freeDeck());
+    }
+
+    @Test
+    void changingSeatCategoryCountsCabinOnceAndDoesNotAllocateInfantSeat() throws BookingException {
+        var pending = book(ServiceFixtures.adult("Occupant A", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.adult("Occupant B", SeatCategory.CABIN_2_BED), deck("Passenger C"),
+                ServiceFixtures.passenger("Infant", gr.tuc.tuclines.model.booking.PassengerCategory.INFANT,
+                        SeatCategory.DECK));
+        var confirmed = pay(pending);
+        var quote = service.quoteCategoryChange(pending.bookingCode(), confirmed.ticketNumbers().get(2),
+                SeatCategory.NUMBERED_SEAT);
+        service.changeCategory(quote);
+
+        assertEquals(0, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        assertEquals(3, freeDeck());
+        var booking = stored(pending.bookingCode());
+        assertEquals(((PassengerTicket) booking.getTickets().get(0)).getSeatNumber(),
+                ((PassengerTicket) booking.getTickets().get(1)).getSeatNumber());
+        assertEquals(SeatCategory.NUMBERED_SEAT,
+                ((PassengerTicket) booking.getTickets().get(2)).getSeatCategory());
+    }
+
+    @Test
+    void cancellingLastAdultRequiresCancellingInfantToo() throws BookingException {
+        var pending = book(deck("Adult"),
+                ServiceFixtures.passenger("Infant", gr.tuc.tuclines.model.booking.PassengerCategory.INFANT,
+                        SeatCategory.DECK));
+        var confirmed = pay(pending);
+
+        assertEquals(Reason.NOT_CANCELLABLE, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of(confirmed.ticketNumbers().get(0)))).reason());
+        assertEquals(0, payments.refunds);
+        service.cancelBooking(pending.bookingCode(), List.of());
+        assertEquals(3, freeDeck());
+    }
+    @Test
+    void customerWholeCabinSplitsFareConsumesOneUnitAndCancelsTogetherWhileInfantTakesNoSeat() throws BookingException {
+        PendingBooking cabinBooking = book(
+                ServiceFixtures.adult("Ενήλικας Α", SeatCategory.CABIN_2_BED),
+                ServiceFixtures.adult("Ενήλικας Β", SeatCategory.CABIN_2_BED),
+                deck("Συνοδός"),
+                ServiceFixtures.passenger("Βρέφος", gr.tuc.tuclines.model.booking.PassengerCategory.INFANT,
+                        SeatCategory.DECK));
+        // Καμπίνα 120 €, συνοδός 40 €, βρέφος χωρίς ναύλο και τέλη 3,50 € ανά επιβάτη.
+        assertEquals(euros("174.00"), cabinBooking.quote().totalAmount());
+        assertEquals(0, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        assertEquals(2, freeDeck());
+
+        service.confirmBooking(cabinBooking.bookingCode(),
+                new PaymentRequest(cabinBooking.bookingCode(), cabinBooking.quote().totalAmount(),
+                        PaymentMethodType.CARD));
+        var booking = stored(cabinBooking.bookingCode());
+        String firstCabinTicket = booking.getTickets().get(0).getTicketNumber();
+        service.cancelBooking(cabinBooking.bookingCode(), List.of(firstCabinTicket));
+
+        assertEquals(TicketStatus.CANCELLED, booking.getTickets().get(0).getStatus());
+        assertEquals(TicketStatus.CANCELLED, booking.getTickets().get(1).getStatus());
+        assertEquals(TicketStatus.ACTIVE, booking.getTickets().get(2).getStatus());
+        assertEquals(TicketStatus.ACTIVE, booking.getTickets().get(3).getStatus());
+        assertEquals(1, inventory.availability("T1").seats(SeatCategory.CABIN_2_BED));
+        assertEquals(2, freeDeck());
+    }
+
+    @Test
+    void delayOfNinetyMinutesRefundsTheFinalPriceIncludingServiceFee() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+        daos.getTripDAO().findById("T1").orElseThrow()
+                .delay(ServiceFixtures.DEPARTURE.plusMinutes(90));
+
+        CancellationQuote quote = service.cancelBooking(pending.bookingCode(), List.of());
+        assertEquals(euros("43.50"), quote.refundAmount());
+        assertEquals(euros("0.00"), quote.retainedAmount());
+        assertEquals(euros("43.50"), payments.lastRefund);
+        assertEquals(BookingStatus.CANCELLED, stored(pending.bookingCode()).getStatus());
+    }
+
+    @Test
+    void lostSuccessfulRefundIsRecoveredWithoutASecondProviderRefund() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+        payments.loseNextRefundResponse = true;
+
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class,
+                () -> service.cancelBooking(pending.bookingCode(), List.of())).reason());
+        assertEquals(TicketStatus.ACTIVE, stored(pending.bookingCode()).getTickets().get(0).getStatus());
+        assertEquals(1, payments.refunds);
+
+        service.reconcilePayment(pending.bookingCode());
+        Booking cancelled = stored(pending.bookingCode());
+        assertEquals(BookingStatus.CANCELLED, cancelled.getStatus());
+        assertEquals(TicketStatus.CANCELLED, cancelled.getTickets().get(0).getStatus());
+        assertEquals(1, cancelled.getPayments().stream()
+                .filter(p -> p.getTransactionType() == TransactionType.REFUND).count());
+        assertEquals(1, payments.refunds);
+        assertEquals(3, freeDeck());
+        assertTrue(service.reconcileOutstandingCharges().isEmpty());
+    }
+
+    @Test
+    void periodicReconciliationCompletesALostSuccessfulRefund() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+        payments.loseNextRefundResponse = true;
+        assertThrows(BookingException.class, () -> service.cancelBooking(pending.bookingCode(), List.of()));
+
+        var resolved = service.reconcileOutstandingCharges();
+        assertEquals(List.of(pending.bookingCode()), resolved.stream().map(r -> r.bookingCode()).toList());
+        assertEquals(BookingStatus.CANCELLED, stored(pending.bookingCode()).getStatus());
+        assertEquals(1, payments.refunds);
+    }
+
+    @Test
+    void failedNoShowPortFeeRefundRetriesAutomaticallyAndOnlyOnce() throws BookingException {
+        PendingBooking pending = book(deck("Μαρία"));
+        pay(pending);
+        payments.rejectRefunds = true;
+        SystemClock.getInstance().setTime(ServiceFixtures.DEPARTURE.minusMinutes(10));
+        Trip trip = daos.getTripDAO().findById("T1").orElseThrow();
+        trip.refreshCheckIn(new SystemConfig(5, 3, 30));
+        service.synchronizeVoyageBookings(trip);
+        assertEquals(TicketStatus.NO_SHOW, stored(pending.bookingCode()).getTickets().get(0).getStatus());
+        assertEquals(0, payments.refunds);
+
+        payments.rejectRefunds = false;
+        service.synchronizeVoyageBookings(trip);
+        assertEquals(1, payments.refunds);
+        assertEquals(euros("2.00"), payments.lastRefund);
+        service.synchronizeVoyageBookings(trip);
+        assertEquals(1, payments.refunds);
+        assertEquals(euros("2.00"), stored(pending.bookingCode()).getPayments().stream()
+                .filter(p -> p.getTransactionType() == TransactionType.REFUND)
+                .map(p -> p.getAmount()).reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    @Test
+    void confirmedBookingWithoutRecoveryMetadataCanCancelAfterRestart(@TempDir Path dir) throws Exception {
+        JsonDAOFactory firstDaos = seedJson(dir);
+        BookingLifecycleService first = jsonLifecycle(firstDaos);
+        PendingBooking pending = first.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Μαρία")), List.of(), null));
+        first.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+        Path bookingsFile = dir.resolve("bookings.json");
+        var root = com.google.gson.JsonParser.parseString(Files.readString(bookingsFile)).getAsJsonObject();
+        root.getAsJsonObject(pending.bookingCode()).getAsJsonObject("data")
+                .add("customerRecovery", com.google.gson.JsonNull.INSTANCE);
+        Files.writeString(bookingsFile, root.toString());
+
+        JsonDAOFactory reloaded = new JsonDAOFactory(dir);
+        BookingLifecycleService second = jsonLifecycle(reloaded);
+        Booking restored = reloaded.getBookingDAO().findById(pending.bookingCode()).orElseThrow();
+        int paymentsBefore = restored.getPayments().size();
+        CancellationQuote quote = second.cancelBooking(pending.bookingCode(), List.of());
+        Booking cancelled = reloaded.getBookingDAO().findById(pending.bookingCode()).orElseThrow();
+        assertEquals(euros("22.00"), quote.refundAmount());
+        assertEquals(BookingStatus.CANCELLED, cancelled.getStatus());
+        assertEquals(paymentsBefore + 1, cancelled.getPayments().size());
+        assertEquals(1, payments.refunds);
+    }
+
+    @Test
+    void lostSuccessfulRefundCompletesAfterRestart(@TempDir Path dir) throws Exception {
+        JsonDAOFactory firstDaos = seedJson(dir);
+        BookingLifecycleService first = jsonLifecycle(firstDaos);
+        PendingBooking pending = first.createBooking(new BookingRequest("T1", "R1",
+                ServiceFixtures.DEPARTURE.toLocalDate(), "maria", List.of(deck("Μαρία")), List.of(), null));
+        first.confirmBooking(pending.bookingCode(),
+                new PaymentRequest(pending.bookingCode(), pending.quote().totalAmount(), PaymentMethodType.CARD));
+        payments.loseNextRefundResponse = true;
+        assertEquals(Reason.PAYMENT_UNRESOLVED, assertThrows(BookingException.class,
+                () -> first.cancelBooking(pending.bookingCode(), List.of())).reason());
+
+        JsonDAOFactory reloaded = new JsonDAOFactory(dir);
+        BookingLifecycleService second = jsonLifecycle(reloaded);
+        second.reconcilePayment(pending.bookingCode());
+        Booking cancelled = reloaded.getBookingDAO().findById(pending.bookingCode()).orElseThrow();
+        assertEquals(BookingStatus.CANCELLED, cancelled.getStatus());
+        assertEquals(1, payments.refunds);
+        assertEquals(1, cancelled.getPayments().stream()
+                .filter(p -> p.getTransactionType() == TransactionType.REFUND).count());
+    }
+
+    private JsonDAOFactory seedJson(Path dir) {
+        JsonDAOFactory daos = new JsonDAOFactory(dir);
+        Route route = ServiceFixtures.route();
+        Trip trip = route.scheduleTrip("T1", ServiceFixtures.DEPARTURE, ServiceFixtures.DEPARTURE.plusHours(9),
+                route.getDefaultShip());
+        daos.getPortDAO().save(route.getDeparturePort().getPortCode(), route.getDeparturePort());
+        daos.getPortDAO().save(route.getArrivalPort().getPortCode(), route.getArrivalPort());
+        daos.getShipDAO().save(route.getDefaultShip().getShipId(), route.getDefaultShip());
+        daos.getRouteDAO().save(route.getRouteCode(), route);
+        daos.getTripDAO().save("T1", trip);
+        daos.getUserDAO().save("maria", maria);
+        return daos;
+    }
+
+    private BookingLifecycleService jsonLifecycle(JsonDAOFactory daos) {
+        return new BookingLifecycleService(daos, new TripInventoryService(daos.getTripDAO()),
+                new TariffPricingService(daos.getTripDAO()), payments, new StandardRefundPolicy());
     }
 }

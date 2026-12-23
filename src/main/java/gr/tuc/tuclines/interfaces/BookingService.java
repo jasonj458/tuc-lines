@@ -2,7 +2,9 @@ package gr.tuc.tuclines.interfaces;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
+import gr.tuc.tuclines.model.booking.PassengerCategory;
 import gr.tuc.tuclines.model.network.SeatCategory;
 
 /**
@@ -43,6 +45,17 @@ public interface BookingService {
      * @throws BookingException αν η κράτηση δεν βρεθεί ή δεν επιτρέπεται ακύρωση
      */
     CancellationQuote cancelBooking(String bookingCode, List<String> ticketNumbers) throws BookingException;
+
+    default CancellationPreview previewCancellation(String bookingCode, List<String> ticketNumbers)
+            throws BookingException {
+        throw new BookingException("Η προεπισκόπηση ακύρωσης δεν είναι διαθέσιμη.",
+                BookingException.Reason.NOT_CANCELLABLE);
+    }
+
+    default CancellationQuote cancelBooking(String bookingCode, List<String> ticketNumbers,
+            CancellationPreview accepted) throws BookingException {
+        return cancelBooking(bookingCode, ticketNumbers, accepted.extraCharge());
+    }
 
     /** Πρόσθετη χρέωση που απαιτεί επιβεβαίωση πριν από μερική ακύρωση ομαδικής κράτησης. */
     default BigDecimal cancellationCharge(String bookingCode, List<String> ticketNumbers) throws BookingException {
@@ -88,13 +101,30 @@ public interface BookingService {
      */
     BookingSummary changeCategory(PriceDifference acceptedQuote) throws BookingException;
 
+    default PriceDifference quotePassengerCategoryChange(String bookingCode, String ticketNumber,
+            PassengerCategory newCategory, String discountDocumentNumber) throws BookingException {
+        throw new BookingException("Η αλλαγή κατηγορίας επιβάτη δεν είναι διαθέσιμη.",
+                BookingException.Reason.NOT_MODIFIABLE);
+    }
+
+    default BookingSummary changePassengerCategory(String bookingCode, String ticketNumber,
+            PassengerCategory newCategory, String discountDocumentNumber, BigDecimal acceptedDue)
+            throws BookingException {
+        throw new BookingException("Η αλλαγή κατηγορίας επιβάτη δεν είναι διαθέσιμη.",
+                BookingException.Reason.NOT_MODIFIABLE);
+    }
+
     /**
-     * Ξεκλειδώνει κράτηση με αβέβαιη συναλλαγή (PAYMENT_UNRESOLVED), αφού ο πάροχος
-     * επιβεβαιώσει ότι η συναλλαγή δεν μετέφερε χρήματα. Αν η κράτηση δεν είναι
-     * κλειδωμένη, δεν κάνει τίποτα.
+     * Ελέγχει την αβέβαιη πληρωμή στον πάροχο. Επιβεβαιωμένη χρέωση οδηγεί σε έκδοση
+     * όσο ισχύει η αρχική κράτηση, ή σε αντιλογισμό όταν δεν μπορεί να εκδοθεί εισιτήριο.
      *
      * @param bookingCode ο κωδικός της κράτησης
      * @throws BookingException με PAYMENT_UNRESOLVED αν ο πάροχος δεν το επιβεβαίωσε ακόμα
      */
     void reconcilePayment(String bookingCode) throws BookingException;
+
+    default Optional<BookingConfirmation> reconcileBookingPayment(String bookingCode) throws BookingException {
+        reconcilePayment(bookingCode);
+        return Optional.empty();
+    }
 }

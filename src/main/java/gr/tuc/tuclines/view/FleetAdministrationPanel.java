@@ -12,7 +12,9 @@ import java.util.function.Consumer;
 import javax.swing.*;
 
 import gr.tuc.tuclines.model.network.*;
+import gr.tuc.tuclines.service.FleetAdministrationService.ConfigSpec;
 import gr.tuc.tuclines.service.FleetAdministrationService.Overview;
+import gr.tuc.tuclines.service.FleetAdministrationService.PortSpec;
 import gr.tuc.tuclines.service.FleetAdministrationService.ShipSpec;
 import gr.tuc.tuclines.service.FleetAdministrationService.TariffSpec;
 import gr.tuc.tuclines.service.FleetAdministrationService.TripSpec;
@@ -41,6 +43,17 @@ public final class FleetAdministrationPanel extends JPanel {
     private final JButton saveTariff = button("Αποθήκευση ναύλου", "tariffSave");
     private final JButton newTariff = button("Νέος ναύλος", "tariffNew");
     private final JButton deleteTariff = button("Διαγραφή ναύλου", "tariffDelete");
+    private final JComboBox<PortSpec> portCombo = new JComboBox<>();
+    private final JTextField portFeeField = field("adminPortFee");
+    private final JButton savePortFee = button("Αποθήκευση τέλους", "adminSavePortFee");
+    private final JTextField holdMinutesField = field("configHoldMinutes");
+    private final JTextField checkInOpenField = field("configCheckInOpenHours");
+    private final JTextField checkInCloseField = field("configCheckInCloseMinutes");
+    private final JTextField passengerSalesField = field("configPassengerSalesClose");
+    private final JTextField vehicleSalesField = field("configVehicleSalesClose");
+    private final JTextField freeCancelDelayField = field("configFreeCancelDelay");
+    private final JTextField weatherCancelDelayField = field("configWeatherCancelDelay");
+    private final JButton saveConfig = button("Αποθήκευση ρυθμίσεων", "adminSaveConfig");
     private final JLabel status = new JLabel(" ");
     private final JTabbedPane tabs = new JTabbedPane();
     private List<TariffSpec> allTariffs = List.of();
@@ -75,8 +88,12 @@ public final class FleetAdministrationPanel extends JPanel {
         tabs.addTab("Στόλος", buildFleet());
         tabs.addTab("Ανάθεση πλοίου", buildAssignment());
         tabs.addTab("Τιμοκατάλογοι", buildTariffs());
+        tabs.addTab("Λιμάνια & Ρυθμίσεις", buildSettings());
         add(tabs, BorderLayout.CENTER);
         add(status, BorderLayout.SOUTH);
+        portCombo.setName("adminPorts");
+        portCombo.setRenderer(renderer(port -> port.code() + " · " + port.name()));
+        portCombo.addActionListener(event -> showPort((PortSpec) portCombo.getSelectedItem()));
         ships.addActionListener(event -> showShip((ShipSpec) ships.getSelectedItem()));
         newShip.addActionListener(event -> {
             ships.setSelectedItem(null);
@@ -143,6 +160,20 @@ public final class FleetAdministrationPanel extends JPanel {
         return layout(fields, newTariff, saveTariff, deleteTariff);
     }
 
+    private JPanel buildSettings() {
+        var fields = form();
+        addField(fields, "Λιμάνι", portCombo);
+        addField(fields, "Λιμενικό τέλος (€)", portFeeField);
+        addField(fields, "Διάρκεια δέσμευσης (λεπτά)", holdMinutesField);
+        addField(fields, "Άνοιγμα check-in (ώρες πριν)", checkInOpenField);
+        addField(fields, "Κλείσιμο check-in (λεπτά πριν)", checkInCloseField);
+        addField(fields, "Κλείσιμο πωλήσεων επιβατών (λεπτά πριν)", passengerSalesField);
+        addField(fields, "Κλείσιμο πωλήσεων οχημάτων (λεπτά πριν)", vehicleSalesField);
+        addField(fields, "Όριο καθυστέρησης 100% επιστροφής (λεπτά)", freeCancelDelayField);
+        addField(fields, "Όριο καθυστέρησης καιρού πριν την αυτόματη ακύρωση (ώρες)", weatherCancelDelayField);
+        return layout(fields, savePortFee, saveConfig);
+    }
+
     public void onSaveShip(BiConsumer<ShipSpec, Boolean> action) {
         saveShip.addActionListener(event -> {
             try {
@@ -183,6 +214,8 @@ public final class FleetAdministrationPanel extends JPanel {
                     action.accept(new TariffSpec(route, (TariffCategoryType) type.getSelectedItem(), code,
                             (Season) season.getSelectedItem(), decimal(fare), decimal(discount)),
                             tariffs.getSelectedItem() == null);
+                } else {
+                    showStatus("Επίλεξε γραμμή και κατηγορία πριν την αποθήκευση.");
                 }
             } catch (NumberFormatException invalid) {
                 showStatus("Συμπλήρωσε έγκυρο ναύλο και προαιρετικό ποσοστό έκπτωσης.");
@@ -196,6 +229,36 @@ public final class FleetAdministrationPanel extends JPanel {
                     && JOptionPane.showConfirmDialog(this, "Να διαγραφεί ο επιλεγμένος ναύλος;",
                             "Διαγραφή ναύλου", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
                 action.accept(tariff);
+            }
+        });
+    }
+
+    public void onSavePortFee(BiConsumer<String, BigDecimal> action) {
+        savePortFee.addActionListener(event -> {
+            try {
+                if (portCombo.getSelectedItem() instanceof PortSpec port) {
+                    BigDecimal fee = decimal(portFeeField);
+                    if (fee == null) {
+                        showStatus("Συμπλήρωσε έγκυρο λιμενικό τέλος.");
+                        return;
+                    }
+                    action.accept(port.code(), fee);
+                }
+            } catch (NumberFormatException invalid) {
+                showStatus("Το λιμενικό τέλος πρέπει να είναι έγκυρος αριθμός.");
+            }
+        });
+    }
+
+    public void onSaveConfig(Consumer<ConfigSpec> action) {
+        saveConfig.addActionListener(event -> {
+            try {
+                action.accept(new ConfigSpec(integer(holdMinutesField), integer(checkInOpenField),
+                        integer(checkInCloseField), integer(passengerSalesField),
+                        integer(vehicleSalesField), integer(freeCancelDelayField),
+                        integer(weatherCancelDelayField)));
+            } catch (NumberFormatException invalid) {
+                showStatus("Οι παράμετροι συστήματος πρέπει να είναι ακέραιοι αριθμοί.");
             }
         });
     }
@@ -228,17 +291,38 @@ public final class FleetAdministrationPanel extends JPanel {
                     && tariff.type() == oldTariff.type() && tariff.category().equals(oldTariff.category())
                     && tariff.season() == oldTariff.season()).findFirst().ifPresent(tariffs::setSelectedItem);
         }
+        PortSpec oldPort = (PortSpec) portCombo.getSelectedItem();
+        portCombo.setModel(new DefaultComboBoxModel<>(data.ports().toArray(PortSpec[]::new)));
+        if (oldPort != null) {
+            data.ports().stream().filter(port -> port.code().equals(oldPort.code())).findFirst()
+                    .ifPresent(portCombo::setSelectedItem);
+        }
+        showPort((PortSpec) portCombo.getSelectedItem());
+        if (data.config() != null) {
+            holdMinutesField.setText(Integer.toString(data.config().holdMinutes()));
+            checkInOpenField.setText(Integer.toString(data.config().checkInOpenHours()));
+            checkInCloseField.setText(Integer.toString(data.config().checkInCloseMinutes()));
+            passengerSalesField.setText(Integer.toString(data.config().passengerSalesCloseMinutes()));
+            vehicleSalesField.setText(Integer.toString(data.config().vehicleSalesCloseMinutes()));
+            freeCancelDelayField.setText(Integer.toString(data.config().freeCancelDelayMinutes()));
+            weatherCancelDelayField.setText(Integer.toString(data.config().weatherCancelDelayHours()));
+        }
         updateShipControls();
         updateAssignmentControls();
         updateTariffControls();
     }
 
+    private void showPort(PortSpec port) {
+        portFeeField.setText(port == null || port.portFee() == null ? "" : port.portFee().toPlainString());
+        savePortFee.setEnabled(!busy && port != null);
+    }
+
     public void setBusy(boolean busy) {
         this.busy = busy;
-        for (var button : List.of(saveShip, newShip, saveTariff, newTariff)) {
+        for (var button : List.of(saveShip, newShip, saveTariff, newTariff, saveConfig)) {
             button.setEnabled(!busy);
         }
-        for (var combo : List.<JComboBox<?>>of(ships, assignmentShip, trips, routes, tariffs)) {
+        for (var combo : List.<JComboBox<?>>of(ships, assignmentShip, trips, routes, tariffs, portCombo)) {
             combo.setEnabled(!busy);
         }
         shipId.setEnabled(!busy);
@@ -248,6 +332,15 @@ public final class FleetAdministrationPanel extends JPanel {
         vehicles.values().forEach(field -> field.setEnabled(!busy));
         fare.setEnabled(!busy);
         discount.setEnabled(!busy);
+        portFeeField.setEnabled(!busy);
+        holdMinutesField.setEnabled(!busy);
+        checkInOpenField.setEnabled(!busy);
+        checkInCloseField.setEnabled(!busy);
+        passengerSalesField.setEnabled(!busy);
+        vehicleSalesField.setEnabled(!busy);
+        freeCancelDelayField.setEnabled(!busy);
+        weatherCancelDelayField.setEnabled(!busy);
+        savePortFee.setEnabled(!busy && portCombo.getSelectedItem() != null);
         updateShipControls();
         updateAssignmentControls();
         updateTariffControls();

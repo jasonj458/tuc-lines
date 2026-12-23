@@ -1,0 +1,168 @@
+@startuml
+title TUC Lines — Λεπτομερής σχεδιασμός Φάσης ΙΙΙ
+skinparam packageStyle rectangle
+left to right direction
+package "Desktop MVC" {
+  class MainWindow
+  class TripSearchPanel
+  class TripSearchController
+  class BookingPanel
+  class BookingController
+  class MyBookingsPanel
+  class MyBookingsController
+  class AuthPanel
+  class AuthController
+  class ProfilePanel
+  class ProfileController
+  class NotificationsPanel
+  class NotificationsController
+  class FleetAdministrationPanel
+  class FleetAdministrationController
+  class PortOperationsPanel
+  class PortOperationsController
+  class SimulationPanel
+  class SimulationController
+  class AdminOperationsPanel
+  class AdminOperationsController
+  class TucLinesApp
+}
+package "Δρομολόγια και κρατήσεις" {
+  class Route
+  class Trip {
+    +copyFor(date): Trip
+  }
+  class Ship
+  class Booking
+  abstract class Ticket
+  class PassengerTicket
+  class VehicleTicket
+  class Payment
+  interface TripStatusListener
+  class TripNotifier
+}
+package "Υπηρεσίες" {
+  interface BookingService
+  class BookingLifecycleService
+  interface InventoryService
+  class TripInventoryService
+  interface PricingService
+  class TariffPricingService
+  class TimetableGenerator
+  class FleetAdministrationService
+  class AgencyRequestService
+  class PortOperationsService
+  class ReportingService
+  class PendingCallService
+  class TripCancellationService
+  class WeatherDisruptionService
+  class VoyageBookings
+  class SimulationRunner
+  class SystemClock
+  abstract class BookingBuilder
+  class CustomerBookingBuilder
+  class AgencyBookingBuilder
+  interface RefundPolicy
+  class StandardRefundPolicy
+  class FullRefundPolicy
+}
+package "Αποθήκευση και διασυνδέσεις" {
+  abstract class DAOFactory
+  interface BookingDAO
+  interface TripDAO
+  class JsonDAOFactory
+  class JsonBookingDAO
+  class JsonTripDAO
+  class MockServices <<record>>
+  interface WeatherService
+  class MeteoSubWeatherAdapter
+  class HnmsWeatherAdapter
+  interface PaymentService
+  class MockPaymentGateway
+}
+MainWindow ..> TripSearchPanel
+MainWindow ..> BookingPanel
+MainWindow ..> MyBookingsPanel
+MainWindow ..> AuthPanel
+MainWindow ..> ProfilePanel
+MainWindow ..> NotificationsPanel
+TucLinesApp ..> MainWindow
+TucLinesApp ..> TripSearchController
+TucLinesApp ..> AdminOperationsPanel
+TucLinesApp ..> FleetAdministrationPanel
+TucLinesApp ..> PortOperationsPanel
+TucLinesApp ..> SimulationPanel
+TripSearchController --> TripSearchPanel
+BookingController --> BookingPanel
+BookingController --> BookingService
+MyBookingsController --> MyBookingsPanel
+MyBookingsController --> BookingService
+AuthController --> AuthPanel
+ProfileController --> ProfilePanel
+NotificationsController --> NotificationsPanel
+FleetAdministrationController --> FleetAdministrationPanel
+FleetAdministrationController --> FleetAdministrationService
+PortOperationsController --> PortOperationsPanel
+PortOperationsController --> PortOperationsService
+SimulationController --> SimulationPanel
+SimulationController --> SimulationRunner
+AdminOperationsController --> AdminOperationsPanel
+AdminOperationsController --> ReportingService
+AdminOperationsController --> PendingCallService
+AdminOperationsController --> TripCancellationService
+TripCancellationService --> WeatherDisruptionService
+TripCancellationService --> AgencyRequestService
+WeatherDisruptionService --> BookingLifecycleService
+WeatherDisruptionService --> TripNotifier
+TucLinesApp ..> AdminOperationsController
+ReportingService --> DAOFactory
+PendingCallService --> DAOFactory
+BookingService <|.. BookingLifecycleService
+InventoryService <|.. TripInventoryService
+PricingService <|.. TariffPricingService
+BookingLifecycleService --> InventoryService
+BookingLifecycleService --> PricingService
+BookingLifecycleService --> PaymentService
+BookingLifecycleService --> BookingDAO
+BookingLifecycleService --> RefundPolicy
+TripInventoryService --> TripDAO
+AgencyRequestService --> InventoryService
+AgencyRequestService ..> AgencyBookingBuilder
+BookingLifecycleService ..> CustomerBookingBuilder
+BookingBuilder <|-- CustomerBookingBuilder
+BookingBuilder <|-- AgencyBookingBuilder
+BookingBuilder ..> Booking
+RefundPolicy <|.. StandardRefundPolicy
+RefundPolicy <|.. FullRefundPolicy
+TripStatusListener <|.. TripNotifier
+Trip o-- TripStatusListener
+Route "1" o-- "0..*" Trip
+Trip --> Ship
+Booking --> Trip
+Booking "1" *-- "1..*" Ticket
+Booking "1" o-- "0..*" Payment
+Ticket <|-- PassengerTicket
+Ticket <|-- VehicleTicket
+VehicleTicket --> PassengerTicket : οδηγός
+TimetableGenerator ..> Route : tripPrototype
+TimetableGenerator ..> Trip : copyFor
+TimetableGenerator --> TripDAO
+FleetAdministrationService --> TripInventoryService
+PortOperationsService ..> VoyageBookings
+BookingLifecycleService ..> VoyageBookings
+VoyageBookings --> BookingDAO
+SimulationRunner --> BookingLifecycleService
+SimulationRunner --> AgencyRequestService
+SimulationRunner --> SystemClock
+SimulationRunner --> WeatherService
+DAOFactory <|-- JsonDAOFactory
+JsonDAOFactory ..> JsonBookingDAO
+JsonDAOFactory ..> JsonTripDAO
+BookingDAO <|.. JsonBookingDAO
+TripDAO <|.. JsonTripDAO
+MockServices ..> MeteoSubWeatherAdapter : METEOSUB
+MockServices ..> HnmsWeatherAdapter : HNMS
+MockServices ..> MockPaymentGateway
+WeatherService <|.. MeteoSubWeatherAdapter
+WeatherService <|.. HnmsWeatherAdapter
+PaymentService <|.. MockPaymentGateway
+@enduml

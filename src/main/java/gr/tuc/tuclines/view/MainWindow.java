@@ -120,6 +120,11 @@ public final class MainWindow extends JFrame {
         shell.rebuildHomeCards();
     }
 
+    public void onOpenReports(Runnable action) {
+        shell.reportsAction = action;
+        shell.rebuildHomeCards();
+    }
+
     public void onOpenPortOperations(Runnable action) {
         shell.portOperationsAction = action;
         shell.rebuildHomeCards();
@@ -131,6 +136,10 @@ public final class MainWindow extends JFrame {
 
     public void showHome() {
         shell.showHome();
+    }
+
+    public void finishSignIn() {
+        shell.finishSignIn();
     }
 
     public void showSearch() {
@@ -172,9 +181,11 @@ public final class MainWindow extends JFrame {
         private boolean keepPendingBookingsOnClose;
         private Runnable simulationAction;
         private Runnable fleetAction;
+        private Runnable reportsAction;
         private Runnable portOperationsAction;
         private final Runnable openSearch;
         private final Runnable closeSearch;
+        private final Consumer<TripSearchPanel.Selection> openBooking;
         private final Runnable openMyBookings;
         private final Runnable closeMyBookings;
         private final AuthPanel authPanel;
@@ -203,6 +214,7 @@ public final class MainWindow extends JFrame {
         private final JButton authButton = UiTheme.secondaryButton("Σύνδεση / Εγγραφή");
 
         private AccountInfo currentSession;
+        private TripSearchPanel.Selection bookingAfterSignIn;
         private String activeScreen = HOME;
         private Consumer<Runnable> leaveBookingGuard = Runnable::run;
         private Consumer<Runnable> leaveMyBookingsGuard = Runnable::run;
@@ -245,6 +257,7 @@ public final class MainWindow extends JFrame {
             super(new BorderLayout());
             this.openSearch = openSearch;
             this.closeSearch = closeSearch;
+            this.openBooking = openBooking;
             this.openMyBookings = openMyBookings;
             this.closeMyBookings = closeMyBookings;
             this.authPanel = auth;
@@ -292,13 +305,15 @@ public final class MainWindow extends JFrame {
 
             search.onBooking(selection -> {
                 if (authEnabled && bookingAuthorizer != null && !bookingAuthorizer.getAsBoolean()) {
-                    closeSearch.run();
-                    showAuth("Συνδεθείτε ως πελάτης για να ολοκληρώσετε κράτηση.");
+                    if (currentSession == null) {
+                        bookingAfterSignIn = selection;
+                        showAuth("Συνδεθείτε ως πελάτης για να ολοκληρώσετε κράτηση.");
+                    } else {
+                        search.showBookingUnavailable();
+                    }
                     return;
                 }
-                openBooking.accept(selection);
-                closeSearch.run();
-                setActiveScreen(BOOKING);
+                showBooking(selection);
             });
             myBookings.onBackHome(() -> navigateTo(() -> showHome(myBookingsButton)));
             if (profile != null) {
@@ -510,6 +525,13 @@ public final class MainWindow extends JFrame {
                     homeCards.add(actionCard("Διαχείριση στόλου και ναύλων",
                             "Πλοία, χωρητικότητα, ανάθεση δρομολογίων και εποχικοί ναύλοι.", fleet));
                 }
+                if (reportsAction != null) {
+                    var reports = UiTheme.primaryButton("Αναφορές & Εκκρεμότητες");
+                    reports.setName("openAdminReports");
+                    reports.addActionListener(event -> reportsAction.run());
+                    homeCards.add(actionCard("Αναφορές & Εκκρεμότητες",
+                            "Πωλήσεις, πληρωμές, καρτέλες πρακτορείων και επανάληψη εκκρεμών κλήσεων.", reports));
+                }
             }
             homeCards.revalidate();
             homeCards.repaint();
@@ -631,6 +653,21 @@ public final class MainWindow extends JFrame {
             transition.run();
         }
 
+        void finishSignIn() {
+            var selection = bookingAfterSignIn;
+            if (selection != null && currentSession != null && currentSession.role() == Role.CUSTOMER) {
+                showBooking(selection);
+            } else {
+                showHome();
+            }
+        }
+
+        private void showBooking(TripSearchPanel.Selection selection) {
+            openBooking.accept(selection);
+            leaveCurrentNonBookingScreen();
+            setActiveScreen(BOOKING);
+        }
+
         void showHome() {
             showHome(searchButton);
         }
@@ -701,6 +738,7 @@ public final class MainWindow extends JFrame {
             } else if (MY_BOOKINGS.equals(activeScreen)) {
                 closeMyBookings.run();
             } else if (AUTH.equals(activeScreen)) {
+                bookingAfterSignIn = null;
                 closeAuth.run();
             } else if (PROFILE.equals(activeScreen)) {
                 closeProfile.run();

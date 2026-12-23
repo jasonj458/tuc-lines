@@ -71,20 +71,54 @@ public class TripNotifier implements TripStatusListener {
     public synchronized List<Notification> notifyPassengers(Trip trip, String message) {
         List<Notification> created = new ArrayList<>();
         for (Booking booking : bookings.findAll()) {
-            Customer customer = booking.getCustomer();
-            if (booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED || customer == null) {
+            if (booking.getTrip() != trip || booking.getStatus() != BookingStatus.CONFIRMED) {
                 continue;
             }
-            ChannelType type = customer.getNotificationChannel() != null
-                    ? customer.getNotificationChannel() : ChannelType.IN_APP;
-            Notification notification = new Notification(newId(), type, message, NotificationStatus.PENDING);
-            notification.setCustomer(customer);
-            notification.setTrip(trip);
-            send(notification);
-            notifications.save(notification.getNotificationId(), notification);
-            created.add(notification);
+            Customer customer = booking.getCustomer();
+            if (customer != null) {
+                ChannelType type = switch (customer.getNotificationChannel() == null
+                        ? ChannelType.IN_APP : customer.getNotificationChannel()) {
+                    case EMAIL -> hasText(customer.getEmail()) ? ChannelType.EMAIL : ChannelType.IN_APP;
+                    case SMS -> hasText(customer.getPhone())
+                            ? ChannelType.SMS
+                            : (hasText(customer.getEmail()) && channels.containsKey(ChannelType.EMAIL)
+                                    ? ChannelType.EMAIL : ChannelType.IN_APP);
+                    case IN_APP -> ChannelType.IN_APP;
+                };
+                if (!channels.containsKey(type)) {
+                    type = ChannelType.IN_APP;
+                }
+                Notification notification = new Notification(newId(), type, message, NotificationStatus.PENDING);
+                notification.setCustomer(customer);
+                notification.setTrip(trip);
+                send(notification);
+                notifications.save(notification.getNotificationId(), notification);
+                created.add(notification);
+            } else if (booking.getAgency() != null && channels.containsKey(ChannelType.IN_APP)) {
+                Notification notification = new Notification(newId(), ChannelType.IN_APP, message,
+                        NotificationStatus.PENDING);
+                notification.setAgency(booking.getAgency());
+                notification.setTrip(trip);
+                send(notification);
+                notifications.save(notification.getNotificationId(), notification);
+                created.add(notification);
+            }
         }
         return created;
+    }
+
+    /** Επαναλαμβάνει όσες ειδοποιήσεις έμειναν PENDING ή FAILED μετά από επανεκκίνηση (FR-NT-008). */
+    public synchronized List<Notification> retryUnsent() {
+        List<Notification> retried = new ArrayList<>();
+        for (Notification notification : notifications.findAll()) {
+            if (notification.getStatus() == NotificationStatus.SENT) {
+                continue;
+            }
+            send(notification);
+            notifications.save(notification.getNotificationId(), notification);
+            retried.add(notification);
+        }
+        return retried;
     }
 
     /** Αποτυχία ενός καναλιού δεν σταματά τις υπόλοιπες ειδοποιήσεις: η ειδοποίηση μένει FAILED. */
@@ -124,6 +158,10 @@ public class TripNotifier implements TripStatusListener {
                 }
                 return null;
         }
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private String newId() {

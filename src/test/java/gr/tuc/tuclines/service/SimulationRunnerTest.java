@@ -262,7 +262,6 @@ class SimulationRunnerTest {
         assertEquals(TripStatus.DELAYED, trip.getStatus());
         runner.reset();
 
-        trip.restoreSchedule(new SystemConfig(5, 3, 30));              // το δρομολόγιο ξαναγίνεται αρχικό
         assertEquals(TripStatus.SCHEDULED, trip.getStatus());
         runner.start("S1", null, START);
         for (int hour = 0; hour < 9; hour++) {
@@ -286,5 +285,16 @@ class SimulationRunnerTest {
         assertFalse(SystemClock.getInstance().isSimulated());
         assertEquals(null, scenarios.selectedScenario());
         assertTrue(scenarios.selections().isEmpty());
+    }
+
+    @Test
+    void checkpointPreservesPendingAgencyResults() {
+        var result = gr.tuc.tuclines.interfaces.AgencyRequestResult.rejected("REQ-1", "Αποτυχία", START);
+        var saved = new SimulationRunner.Checkpoint("S1", START.toLocalDate(), START.plusHours(1),
+                START, START, java.util.List.of(result));
+        runner.configureCheckpoint(saved, ignored -> { });
+        var restored = runner.currentCheckpoint();
+        assertEquals(1, restored.pendingResults().size());
+        assertEquals("REQ-1", restored.pendingResults().get(0).requestId());
     }
 }

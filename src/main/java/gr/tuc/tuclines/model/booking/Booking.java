@@ -42,6 +42,8 @@ public class Booking {
     private final List<Ticket> tickets = new ArrayList<>();   // Booking 1 *-- 1..* Ticket «contains»
     private final List<Payment> payments = new ArrayList<>(); // Booking 0..1 -- 0..* Payment «settled by»
     private DiscountRule promoCode;                           // Booking 0..* -- 0..1 DiscountRule «uses promo code»
+    private boolean changeInProgress;                         // ακύρωση/αλλαγή σε εξέλιξη: το check-in περιμένει
+    private volatile boolean paymentUnresolved;
 
     public Booking(String bookingCode, Trip trip, LocalDateTime createdAt, LocalDateTime expiresAt) {
         this.bookingCode = Objects.requireNonNull(bookingCode, "bookingCode is required");
@@ -109,6 +111,33 @@ public class Booking {
             sum = sum.add(ticket.getFinalPrice());
         }
         totalAmount = sum;
+    }
+
+    /** Αξία των μη ακυρωμένων εισιτηρίων (ACTIVE και NO_SHOW). */
+    public synchronized BigDecimal getActiveAmount() {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (Ticket ticket : tickets) {
+            if (ticket.getStatus() != TicketStatus.CANCELLED) {
+                sum = sum.add(ticket.getFinalPrice());
+            }
+        }
+        return sum;
+    }
+
+    /** Καθαρή πληρωμή πελάτη (επιτυχείς χρεώσεις μείον επιτυχείς επιστροφές). */
+    public synchronized BigDecimal getNetPaidAmount() {
+        BigDecimal net = BigDecimal.ZERO;
+        for (Payment payment : payments) {
+            if (payment.getStatus() != TransactionStatus.SUCCEEDED) {
+                continue;
+            }
+            if (payment.getTransactionType() == TransactionType.CHARGE) {
+                net = net.add(payment.getAmount());
+            } else if (payment.getTransactionType() == TransactionType.REFUND) {
+                net = net.subtract(payment.getAmount());
+            }
+        }
+        return net;
     }
 
     /** Πολλαπλότητα 1..*: μια κράτηση χωρίς εισιτήρια δεν είναι έγκυρη. */
@@ -199,6 +228,18 @@ public class Booking {
         return false;
     }
 
+    /** Αποδέσμευση απλήρωτης κράτησης όταν ακυρώνεται το δρομολόγιο (FR-54 / FR-38). */
+    public synchronized void expireOnTripCancellation() {
+        requireStatus(BookingStatus.PENDING, "expireOnTripCancellation");
+        status = BookingStatus.EXPIRED;
+    }
+
+    /** Κλείνει την προσωρινή κράτηση μετά τον αντιλογισμό μιας χρέωσης που δεν οδήγησε σε έκδοση. */
+    public synchronized void expireAfterPaymentReversal() {
+        requireStatus(BookingStatus.PENDING, "expireAfterPaymentReversal");
+        status = BookingStatus.EXPIRED;
+    }
+
     /** cancelBooking(): CONFIRMED → CANCELLED πριν το κλείσιμο check-in, όλα τα εισιτήρια CANCELLED (UC-08). */
     public synchronized void cancel() {
         requireStatus(BookingStatus.CONFIRMED, "cancel");
@@ -225,6 +266,9 @@ public class Booking {
             if (ticket.getStatus() != TicketStatus.ACTIVE) {
                 throw new IllegalStateException("ticket " + ticket.getTicketNumber() + " is already " + ticket.getStatus());
             }
+            if (ticket.isCheckedIn()) {
+                throw new IllegalStateException("ticket " + ticket.getTicketNumber() + " is already checked in");
+            }
         }
         for (Ticket ticket : toCancel) {
             ticket.setStatus(TicketStatus.CANCELLED);
@@ -234,10 +278,78 @@ public class Booking {
         }
     }
 
+    /**
+     * Οριστικοποιεί ακύρωση που ξεκίνησε έγκαιρα και η επιστροφή της επιβεβαιώθηκε κατά την ανάκτηση,
+     * ακόμη κι αν στο μεταξύ έκλεισε το check-in ή ολοκληρώθηκε το δρομολόγιο.
+     */
+    public synchronized void completeApprovedCancellation(List<Ticket> toCancel) {
+        if (status != BookingStatus.CONFIRMED && status != BookingStatus.COMPLETED) {
+            throw new IllegalStateException(
+                    "completeApprovedCancellation needs CONFIRMED or COMPLETED but booking " + bookingCode + " is " + status);
+        }
+        if (toCancel.isEmpty()) {
+            throw new IllegalArgumentException("no tickets to cancel");
+        }
+        for (Ticket ticket : toCancel) {
+            if (ticket.getBooking() != this) {
+                throw new IllegalArgumentException("ticket " + ticket.getTicketNumber() + " is not in this booking");
+            }
+            if (ticket.getStatus() == TicketStatus.CANCELLED) {
+                throw new IllegalStateException("ticket " + ticket.getTicketNumber() + " is already CANCELLED");
+            }
+            if (ticket.isCheckedIn()) {
+                throw new IllegalStateException("ticket " + ticket.getTicketNumber() + " is already checked in");
+            }
+        }
+        for (Ticket ticket : toCancel) {
+            ticket.setStatus(TicketStatus.CANCELLED);
+        }
+        boolean allCancelled = true;
+        for (Ticket ticket : tickets) {
+            if (ticket.getStatus() != TicketStatus.CANCELLED) {
+                allCancelled = false;
+                break;
+            }
+        }
+        if (allCancelled) {
+            status = BookingStatus.CANCELLED;
+        }
+    }
+
+    public boolean isPaymentUnresolved() {
+        return paymentUnresolved;
+    }
+
+    public void setPaymentUnresolved(boolean paymentUnresolved) {
+        this.paymentUnresolved = paymentUnresolved;
+    }
+
+    /**
+     * beginChange(tickets): η υπηρεσία κρατήσεων ξεκινά ακύρωση ή αλλαγή. Επιστρέφει false αν κάποιο από τα
+     * εισιτήρια έκανε ήδη check-in ή αν τρέχει ήδη άλλη αλλαγή. Όσο κρατά η αλλαγή, το check-in απορρίπτεται.
+     */
+    public synchronized boolean beginChange(List<? extends Ticket> affected) {
+        if (changeInProgress || affected.stream().anyMatch(Ticket::isCheckedIn)) {
+            return false;
+        }
+        changeInProgress = true;
+        return true;
+    }
+
+    /** endChange(): τέλος της αλλαγής (καλείται πάντα σε finally). */
+    public synchronized void endChange() { changeInProgress = false; }
+
+    public synchronized boolean isChangeInProgress() { return changeInProgress; }
+
     /** tripCancelled(): CONFIRMED → CANCELLED, επιστροφή 100% από το service (UC-32 · BR-020). */
     public synchronized void tripCancelled() {
         requireStatus(BookingStatus.CONFIRMED, "tripCancelled");
         cancelAllTickets();
+    }
+
+    /** Επαναφορά αποθηκευμένης κατάστασης σε rollback αποτυχημένης συναλλαγής. */
+    public synchronized void restoreStatus(BookingStatus previous) {
+        this.status = Objects.requireNonNull(previous, "previous status");
     }
 
     /** tripCompleted(): CONFIRMED → COMPLETED. */
@@ -247,8 +359,8 @@ public class Booking {
     }
 
     /**
-     * boardingListFinalized(): μένει CONFIRMED· τα ενεργά εισιτήρια χωρίς check-in
-     * γίνονται NO_SHOW (UC-12 · BR-017). Επιτρέπεται μόνο όταν το check-in του
+     * boardingListFinalized(): μένει CONFIRMED· τα ενεργά εισιτήρια χωρίς check-in,
+     * ή με επιβάτη που βγήκε προσωρινά και δεν γύρισε, γίνονται NO_SHOW (UC-12 · BR-017). Επιτρέπεται μόνο όταν το check-in του
      * δρομολογίου έχει κλείσει.
      *
      * @return τα εισιτήρια που έγιναν NO_SHOW, για την επιστροφή λιμενικών τελών
@@ -260,7 +372,7 @@ public class Booking {
         }
         List<Ticket> noShows = new ArrayList<>();
         for (Ticket ticket : activeTickets()) {
-            if (!ticket.isCheckedIn()) {
+            if (!ticket.isPresent()) {
                 ticket.setStatus(TicketStatus.NO_SHOW);
                 noShows.add(ticket);
             }

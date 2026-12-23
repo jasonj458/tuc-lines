@@ -212,5 +212,6 @@ public final class NotificationsPanel extends JPanel {
         this.busy = busy;
         refreshButton.setEnabled(!busy);
         backHomeButton.setEnabled(!busy);
+        table.setEnabled(!busy);
     }
 }

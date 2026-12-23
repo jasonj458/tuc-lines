@@ -74,7 +74,8 @@ class JsonDAOFactoryTest {
         assertEquals(new BigDecimal("270.00"), cabin.getBasePrice());
 
         Ship ely = reloaded.getShipDAO().findById("ELY").orElseThrow();
-        assertEquals(Duration.ofHours(1), ely.getGettingReadyTime());
+        assertEquals(Duration.ofHours(2), ely.getGettingReadyTime());
+        assertEquals(Duration.ofHours(1), reloaded.getShipDAO().findById("ARA").orElseThrow().getGettingReadyTime());
         assertEquals(4, ely.getSeatCapacities().size());
         assertEquals(3, ely.getVehicleCapacities().size());
         Agency mint = reloaded.getAgencyDAO().findById("MINT").orElseThrow();

@@ -95,8 +95,9 @@ public final class LegacyImporter {
     /** Κλίνες ανά κατηγορία του THESEIS.DAT. */
     private static final Map<String, Integer> BEDS = Map.of("ΘΕΣΗ", 1, "ΚΑΜΠΙΝΑ2", 2, "ΚΑΜΠΙΝΑ4", 4);
 
-    /** Τα .DAT δεν έχουν χρόνο προετοιμασίας πλοίου· όλα τα πλοία παίρνουν μία ώρα. */
-    static final Duration SHIP_READY_TIME = Duration.ofHours(1);
+    /** BR-004: 2 ώρες για συμβατικά πλοία, 1 ώρα για ταχύπλοα. */
+    static final Duration CONVENTIONAL_READY_TIME = Duration.ofHours(2);
+    static final Duration HIGH_SPEED_READY_TIME = Duration.ofHours(1);
 
     private static final Pattern EMAIL = Pattern.compile("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
 
@@ -209,7 +210,10 @@ public final class LegacyImporter {
     private void readShips(List<Row> rows) {
         forEachRow(rows, row -> {
             String code = unique(ships, required(row, "KOD"));
-            Ship ship = new Ship(code, required(row, "ONOMA"), SHIP_READY_TIME);
+            String type = row.get("TYPOS").toUpperCase(java.util.Locale.ROOT);
+            Duration readyTime = type.contains("ΤΑΧΥΠΛΟΟ") || type.contains("CATAMARAN")
+                    ? HIGH_SPEED_READY_TIME : CONVENTIONAL_READY_TIME;
+            Ship ship = new Ship(code, required(row, "ONOMA"), readyTime);
             addSeats(ship, SeatCategory.DECK, value(row, "KATASTROMA", TucresFormat::count));
             addSeats(ship, SeatCategory.NUMBERED_SEAT, value(row, "THESEIS", TucresFormat::count));
             addSeats(ship, SeatCategory.CABIN_4_BED, value(row, "KAMP4", TucresFormat::count));

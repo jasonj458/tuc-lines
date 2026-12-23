@@ -27,6 +27,10 @@ final class ScriptedPaymentService implements PaymentService {
 
     /** Αν true, ο πάροχος αρνείται οριστικά την επόμενη επιστροφή. */
     boolean rejectNextRefund;
+    /** Αν true, κάθε επιστροφή απορρίπτεται μέχρι να ξαναγίνει false. */
+    boolean rejectRefunds;
+    /** Αν true, η επιστροφή εκτελείται αλλά χάνεται η απάντηση. */
+    boolean loseNextRefundResponse;
 
     /** Προαιρετικές τιμές μίας χρήσης για δοκιμές άκυρων ή οριακών αποδείξεων. */
     String nextChargeTransactionId;
@@ -38,9 +42,15 @@ final class ScriptedPaymentService implements PaymentService {
     BigDecimal lastCharge;      // ποσό της τελευταίας επιτυχημένης χρέωσης
     BigDecimal lastRefund;      // ποσό της τελευταίας επιστροφής
     private final Set<UUID> attempts = new HashSet<>();
+    private final java.util.Map<UUID, PaymentReceipt> chargeReceipts = new java.util.HashMap<>();
+    private final java.util.Map<UUID, RefundReceipt> refundReceipts = new java.util.HashMap<>();
 
     @Override
     public PaymentReceipt charge(PaymentRequest request, UUID attemptId) {
+        PaymentReceipt existing = chargeReceipts.get(attemptId);
+        if (existing != null) {
+            return existing;
+        }
         attempts.add(attemptId);
         if (crashNextCharge) {
             crashNextCharge = false;
@@ -56,14 +66,22 @@ final class ScriptedPaymentService implements PaymentService {
         nextChargeTransactionId = null;
         LocalDateTime paidAt = nextChargePaidAt != null ? nextChargePaidAt : SystemClock.getInstance().now();
         nextChargePaidAt = null;
-        return new PaymentReceipt(transactionId, request.bookingCode(), request.amount(), request.method(),
-                status, paidAt);
+        PaymentReceipt receipt = new PaymentReceipt(transactionId, request.bookingCode(), request.amount(),
+                request.method(), status, paidAt);
+        if (status == TransactionStatus.SUCCEEDED || status == TransactionStatus.FAILED) {
+            chargeReceipts.put(attemptId, receipt);
+        }
+        return receipt;
     }
 
     @Override
     public RefundReceipt refund(RefundRequest request, UUID attemptId) throws BookingException {
+        RefundReceipt existing = refundReceipts.get(attemptId);
+        if (existing != null) {
+            return existing;
+        }
         attempts.add(attemptId);
-        if (rejectNextRefund) {
+        if (rejectRefunds || rejectNextRefund) {
             rejectNextRefund = false;
             throw new BookingException("άρνηση", BookingException.Reason.PAYMENT_FAILED);
         }
@@ -71,8 +89,14 @@ final class ScriptedPaymentService implements PaymentService {
         lastRefund = request.amount();
         String transactionId = nextRefundTransactionId != null ? nextRefundTransactionId : "RFD-" + attemptId;
         nextRefundTransactionId = null;
-        return new RefundReceipt(transactionId, request.bookingCode(), request.amount(),
+        RefundReceipt receipt = new RefundReceipt(transactionId, request.bookingCode(), request.amount(),
                 TransactionStatus.SUCCEEDED, SystemClock.getInstance().now());
+        refundReceipts.put(attemptId, receipt);
+        if (loseNextRefundResponse) {
+            loseNextRefundResponse = false;
+            throw new IllegalStateException("timeout after refund");
+        }
+        return receipt;
     }
 
     @Override
