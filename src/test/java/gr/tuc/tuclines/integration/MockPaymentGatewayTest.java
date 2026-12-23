@@ -343,6 +343,51 @@ class MockPaymentGatewayTest {
         org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> gateway.restore(booking, PaymentMethodType.CARD));
     }
 
+    @Test
+    void mixedOfflineChargeAndLiveUpgradeRefundsFullAmountAndRestoresSimRefund() throws Exception {
+        Port chq = new Port("CHQ", "Σούδα", "Χανιά", BigDecimal.TEN);
+        Port pir = new Port("PIR", "Πειραιάς", "Αττική", BigDecimal.TEN);
+        Ship ship = new Ship("KYD", "Κύδων", java.time.Duration.ofHours(2));
+        ship.addSeatCapacity(new ShipSeatCapacity(SeatCategory.DECK, 10));
+        Route route = new Route("R1", java.time.LocalTime.of(21, 0), java.time.Duration.ofHours(9),
+                "1111111", NOW.toLocalDate(), NOW.toLocalDate().plusDays(10), Boolean.TRUE, chq, pir, ship);
+        var trip = route.scheduleTrip("T-MIX", NOW.plusDays(1), NOW.plusDays(1).plusHours(9), ship);
+        var booking = new Booking("BK-MIX-1", trip, NOW, NOW.plusMinutes(5));
+        var stubCharge = new Payment("SIM-CHG-1", TransactionType.CHARGE, new BigDecimal("50.00"), NOW);
+        stubCharge.setStatus(TransactionStatus.SUCCEEDED);
+        booking.confirmPayment(stubCharge);
+        var liveCharge = new Payment("ch_live_1", TransactionType.CHARGE, new BigDecimal("20.00"), NOW.plusMinutes(1));
+        liveCharge.setStatus(TransactionStatus.SUCCEEDED);
+        liveCharge.setGatewayName("PelagosPay");
+        booking.addPayment(liveCharge);
+
+        var refundedAmounts = new ArrayList<String>();
+        var client = new MockServerClient("http://localhost", "test-key", 1) {
+            @Override
+            public String pelagosCreateRefund(String body, String key) {
+                refundedAmounts.add(SimpleJson.parseObject(body).get("amount").toString());
+                return """
+                        {"id":"re_mix","status":"succeeded","charge":"ch_live_1","currency":"eur","amount":2000}
+                        """;
+            }
+        };
+        var gateway = new MockPaymentGateway(client, () -> NOW.plusMinutes(2));
+        gateway.restore(booking, PaymentMethodType.CARD);
+        var receipt = gateway.refund(new gr.tuc.tuclines.interfaces.RefundRequest(
+                "BK-MIX-1", new BigDecimal("70.00"), "Ακύρωση"), UUID.randomUUID());
+        assertEquals(TransactionStatus.SUCCEEDED, receipt.status());
+        assertEquals(new BigDecimal("70.00"), receipt.amount());
+        assertEquals(List.of("2000"), refundedAmounts);
+
+        // Restoring after a SIM- refund alongside a live charge must not throw.
+        var simRefund = new Payment("SIM-REF-MIX", TransactionType.REFUND, new BigDecimal("50.00"), NOW.plusMinutes(3));
+        simRefund.setStatus(TransactionStatus.SUCCEEDED);
+        simRefund.setGatewayName("PelagosPay");
+        booking.addPayment(simRefund);
+        var gateway2 = new MockPaymentGateway(client, () -> NOW.plusMinutes(4));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> gateway2.restore(booking, PaymentMethodType.CARD));
+    }
+
     private static String irisResponse(UUID reference, String status) {
         return """
                 <apantisi><apotelesma>OK</apotelesma><synallagi kodikos="EG1"

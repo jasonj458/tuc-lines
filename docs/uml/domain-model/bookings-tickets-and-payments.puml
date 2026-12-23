@@ -86,6 +86,8 @@ class Booking <<entity>> {
   expiresAt : DateTime
   status : BookingStatus
   totalAmount : Decimal
+  changeInProgress : Boolean
+  paymentUnresolved : Boolean
 }
 
 abstract class Ticket <<entity>> {
@@ -101,12 +103,14 @@ abstract class Ticket <<entity>> {
 
 class PassengerTicket <<entity>> {
   fullName : String
+  dateOfBirth : Date [0..1]
   idDocument : String
   passengerCategory : PassengerCategory
   discountDocumentNumber : String [0..1]
   specialNeeds : String [0..1]
   seatCategory : SeatCategory
   seatNumber : String [0..1]
+  temporarilyOut : Boolean
 }
 
 class VehicleTicket <<entity>> {

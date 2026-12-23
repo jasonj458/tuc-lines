@@ -354,6 +354,8 @@ public final class AdminOperationsPanel extends JPanel {
         if (reports.trips().isEmpty() && reports.ledger().isEmpty()
                 && reports.sales().isEmpty() && reports.wallet().isEmpty() && calls.isEmpty()) {
             showStatus("Δεν βρέθηκαν εγγραφές για τα επιλεγμένα φίλτρα.");
+        } else {
+            showStatus(" ");
         }
         updateButtons();
     }

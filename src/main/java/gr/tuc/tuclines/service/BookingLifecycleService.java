@@ -616,7 +616,14 @@ public class BookingLifecycleService implements BookingService {
             };
             Tracking tracked = tracking.get(code);
             if (tracked != null) {
-                inventory.settle(tracked.hold.holdId(), Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
+                try {
+                    inventory.settle(tracked.hold.holdId(), Optional.empty(), refundAll);   // ελευθερώνει και τις θέσεις
+                } catch (BookingException holdGone) {
+                    if (holdGone.reason() != Reason.HOLD_NOT_FOUND) {
+                        throw holdGone;
+                    }
+                    refundAll.run();
+                }
             } else {
                 refundAll.run();            // χωρίς δέσμευση στο απόθεμα: μόνο η επιστροφή
             }
@@ -1364,6 +1371,10 @@ public class BookingLifecycleService implements BookingService {
         if (already) {
             return;
         }
+        boolean chargeHadGateway = booking.getPayments().stream().anyMatch(p ->
+                p.getTransactionType() == TransactionType.CHARGE
+                && p.getStatus() == TransactionStatus.SUCCEEDED
+                && p.getGatewayName() != null);
         Payment payment = new Payment(receipt.transactionId(), TransactionType.REFUND, receipt.amount(),
                 receipt.refundedAt());
         payment.setStatus(TransactionStatus.SUCCEEDED);
@@ -1376,7 +1387,7 @@ public class BookingLifecycleService implements BookingService {
                     .map(Payment::getGatewayName)
                     .findFirst().orElse(null);
         }
-        payment.setGatewayName(origin);
+        payment.setGatewayName(chargeHadGateway && !receipt.transactionId().startsWith("SIM-") ? origin : null);
         payment.setReason(reason);
         booking.addPayment(payment);
     }
@@ -1392,7 +1403,13 @@ public class BookingLifecycleService implements BookingService {
                 if (booking.getStatus() == BookingStatus.CONFIRMED) {
                     Tracking tracked = tracking.get(booking.getBookingCode());
                     if (tracked != null) {
-                        inventory.settle(tracked.hold.holdId(), Optional.empty(), () -> { });
+                        try {
+                            inventory.settle(tracked.hold.holdId(), Optional.empty(), () -> { });
+                        } catch (BookingException holdGone) {
+                            if (holdGone.reason() != Reason.HOLD_NOT_FOUND) {
+                                throw holdGone;
+                            }
+                        }
                     }
                     booking.tripCancelled();
                 }
@@ -1405,7 +1422,7 @@ public class BookingLifecycleService implements BookingService {
 
     private void completeRecoveredCancellation(Booking booking, Tracking info, UnresolvedAttempt attempt)
             throws BookingException {
-        if (booking.getStatus() != BookingStatus.CONFIRMED) {
+        if (booking.getStatus() != BookingStatus.CONFIRMED && booking.getStatus() != BookingStatus.COMPLETED) {
             return;
         }
         List<Ticket> toCancel = new ArrayList<>();
@@ -1427,11 +1444,18 @@ public class BookingLifecycleService implements BookingService {
         List<Ticket> remaining = active(booking);
         remaining.removeAll(toCancel);
         Runnable finalizeCancel = () -> {
-            applyRecoveredPrices(booking, attempt);
             booking.completeApprovedCancellation(toCancel);
+            applyRecoveredPrices(booking, attempt);
         };
         if (info != null) {
-            inventory.settle(info.hold.holdId(), inventoryOf(remaining), finalizeCancel::run);
+            try {
+                inventory.settle(info.hold.holdId(), inventoryOf(remaining), finalizeCancel::run);
+            } catch (BookingException holdGone) {
+                if (holdGone.reason() != Reason.HOLD_NOT_FOUND) {
+                    throw holdGone;
+                }
+                finalizeCancel.run();
+            }
         } else {
             finalizeCancel.run();
         }
@@ -1760,11 +1784,14 @@ public class BookingLifecycleService implements BookingService {
 
     /** Ελευθερώνει τις θέσεις μιας κράτησης που δεν πληρώθηκε. */
     private void releaseSeats(Booking booking) throws BookingException {
-        try {
-            inventory.release(tracking.get(booking.getBookingCode()).hold.holdId());
-        } catch (BookingException alreadyGone) {
-            if (alreadyGone.reason() != Reason.HOLD_NOT_FOUND) {    // το απόθεμα την είχε ήδη λήξει
-                throw alreadyGone;
+        Tracking info = tracking.get(booking.getBookingCode());
+        if (info != null) {
+            try {
+                inventory.release(info.hold.holdId());
+            } catch (BookingException alreadyGone) {
+                if (alreadyGone.reason() != Reason.HOLD_NOT_FOUND) {    // το απόθεμα την είχε ήδη λήξει
+                    throw alreadyGone;
+                }
             }
         }
         save(booking);

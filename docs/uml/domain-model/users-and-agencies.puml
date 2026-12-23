@@ -41,6 +41,7 @@ abstract class User <<entity>> {
 
 class Customer <<entity>> {
   fullName : String
+  dateOfBirth : Date [0..1]
   email : String
   phone : String
   billingDetails : String
@@ -85,7 +86,7 @@ class AgencyWallet <<entity>> {
 class AgencyRequest <<entity>> {
   requestId : String
   requestType : AgencyRequestType
-  priorityScore : Integer
+  priorityScore : Decimal
   receivedAt : DateTime
   status : AgencyRequestStatus
 }

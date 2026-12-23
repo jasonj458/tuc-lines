@@ -280,10 +280,13 @@ public class Booking {
 
     /**
      * Οριστικοποιεί ακύρωση που ξεκίνησε έγκαιρα και η επιστροφή της επιβεβαιώθηκε κατά την ανάκτηση,
-     * ακόμη κι αν στο μεταξύ έκλεισε το check-in.
+     * ακόμη κι αν στο μεταξύ έκλεισε το check-in ή ολοκληρώθηκε το δρομολόγιο.
      */
     public synchronized void completeApprovedCancellation(List<Ticket> toCancel) {
-        requireStatus(BookingStatus.CONFIRMED, "completeApprovedCancellation");
+        if (status != BookingStatus.CONFIRMED && status != BookingStatus.COMPLETED) {
+            throw new IllegalStateException(
+                    "completeApprovedCancellation needs CONFIRMED or COMPLETED but booking " + bookingCode + " is " + status);
+        }
         if (toCancel.isEmpty()) {
             throw new IllegalArgumentException("no tickets to cancel");
         }

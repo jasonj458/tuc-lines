@@ -266,5 +266,11 @@ class PortOperationsServiceTest {
         booking.setPaymentUnresolved(true);
         daos.getBookingDAO().save(ids[0], booking);
         assertThrows(IllegalStateException.class, () -> ops.checkIn(ids[0], ids[2], "XNA1234", null));
+
+        // Checked-in passenger can still temporaryExit & reenter while another ticket has paymentUnresolved.
+        ops.temporaryExit(ids[0], ids[1]);
+        ops.reenter(ids[0], ids[1], "ID100");
+        org.junit.jupiter.api.Assertions.assertTrue(
+                daos.getBookingDAO().findById(ids[0]).orElseThrow().getTickets().get(0).isPresent());
     }
 }

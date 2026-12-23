@@ -771,6 +771,13 @@ public class AgencyRequestService {
         BigDecimal netClawback = grossClawback.multiply(BigDecimal.ONE.subtract(rate(agency)))
                 .setScale(2, RoundingMode.HALF_UP);
         BigDecimal netCredit = credit.subtract(netClawback);
+        if (netCredit.signum() < 0) {
+            Optional<String> creditRejection = checks.check(facts(AgencyRequestType.ISSUE, agency,
+                    true, true, 0, 0, netCredit.negate()));
+            if (creditRejection.isPresent()) {
+                return Outcome.of(rejected(request, creditRejection.get()));
+            }
+        }
 
         BookingStatus prevBookingStatus = r.booking.getStatus();
         Map<Ticket, TicketStatus> prevStatuses = new HashMap<>();

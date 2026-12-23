@@ -9,15 +9,15 @@
 | 7.1 | UC-05 | Εγγραφή | `AccountService.register` για εγγραφή λογαριασμού. |
 | 7.2 | UC-06 | Σύνδεση | `AccountService.login` για ταυτοποίηση και ανάκτηση ρόλου. |
 | 7.3 | UC-07 | Αναζήτηση | `TripSearchService.findTripCodes` με λιμάνια και ημερομηνία, μετά `InventoryService.availability` ανά κωδικό για επιβάτες και οχήματα. |
-| 7.4 | UC-01 | Νέα κράτηση | Η `BookingService.createBooking` επιστρέφει την προσφορά και δεσμεύει τις θέσεις. Η `resumePending` συνεχίζει υπάρχουσα προσωρινή κράτηση του πελάτη. |
+| 7.4 | UC-01 | Νέα κράτηση | Η `BookingService.createBooking` επιστρέφει την προσφορά και δεσμεύει τις θέσεις. Η `resumePending` συνεχίζει υπάρχουσα προσωρινή κράτηση του πελάτη, ενώ η `abandonPendingBooking` αποδεσμεύει τη δέσμευση κατά την επιστροφή. |
 | 7.5 | UC-10 | Πληρωμή και έκδοση | `BookingService.confirmBooking` με το κλειδωμένο ποσό και `BookingService.reconcileBookingPayment` αν προκύψει αβέβαιη συναλλαγή. Η υπηρεσία ελέγχει τη λήξη και χρεώνει πριν από την έκδοση. |
 | 7.6 | UC-04 | Οι κρατήσεις μου | `BookingQueryService.myBookings` και `myTickets` για την επιλεγμένη κράτηση του συνδεδεμένου χρήστη. |
 | 7.7 | UC-03 | Τροποποίηση | Επιλογή εισιτηρίου από `myTickets` και μετάβαση στη ροή αλλαγής κατηγορίας ή ονόματος. |
-| 7.8 | UC-17 | Αλλαγή κατηγορίας | `BookingService.quoteCategoryChange` για προεπισκόπηση διαφοράς χωρίς χρέωση. |
-| 7.9 | UC-28 | Διαφορά τιμής | Υποβάλλεται το `PriceDifference` που αποδέχτηκε ο πελάτης στο `BookingService.changeCategory`. Αν επιστραφεί `PRICE_CHANGED`, δείχνουμε νέα προσφορά για επιβεβαίωση. |
+| 7.8 | UC-17 | Αλλαγή κατηγορίας | `BookingService.quoteCategoryChange` / `quotePassengerCategoryChange` για προεπισκόπηση διαφοράς χωρίς χρέωση. |
+| 7.9 | UC-28 | Διαφορά τιμής | Υποβάλλεται το `PriceDifference` που αποδέχτηκε ο πελάτης στο `BookingService.changeCategory` / `changePassengerCategory`. Αν επιστραφεί `PRICE_CHANGED`, δείχνουμε νέα προσφορά για επιβεβαίωση. |
 | 7.10 | UC-18 | Διόρθωση ονόματος | `BookingService.renamePassenger` για εισιτήριο επιβάτη. |
 | 7.11 | UC-08 | Ακύρωση | Η `BookingService.previewCancellation` δίνει τα εισιτήρια και τα ποσά επιστροφής, παρακράτησης και τυχόν χρέωσης. Η `cancelBooking` ελέγχει ξανά την αποδεκτή προεπισκόπηση πριν εκτελέσει τη συναλλαγή. |
-| 7.12 | UC-02 | Προφίλ | `AccountService.profile` και `updateProfile` για προφίλ και μεθόδους πληρωμής. |
+| 7.12 | UC-02 | Προφίλ | `AccountService.profile`, `updateProfile`, `changePassword`, `savePaymentMethod` και `removePaymentMethod` για προφίλ και μεθόδους πληρωμής. |
 | 7.13 | UC-09 | Ιστορικό ειδοποιήσεων | `NotificationQueryService.myNotifications` για ανάγνωση ιστορικού. Το `notification.NotificationChannel` αφορά αποστολή. |
 
 ## Διαχείριση και λιμένας
@@ -25,9 +25,12 @@
 | Απαίτηση | Οθόνη | Κλήση |
 | --- | --- | --- |
 | FR-41 | Αναφορές & Εκκρεμότητες | Η `ReportingService.generate` εφαρμόζει περίοδο και κωδικό δρομολογίου. Η `ReportingService.export` αποθηκεύει την επιλεγμένη καρτέλα. |
-| FR-43 | Εκκρεμείς κλήσεις | Η `PendingCallService` εμφανίζει, επαναλαμβάνει ή σημειώνει ως διεκπεραιωμένη μία κλήση. |
+| FR-43 | Εκκρεμείς κλήσεις | Η `PendingCallService` εμφανίζει, επαναλαμβάνει (`retryCall`), σημειώνει ως διεκπεραιωμένη (`markResolved`) μία κλήση και επαναλαμβάνει αποτυχημένες ειδοποιήσεις (`retryFailedNotifications`). |
+| FR-54 | Ακύρωση δρομολογίου | Η `TripCancellationService.cancel` ακυρώνει το δρομολόγιο και εκκινεί τις επιστροφές πελατών και πρακτορείων. |
 | UC-19 / FR-51 | Έγκριση αναχώρησης | Ο διαχειριστής επιλέγει δρομολόγιο από την Πληρότητα. Η `PortOperationsService.approveDeparture` ελέγχει τον ρόλο, τον απόπλου και την κατάσταση του δρομολογίου. |
-| FR-55 | Λιμάνια & Ρυθμίσεις | Η `FleetAdministrationService.updateSystemConfig` αποθηκεύει τα όρια πωλήσεων, check-in και αυτόματης ακύρωσης λόγω καιρού. |
+| UC-11 / FR-49 | Προσωπικό λιμένα (`PortOperationsPanel`) | Η `PortOperationsService` εκτελεί `checkIn`, `temporaryExit`, `reenter`, `depart` και `arrive` για το λιμάνι του υπαλλήλου (`assignedPortCode`). |
+| FR-55 | Στόλος, Τιμοκατάλογοι & Ρυθμίσεις (`FleetAdministrationPanel`) | Η `FleetAdministrationService` υποστηρίζει `overview`, `createShip`/`saveShip`/`deleteShip`, `assignShip`, `createTariff`/`saveTariff`/`deleteTariff`, `updatePortFee` και `updateSystemConfig`. |
+| FR-35..37 | Προσομοίωση (`SimulationPanel`) | Ο `SimulationController` καλεί τον `SimulationRunner` (`listScenarios`, `start`, `step`, `reset`, `setAgencyPriority`). |
 
 ## Κύκλος ζωής οθόνης Swing
 

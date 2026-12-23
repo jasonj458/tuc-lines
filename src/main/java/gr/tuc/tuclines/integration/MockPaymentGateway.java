@@ -45,8 +45,8 @@ public final class MockPaymentGateway implements PaymentService {
     private final Map<String, Ledger> ledgers = new ConcurrentHashMap<>();
     private final Map<UUID, ChargeAttempt> charges = new ConcurrentHashMap<>();
     private final Map<UUID, RefundAttempt> refunds = new ConcurrentHashMap<>();
-    /** Κρατήσεις που πληρώθηκαν με την προσομοιωμένη πληρωμή (εκτέλεση χωρίς κλειδί mock server). */
-    private final Set<String> simulatedCharges = ConcurrentHashMap.newKeySet();
+    /** Υπόλοιπο προσομοιωμένης χρέωσης ανά κράτηση (εκτέλεση χωρίς κλειδί mock server). */
+    private final Map<String, BigDecimal> simulatedRemaining = new ConcurrentHashMap<>();
 
     public MockPaymentGateway(MockServerClient client, Supplier<LocalDateTime> clock) {
         this(client, clock, Thread::sleep);
@@ -72,15 +72,26 @@ public final class MockPaymentGateway implements PaymentService {
             }
             if (payment.getTransactionType() == TransactionType.CHARGE) {
                 if (payment.getGatewayName() == null) {
-                    simulatedCharges.add(booking.getBookingCode());     // δεν πέρασε από πάροχο
+                    simulatedRemaining.merge(booking.getBookingCode(), payment.getAmount(), BigDecimal::add); // δεν πέρασε από πάροχο
                 }
                 for (PaymentMethodType type : PaymentMethodType.values()) {
                     if (origin(type).equals(payment.getGatewayName())) {
                         ledger.charges.add(new Balance(payment.getTransactionId(), type, payment.getAmount()));
                     }
                 }
-            } else if (payment.getTransactionType() == TransactionType.REFUND && payment.getGatewayName() != null
-                    && !(ledger.charges.isEmpty() && simulatedCharges.contains(booking.getBookingCode()))) {
+            } else if (payment.getTransactionType() == TransactionType.REFUND) {
+                boolean simRefund = payment.getGatewayName() == null
+                        || (payment.getTransactionId() != null && payment.getTransactionId().startsWith("SIM-"));
+                if (simRefund) {
+                    simulatedRemaining.computeIfPresent(booking.getBookingCode(),
+                            (k, rem) -> rem.subtract(payment.getAmount()).max(BigDecimal.ZERO));
+                    continue;
+                }
+                if (ledger.charges.isEmpty() && simulatedRemaining.containsKey(booking.getBookingCode())) {
+                    simulatedRemaining.computeIfPresent(booking.getBookingCode(),
+                            (k, rem) -> rem.subtract(payment.getAmount()).max(BigDecimal.ZERO));
+                    continue;
+                }
                 try {
                     if (payment.getReverses() != null) {
                         var original = ledger.charges.stream().filter(balance ->
@@ -153,8 +164,10 @@ public final class MockPaymentGateway implements PaymentService {
             throw unresolved();
         }
         var ledger = ledgers.get(request.bookingCode());
-        if (ledger == null && simulatedCharges.contains(request.bookingCode())) {
+        if (ledger == null && simulatedRemaining.containsKey(request.bookingCode())) {
             // Η χρέωση έγινε όσο η εφαρμογή έτρεχε χωρίς mock server: επιστρέφεται κι αυτή προσομοιωμένα.
+            simulatedRemaining.computeIfPresent(request.bookingCode(),
+                    (k, rem) -> rem.subtract(request.amount()).max(BigDecimal.ZERO));
             return new RefundReceipt("SIM-" + id, request.bookingCode(), request.amount(),
                     TransactionStatus.SUCCEEDED, clock.get());
         }
@@ -165,8 +178,19 @@ public final class MockPaymentGateway implements PaymentService {
             if (attempt.receipt != null) {
                 return attempt.receipt;
             }
+            BigDecimal simRem = simulatedRemaining.getOrDefault(request.bookingCode(), BigDecimal.ZERO);
+            BigDecimal liveAvail = ledger.charges.stream()
+                    .map(b -> b.remaining)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal livePart = request.amount();
+            BigDecimal simPart = BigDecimal.ZERO;
+            if (request.amount().compareTo(liveAvail) > 0 && simRem.signum() > 0
+                    && request.amount().compareTo(liveAvail.add(simRem)) <= 0) {
+                livePart = liveAvail;
+                simPart = request.amount().subtract(liveAvail);
+            }
             if (attempt.parts == null) {
-                attempt.parts = allocate(ledger, request.amount());
+                attempt.parts = livePart.signum() > 0 ? allocate(ledger, livePart) : List.of();
             }
             for (int i = attempt.completed; i < attempt.parts.size(); i++) {
                 RefundPart part = attempt.parts.get(i);
@@ -189,7 +213,13 @@ public final class MockPaymentGateway implements PaymentService {
                 part.balance().remaining = part.balance().remaining.subtract(part.amount());
                 attempt.completed++;
             }
-            attempt.receipt = new RefundReceipt(id.toString(), request.bookingCode(), request.amount(),
+            if (simPart.signum() > 0) {
+                BigDecimal deducted = simPart;
+                simulatedRemaining.computeIfPresent(request.bookingCode(),
+                        (k, rem) -> rem.subtract(deducted).max(BigDecimal.ZERO));
+            }
+            String txId = livePart.signum() == 0 ? "SIM-" + id : id.toString();
+            attempt.receipt = new RefundReceipt(txId, request.bookingCode(), request.amount(),
                     TransactionStatus.SUCCEEDED, clock.get());
             return attempt.receipt;
         }
