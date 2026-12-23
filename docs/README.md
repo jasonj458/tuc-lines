@@ -4,6 +4,6 @@
 | --- | --- |
 | [assignment](assignment) | Εκφώνηση (E), παρουσίαση εργασίας (P) και διαφάνειες εργαστηρίου (I) του μαθήματος. |
 | [analysis](analysis) | Υλικό Φάσης Ι: οι δύο συνεντεύξεις απαιτήσεων του Εργαστηρίου 2. |
-| [report](report) | Οι υποβαλλόμενες αναφορές: Φάση Ι, [Φάση ΙΙ](report/TUC-Lines-Phase-II.docx), Φάση ΙΙΙ. |
+| [report](report) | Οι υποβαλλόμενες αναφορές: [Φάση Ι](report/TUC-Lines-Phase-I.docx), [Φάση ΙΙ](report/TUC-Lines-Phase-II.docx), [Φάση ΙΙΙ](report/TUC-Lines-Phase-III.docx). |
 | [uml](uml) | Επεξεργάσιμα διαγράμματα και οι εικόνες τους. |
 | [design-patterns.md](design-patterns.md) | Ποιο μοτίβο της εκφώνησης λύνει ποιο πρόβλημα και πού βρίσκεται στον κώδικα. |
